@@ -10,8 +10,9 @@ usually works after one to three tries. The goal of this app is to spot that
 error over the printer's local MQTT connection and resend the job for you,
 without touching printer or BMCU firmware.
 
-> **Status:** experimental. Version 0.1.x is only a skeleton: it validates its
-> options and logs `config ok`. See the Documentation tab.
+> **Status:** experimental. Version 0.2 only observes: it logs print jobs,
+> print errors and HMS codes and explains each BMCU start error. The automatic
+> retry follows in a later version. See the Documentation tab.
 
 ## Development
 

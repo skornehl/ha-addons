@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0
+
+- Observe mode: the app connects to the printer over local MQTT (TLS, port 8883) with its own client ID and logs print errors, HMS codes, printer state changes and print jobs sent by a slicer.
+- Detects the BMCU start error `050X_409D` and logs a short diagnosis: was the print job visible, and could it be resent later.
+- Checks once whether the printer lets the app read its request topic and remembers the answer.
+- Logs the firmware versions the printer reports (printer and AMS/BMCU).
+- Writes redacted diagnostic files to `/data/diagnostics` (seven days).
+- The app only sends read requests (`pushall` at most every five minutes, `get_version`). It never changes anything on the printer.
+
 ## 0.1.0
 
 - First skeleton: the app installs, validates its options and logs `config ok`. It does not talk to the printer yet.
