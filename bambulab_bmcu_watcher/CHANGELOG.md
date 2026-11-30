@@ -7,6 +7,14 @@
 - A notification in Home Assistant when a retry gives up or developer mode is missing; optionally also to a `notify_service`.
 - Diagnostic files now live in the app's own folder under `/addon_configs`, so they can be opened with Samba or a file editor. Existing files are moved there.
 
+## 0.3.1
+
+- A new print job that reuses the sequence id of an earlier one (slicers restart their counters) is no longer taken for a duplicate, so retry never resends the earlier job instead.
+- A job is no longer resent once it printed for a minute, finished, was cancelled, or the printer started another job (for example from the touchscreen). Before, a BMCU error on such a later print could resend the last slicer job.
+- The request topic is checked again after 24 hours on the next reconnect, not only after an app restart.
+- `printer_host` rejects IPv6 addresses in brackets, which the connection cannot use.
+- The log no longer claims that jobs cannot be resent when the request topic is blocked.
+
 ## 0.3.0
 
 - Retry mode (`mode: retry`, needs developer mode on the printer): on a BMCU start error the app acknowledges the error, waits until the printer is idle and sends the same job again, up to `max_retries` times. It never sends anything while a print runs and stops on a new job from someone else, a lost connection, a cancelled task, "device busy" or a rejected command. Default stays `observe`.

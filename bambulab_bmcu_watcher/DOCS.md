@@ -35,7 +35,8 @@ as a client subscribes to its request topic, so the slicer's command cannot be
 read there. At the first start you therefore see three
 `Disconnected from the printer` lines within a few seconds, followed by
 `The printer does not let the app read its request topic`. That is expected:
-the app stops trying for 24 hours.
+the app remembers it and tries again only after 24 hours, on the next
+reconnect.
 
 The printer answers every print job on its status topic and repeats the whole
 command in that answer (file, plate, AMS mapping, calibration flags). The app

@@ -68,8 +68,19 @@ def test_rejection_expires_after_a_day(tmp_path):
     probe.subscribed(False, "refused")
     wall.now += rp.RECHECK_AFTER_SECONDS + 1
     again, _ = make(tmp_path, wall=wall)
-    assert again.status == rp.UNKNOWN
     assert again.should_subscribe
+    assert again.status == rp.UNKNOWN
+
+
+def test_rejection_expires_without_a_restart(tmp_path):
+    wall = Clock()
+    probe, _ = make(tmp_path, wall=wall)
+    probe.requested()
+    probe.subscribed(False, "refused")
+    wall.now += 3600
+    assert not probe.should_subscribe
+    wall.now += rp.RECHECK_AFTER_SECONDS
+    assert probe.should_subscribe
 
 
 def test_disconnect_before_suback_counts_as_strike(tmp_path):

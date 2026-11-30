@@ -38,6 +38,7 @@ def test_codes_are_normalised():
     [
         ({"printer_host": ""}, "printer_host is empty"),
         ({"printer_host": "mqtts://printer:8883/x"}, "plain IP address"),
+        ({"printer_host": "[2001:db8::5]"}, "no brackets"),
         ({"printer_serial": "abc"}, "printer_serial"),
         ({"access_code": ""}, "access_code is empty"),
         ({"error_codes": ["xyz"]}, "error_codes has invalid entries: xyz"),
@@ -97,3 +98,9 @@ def test_ha_options():
     assert config.from_mapping(VALID).notify_service is None
     with pytest.raises(config.ConfigError, match="notify_service"):
         config.from_mapping({**VALID, "notify_service": "persistent_notification.create"})
+
+
+def test_ipv6_without_brackets_is_fine():
+    assert (
+        config.from_mapping({**VALID, "printer_host": "2001:db8::5"}).printer_host == "2001:db8::5"
+    )

@@ -362,6 +362,58 @@ def test_switching_off_aborts_and_ignores_errors(ready):
     answer(rig, {**JOB, "sequence_id": "20009"})
     rig.report(print_error=0)
     rig.report(print_error=BMCU)
+
+
+def test_new_job_reusing_a_sequence_id_is_not_ignored(ready, caplog):
+    """A slicer restart can reuse sequence ids; a different job must replace the old one."""
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    rig.report(gcode_state="PREPARE", subtask_name="stiftlehre")
+    rig.report(gcode_state="RUNNING")
+    rig.run(10)
+    rig.report(gcode_state="FINISH")
+    other = {**JOB, "subtask_name": "deckel", "url": "ftp:///deckel.gcode.3mf", "md5": "def"}
+    answer(rig, other)  # same sequence_id "20001"
+    assert rig.watcher.last_dispatch.name == "deckel"
+    assert rig.retry.dispatch.name == "deckel"
+    rig.report(gcode_state="PREPARE", subtask_name="deckel")
+    rig.report(gcode_state="FAILED", print_error=BMCU)
+    rig.run(8)
+    (resend,) = resends(rig)
+    assert resend["url"] == "ftp:///deckel.gcode.3mf"
+
+
+def test_same_command_seen_twice_within_window_is_one_job(ready):
+    rig = ready
+    rig.request({"print": JOB})
+    rig.run(2)
+    answer(rig, JOB)
+    assert rig.retry.dispatch.source == "request"
+
+
+def test_job_started_elsewhere_retires_the_remembered_job(ready, caplog):
+    """Touchscreen/SD start of another file must never resend the last slicer job."""
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    rig.report(gcode_state="PREPARE", subtask_name="stiftlehre")
+    rig.report(gcode_state="RUNNING")
+    rig.run(5)
+    rig.report(print_error=0x0300400C, gcode_state="FAILED")  # cancelled on the printer
+    rig.report(print_error=0, gcode_state="IDLE")
+    rig.report(gcode_state="PREPARE", subtask_name="from_sd_card")
+    rig.report(gcode_state="FAILED", print_error=BMCU)
+    rig.run(30)
+    assert resends(rig) == []
+    assert "already handled" in caplog.text
+
+
+def test_other_job_in_prepare_retires_even_without_cancel(ready):
+    rig = ready
+    slicer_sends_job(rig)
+    rig.report(gcode_state="PREPARE", subtask_name="from_sd_card")
+    rig.report(gcode_state="FAILED", print_error=BMCU)
     rig.run(30)
     assert resends(rig) == []
 
@@ -396,3 +448,17 @@ def test_events_reach_the_reporter(tmp_path):
     kinds = reporter.kinds()
     for kind in ("connected", "request_topic", "dispatch", "error", "retry", "resend", "success"):
         assert kind in kinds, kind
+
+
+def test_job_printing_for_a_minute_is_never_resent(ready):
+    rig = ready
+    slicer_sends_job(rig)
+    rig.report(gcode_state="PREPARE", subtask_name="stiftlehre")
+    rig.report(gcode_state="RUNNING")
+    for _ in range(70):
+        rig.advance(1)
+        rig.report(mc_percent=1)
+    rig.report(gcode_state="IDLE")
+    rig.report(gcode_state="FAILED", print_error=BMCU)
+    rig.run(30)
+    assert resends(rig) == []

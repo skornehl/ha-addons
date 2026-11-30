@@ -213,8 +213,8 @@ class Watcher:
 
     def _log_request_topic_rejected(self) -> None:
         _LOGGER.warning(
-            "The printer does not let the app read its request topic (%s). The app still sees "
-            "print errors, but not the print job itself, so it could not resend it",
+            "The printer does not let the app read its request topic (%s). Print jobs are taken "
+            "from the printer's answers instead",
             self._probe.reason,
         )
         self._diag.event("request_topic", status=request_probe.REJECTED, reason=self._probe.reason)
@@ -543,12 +543,7 @@ class Watcher:
     def _on_dispatch(self, body: Mapping[str, Any], source: str) -> None:
         dispatch = Dispatch(body=copy.deepcopy(dict(body)), seen_at=self._clock(), source=source)
         previous = self.last_dispatch
-        same = (
-            previous is not None
-            and dispatch.sequence_id is not None
-            and previous.sequence_id == dispatch.sequence_id
-        )
-        if not same:
+        if previous is None or not dispatch.is_same_command(previous):
             self.last_dispatch = dispatch
             how = "printer answered" if source == SOURCE_ANSWER else "seen on the request topic"
             _LOGGER.info("Print job sent to the printer (%s): %s", how, dispatch.summary())

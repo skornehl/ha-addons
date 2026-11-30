@@ -48,13 +48,14 @@ class RequestTopicProbe:
         self._checked_at: float = float(cached.get("checked_at", 0.0))
         self._requested_at: float | None = None
         self._granted = False
+
+    @property
+    def should_subscribe(self) -> bool:
+        """Checked on every (re)connect; a rejection is retried after a day."""
         if self.status == REJECTED and self._wall() - self._checked_at > RECHECK_AFTER_SECONDS:
             _LOGGER.info("Request topic was rejected over a day ago, trying again")
             self.status = UNKNOWN
             self._failures = 0
-
-    @property
-    def should_subscribe(self) -> bool:
         return self.status != REJECTED
 
     @property
