@@ -44,6 +44,13 @@ The printer answers every print job on its status topic and repeats the whole
 command in that answer (file, plate, AMS mapping, calibration flags). The app
 takes the job from there (`Print job sent to the printer (printer answered)`).
 
+Bambu Studio uploads the file over FTP and starts it with an `ftp://` address.
+The app resends it from the SD card instead (`file:///sdcard/…`, log line
+`Resent '…' from the SD card`), the way ha-bambulab starts files on P1
+printers. On the P1S a second command with the upload's `ftp://` address made
+the printer restart its network module and stay idle; the same file from the
+SD card started right away.
+
 ## Reading the log
 
 - `BMCU start error 0500_409D (print_error 83902621, AMS 0)`: the printer
