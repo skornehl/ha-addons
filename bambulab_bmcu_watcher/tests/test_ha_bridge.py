@@ -148,7 +148,7 @@ def test_notifications_on_exhausted_and_developer_mode(tmp_path):
         "persistent_notification.create",
         "notify.mobile_app_phone",
     ]
-    assert "'Cube' still failed after 3 resends" in core.services[0][1]["message"]
+    assert "retry for 'Cube' gave up: still failing" in core.services[0][1]["message"]
     assert "developer mode" in core.services[2][1]["message"]
 
 
@@ -172,3 +172,28 @@ def test_mode_select_command_goes_to_the_main_loop(tmp_path):
     ha._on_message(None, None, FakeMessage(f"bambulab_bmcu_watcher/{SERIAL}/mode/set", "bogus"))
     assert events.get_nowait() == ModeCommand("retry")
     assert events.empty()
+
+
+def test_exhausted_survives_a_reconnect(tmp_path):
+    bridge, _, publisher = make(tmp_path)
+    bridge.emit("connected", {})
+    bridge.emit("exhausted", {"job": "Cube", "attempts": 3, "reason": "x"})
+    bridge.emit("disconnected", {"reason": "lost"})
+    assert state(publisher, "status") == "disconnected"
+    bridge.emit("connected", {})
+    assert state(publisher, "status") == "exhausted"
+
+
+def test_timeout_notification_does_not_count_resends(tmp_path):
+    bridge, core, _ = make(tmp_path)
+    reason = "the printer did not become ready within 20 s"
+    bridge.emit("exhausted", {"job": "Cube", "attempts": 0, "reason": reason})
+    message = core.services[0][1]["message"]
+    assert reason in message
+    assert "0 resends" not in message
+
+
+def test_stop_without_connection_does_not_raise(tmp_path):
+    bridge, _, _ = make(tmp_path)
+    ha = HaMqtt(MqttService("localhost", 1883, None, None, False), bridge, queue.Queue())
+    ha.stop()

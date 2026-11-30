@@ -8,6 +8,7 @@ creates notifications.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import queue
@@ -78,6 +79,7 @@ class HaBridge:
         stats = store.get(STATS_KEY) or {}
         self.state: dict[str, Any] = {
             "status": "disconnected",
+            "retry_status": "watching",
             "connected": False,
             "request_topic": None,
             "mode": mode,
@@ -110,12 +112,8 @@ class HaBridge:
         before = dict(state)
         if kind == "connected":
             state["connected"] = True
-            if state["status"] == "disconnected":
-                state["status"] = "watching"
         elif kind == "disconnected":
             state["connected"] = False
-            if state["status"] != "developer_mode_required":
-                state["status"] = "disconnected"
         elif kind == "request_topic":
             state["request_topic"] = data.get("status") == "active"
         elif kind == "mode":
@@ -129,7 +127,7 @@ class HaBridge:
                 "attempt": data.get("attempt", 0),
             }
         elif kind == "retry":
-            state["status"] = "retrying"
+            state["retry_status"] = "retrying"
             state["last_error_attributes"] = {
                 **state["last_error_attributes"],
                 "attempt": data.get("attempt"),
@@ -139,18 +137,24 @@ class HaBridge:
             self._save_stats()
         elif kind == "success":
             state["retries_success_total"] += 1
-            state["status"] = "watching"
+            state["retry_status"] = "watching"
             self._save_stats()
         elif kind == "aborted":
-            if state["status"] == "retrying":
-                state["status"] = "watching"
+            if state["retry_status"] == "retrying":
+                state["retry_status"] = "watching"
         elif kind == "exhausted":
-            state["status"] = "exhausted"
+            state["retry_status"] = "exhausted"
         elif kind == "dispatch":
-            if state["status"] == "exhausted":
-                state["status"] = "watching"
+            if state["retry_status"] == "exhausted":
+                state["retry_status"] = "watching"
         elif kind == "developer_mode_required":
-            state["status"] = "developer_mode_required"
+            state["retry_status"] = "developer_mode_required"
+        # The retry outcome survives connection hiccups; only developer mode
+        # trumps "disconnected", because it needs action at the printer.
+        if state["retry_status"] == "developer_mode_required" or state["connected"]:
+            state["status"] = state["retry_status"]
+        else:
+            state["status"] = "disconnected"
         return state != before
 
     def _save_stats(self) -> None:
@@ -179,9 +183,8 @@ class HaBridge:
         if kind == "exhausted":
             title = "BMCU Watcher: retry gave up"
             message = (
-                f"The print '{data.get('job', '?')}' still failed after "
-                f"{data.get('attempts', '?')} resends ({data.get('reason', '')}). "
-                "Send it again by hand or reset the BMCU."
+                f"The automatic retry for '{data.get('job', '?')}' gave up: "
+                f"{data.get('reason', 'unknown reason')}. Send the job again by hand if needed."
             )
         else:
             title = "BMCU Watcher: developer mode needed"
@@ -364,7 +367,11 @@ class HaMqtt:
         self._client.loop_start()
 
     def stop(self) -> None:
-        self._client.publish(f"{self._bridge.base}/availability", "offline", retain=True)
+        info = self._client.publish(f"{self._bridge.base}/availability", "offline", retain=True)
+        # A clean disconnect suppresses the will, so make sure this one goes out.
+        # Not connected: nothing to wait for, the broker sends the will itself.
+        with contextlib.suppress(RuntimeError, ValueError):
+            info.wait_for_publish(timeout=2)
         self._client.disconnect()
         self._client.loop_stop()
 

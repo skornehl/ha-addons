@@ -27,3 +27,11 @@ def test_diagnostics_move_to_public_folder(tmp_path):
     assert target == public / "diagnostics"
     assert (target / "2026-11-30.jsonl").read_text() == "{}\n"
     assert not list(private.glob("*.jsonl"))
+
+
+def test_option_change_clears_the_select_choice(tmp_path):
+    """observe -> select retry -> option retry -> option observe must end in observe."""
+    store = Store(tmp_path / "state.json")
+    store.set("mode", {"value": "retry", "option": "observe"})
+    assert resolve_mode(config.from_mapping({**VALID, "mode": "retry"}), store) == "retry"
+    assert resolve_mode(config.from_mapping({**VALID, "mode": "observe"}), store) == "observe"

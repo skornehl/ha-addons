@@ -60,10 +60,16 @@ def diagnostics_directory(public: Path = PUBLIC_DIR, private: Path = PRIVATE_DIA
 
 
 def resolve_mode(cfg: config.Config, store: Store) -> str:
-    """The mode set in Home Assistant wins until the option itself changes."""
+    """The mode set in Home Assistant wins until the option itself changes.
+
+    A changed option resets the stored choice, so switching the option back
+    later never brings an old select value back.
+    """
     saved = store.get(MODE_KEY) or {}
     if saved.get("option") == cfg.mode and saved.get("value") in MODES:
         return str(saved["value"])
+    if saved:
+        store.set(MODE_KEY, {"value": cfg.mode, "option": cfg.mode})
     return cfg.mode
 
 

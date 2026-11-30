@@ -100,7 +100,7 @@ class BackgroundCaller:
             try:
                 call()
                 self._failed.discard(label)
-            except (OSError, ValueError) as err:
+            except Exception as err:  # one bad call must not stop the worker
                 if label not in self._failed:
                     _LOGGER.warning("Home Assistant call '%s' failed: %s", label, err)
                 self._failed.add(label)
