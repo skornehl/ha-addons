@@ -1,7 +1,10 @@
 # AGENTS.md
 
-Add-on repository for Home Assistant. Each add-on is the backend of one of
+Add-on repository for Home Assistant. Most add-ons are the backend of one of
 Sebastian's own HACS integrations, which live in their own repositories.
+`bambulab_bmcu_watcher` is standalone and licensed AGPL-3.0-or-later (own
+`LICENSE` in its folder, Python tests in `bambulab_bmcu_watcher/tests`); the
+rest of the repository is MIT.
 
 ## Conventions
 

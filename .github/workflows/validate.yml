@@ -17,12 +17,67 @@ jobs:
         addon:
           - dls_mein_essen_bridge
           - kleinanzeigen_bridge
+          - bambulab_bmcu_watcher
     steps:
       - uses: actions/checkout@v4
       - name: Lint ${{ matrix.addon }}
         uses: frenck/action-addon-linter@v2
         with:
           path: "./${{ matrix.addon }}"
+
+  bmcu-watcher-checks:
+    name: BMCU Watcher lint and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bambulab_bmcu_watcher
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: bambulab_bmcu_watcher/requirements-dev.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt yamllint
+      - name: Ruff
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Mypy
+        run: mypy
+      - name: Pytest
+        run: pytest -q
+      - name: yamllint
+        run: yamllint --strict .
+      - name: Hadolint
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: bambulab_bmcu_watcher/Dockerfile
+
+  bmcu-watcher-build:
+    name: BMCU Watcher image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image like the Supervisor does
+        run: docker build --tag bmcu-watcher:ci bambulab_bmcu_watcher
+      - name: Start it with sample options
+        run: |
+          mkdir -p "$RUNNER_TEMP/data"
+          printf '%s' '{"printer_host":"192.0.2.10","printer_serial":"01P00A000000TEST","access_code":"ci000000","log_level":"info"}' \
+            > "$RUNNER_TEMP/data/options.json"
+          timeout 15 docker run --rm -v "$RUNNER_TEMP/data:/data" bmcu-watcher:ci > run.log 2>&1 || true
+          cat run.log
+          grep -q "config ok" run.log
 
   base-image:
     name: Pinned base images still exist

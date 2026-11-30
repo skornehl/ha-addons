@@ -1,0 +1,13 @@
+configuration:
+  printer_host:
+    name: Printer address
+    description: IP address or host name of the printer in your LAN.
+  printer_serial:
+    name: Printer serial number
+    description: Serial number of the printer (printer display or Bambu Studio device page).
+  access_code:
+    name: LAN access code
+    description: Eight-character access code from the printer display (Settings, WLAN). Never logged.
+  log_level:
+    name: Log level
+    description: How much the app writes to its log.
