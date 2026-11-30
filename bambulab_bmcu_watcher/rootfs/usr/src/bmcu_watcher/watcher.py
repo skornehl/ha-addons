@@ -147,6 +147,8 @@ class Watcher:
         self._diag.event("connected")
         self._reporter.emit("connected", {})
         self._link.subscribe(self._cfg.report_topic)
+        if self._retry is not None:
+            self._retry.on_connect()
         if self._probe.should_subscribe:
             if self._link.subscribe(self._cfg.request_topic):
                 self._probe.requested()

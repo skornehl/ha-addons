@@ -7,6 +7,12 @@
 - A notification in Home Assistant when a retry gives up or developer mode is missing; optionally also to a `notify_service`.
 - Diagnostic files now live in the app's own folder under `/addon_configs`, so they can be opened with Samba or a file editor. Existing files are moved there.
 
+## 0.3.2
+
+- Commands from the app use short sequence ids (10000–19999) like Bambu Studio's. On the first real retry the P1S accepted the resent job with a ten-digit id, sent no status for 54 s, restarted its network module and stayed idle. Studio's command, identical except for the id, had started the print.
+- If the connection drops after the resend, the app checks whether the print started once the printer is back, instead of stopping right away. It never sends the job again because of that; if the printer stays idle it reports that it may have restarted.
+- The start log no longer says that print jobs will not be visible when the request topic is blocked.
+
 ## 0.3.1
 
 - A new print job that reuses the sequence id of an earlier one (slicers restart their counters) is no longer taken for a duplicate, so retry never resends the earlier job instead.
