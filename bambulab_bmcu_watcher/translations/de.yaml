@@ -8,6 +8,14 @@ configuration:
   access_code:
     name: LAN-Zugangscode
     description: Achtstelliger Zugangscode vom Drucker-Display (Einstellungen, WLAN). Wird nie geloggt.
+  error_codes:
+    name: BMCU-Druckfehler
+    description: >-
+      print_error-Werte (8 Hex-Ziffern), mit denen der Drucker den Druckstart wegen der BMCU
+      ablehnt. Standardwerte behalten, außer das Log zeigt einen anderen Code.
+  suppress_hms_codes:
+    name: Erwartete HMS-Warnungen
+    description: HMS-Codes (16 Hex-Ziffern), die eine BMCU immer auslöst. Sie werden als erwartet geloggt statt als Problem.
   log_level:
     name: Log-Level
     description: Wie viel die App ins Log schreibt.
