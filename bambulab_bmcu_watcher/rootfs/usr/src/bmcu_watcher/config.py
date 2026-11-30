@@ -27,7 +27,7 @@ LOG_LEVELS = ("debug", "info", "warning", "error")
 MODES = ("observe", "retry")
 
 _SERIAL_RE = re.compile(r"^[0-9A-Z]{10,20}$")
-_HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
+_HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
 _ERROR_CODE_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
 _HMS_CODE_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
 
@@ -81,7 +81,10 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     if not host:
         problems.append("printer_host is empty")
     elif not _HOST_RE.match(host):
-        problems.append("printer_host must be a plain IP address or host name (no scheme, no port)")
+        problems.append(
+            "printer_host must be a plain IP address or host name "
+            "(no scheme, no port, no brackets around IPv6)"
+        )
 
     serial = str(options.get("printer_serial") or "").strip().upper()
     if not _SERIAL_RE.match(serial):

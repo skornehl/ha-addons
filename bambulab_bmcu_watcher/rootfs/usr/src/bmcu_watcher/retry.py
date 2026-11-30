@@ -37,6 +37,8 @@ _LOGGER = logging.getLogger(__name__)
 SEQUENCE_BASE = 1_900_000_000
 BLOCKING_STATES = frozenset({"RUNNING", "PAUSE"})
 VERIFY_FAILED_WINDOW = 15.0
+# A job that has been printing this long started fine and is never resent.
+STARTED_AFTER_SECONDS = 60.0
 
 
 class Phase(StrEnum):
@@ -95,6 +97,7 @@ class RetryEngine:
         self._last_send_at = 0.0
         self._last_command_at: float | None = None
         self._last_resend_at: float | None = None
+        self._running_since: float | None = None
 
     # inputs from the watcher ---------------------------------------------------
 
@@ -104,17 +107,14 @@ class RetryEngine:
     def on_dispatch(self, dispatch: Dispatch) -> None:
         """A print job from someone else (slicer, user, another integration)."""
         current = self.dispatch
-        if (
-            current is not None
-            and dispatch.sequence_id is not None
-            and dispatch.sequence_id == current.sequence_id
-        ):
+        if current is not None and dispatch.is_same_command(current):
             return  # the same command, seen on the request topic and in the answer
         if self.phase in ACTIVE_PHASES:
             self._finish("aborted", "another client sent a new print job")
         self.dispatch = dispatch
         self.attempts = 0
         self._consumed = False
+        self._running_since = None
         self._last_send_at = dispatch.seen_at
 
     def on_own_answer(self, body: Mapping[str, Any]) -> None:
@@ -164,6 +164,7 @@ class RetryEngine:
 
     def on_snapshot(self, snap: Snapshot) -> None:
         if self.phase is Phase.IDLE:
+            self._track_job(snap)
             return
         if snap.print_error == codes.PRINT_ERROR_TASK_CANCELLED:
             self._finish("aborted", "the task was cancelled")
@@ -242,6 +243,41 @@ class RetryEngine:
         if snap.gcode_state in BLOCKING_STATES:
             return "a print is running"
         return None
+
+    def _track_job(self, snap: Snapshot) -> None:
+        """Retire the remembered job once it clearly started, ended or was replaced.
+
+        Otherwise a later BMCU error on a print started elsewhere (touchscreen,
+        SD card) could make the app resend this older job.
+        """
+        dispatch = self.dispatch
+        if dispatch is None or self._consumed:
+            return
+        name = dispatch.body.get("subtask_name")
+        if (
+            snap.gcode_state in ("PREPARE", "RUNNING")
+            and snap.subtask_name
+            and name
+            and snap.subtask_name != name
+        ):
+            self._retire(f"the printer started another job ('{snap.subtask_name}')")
+        elif snap.gcode_state == "FINISH" or snap.print_error == codes.PRINT_ERROR_TASK_CANCELLED:
+            self._retire("the job ended")
+        elif snap.gcode_state == "RUNNING":
+            now = self._clock()
+            if self._running_since is None:
+                self._running_since = now
+            elif now - self._running_since >= STARTED_AFTER_SECONDS:
+                self._retire("the job is printing")
+        else:
+            self._running_since = None
+
+    def _retire(self, reason: str) -> None:
+        self._consumed = True
+        self._running_since = None
+        _LOGGER.debug(
+            "Not resending '%s' any more: %s", self.dispatch.name if self.dispatch else "?", reason
+        )
 
     @staticmethod
     def _ready(snap: Snapshot) -> bool:

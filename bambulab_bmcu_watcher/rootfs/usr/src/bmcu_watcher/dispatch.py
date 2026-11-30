@@ -17,6 +17,10 @@ from .redact import redact_url, url_scheme
 RESENDABLE_SCHEMES = frozenset({"ftp", "file"})
 # Fields the printer adds to its answer; they are not part of the command.
 _ANSWER_ONLY_FIELDS = ("result", "reason")
+# What makes two sightings the same command rather than a new job that happens
+# to reuse a sequence id (slicers restart their counters).
+_IDENTITY_FIELDS = ("url", "param", "subtask_name", "md5")
+DUPLICATE_WINDOW_SECONDS = 30.0
 
 SOURCE_REQUEST = "request"
 SOURCE_ANSWER = "answer"
@@ -51,6 +55,15 @@ class Dispatch:
     def resendable(self) -> bool:
         """Only local transfers: cloud prints carry signed links that expire."""
         return self.scheme in RESENDABLE_SCHEMES and self.body.get("param") is not None
+
+    def is_same_command(self, other: Dispatch) -> bool:
+        """The same command seen twice (request topic and answer), not a new job."""
+        return (
+            self.sequence_id is not None
+            and self.sequence_id == other.sequence_id
+            and all(self.body.get(key) == other.body.get(key) for key in _IDENTITY_FIELDS)
+            and abs(self.seen_at - other.seen_at) <= DUPLICATE_WINDOW_SECONDS
+        )
 
     def summary(self) -> str:
         url = self.body.get("url")
