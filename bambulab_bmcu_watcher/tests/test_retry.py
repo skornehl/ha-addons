@@ -534,3 +534,65 @@ def test_reconnect_shortly_before_the_deadline_waits_for_the_report(ready):
     assert rig.retry.phase is Phase.VERIFY
     rig.report(gcode_state="RUNNING", print_error=0)
     assert rig.retry.totals.successes == 1
+
+
+def test_finish_of_the_previous_print_does_not_retire_a_new_job(retry_rig, caplog):
+    """Field log 16:56: the printer still showed FINISH when the next job came in."""
+    caplog.set_level(logging.INFO)
+    rig = retry_rig
+    rig.connect(request_granted=False)
+    rig.report(gcode_state="FINISH", print_error=0, hms=[], subtask_name="stiftlehre.gcode.3mf")
+    printer_clears_when_acknowledged(rig)
+    lid = {**JOB, "subtask_name": "lid", "url": "ftp:///lid.gcode.3mf"}
+    answer(rig, lid)
+    for _ in range(3):  # deltas while the old FINISH is still the merged state
+        rig.run(1)
+        rig.report(nozzle_temper=50)
+    rig.report(gcode_state="IDLE", subtask_name="lid")
+    rig.report(gcode_state="PREPARE")
+    rig.report(gcode_state="IDLE", print_error=BMCU)
+    rig.run(8)
+    (resend,) = resends(rig)
+    assert resend["url"] == "file:///sdcard/lid.gcode.3mf"
+    assert "already handled" not in caplog.text
+
+
+def test_cancel_code_of_the_previous_print_does_not_retire_a_new_job(retry_rig):
+    rig = retry_rig
+    rig.connect(request_granted=False)
+    rig.report(gcode_state="FAILED", print_error=0x0300400C, hms=[])
+    printer_clears_when_acknowledged(rig)
+    answer(rig, JOB)
+    rig.report(nozzle_temper=50)
+    rig.report(gcode_state="PREPARE", print_error=0, subtask_name="stiftlehre")
+    rig.report(gcode_state="IDLE", print_error=BMCU)
+    rig.run(8)
+    assert len(resends(rig)) == 1
+
+
+def test_finished_job_is_retired_once_it_ran(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    rig.report(gcode_state="PREPARE", subtask_name="stiftlehre")
+    rig.report(gcode_state="RUNNING")
+    rig.report(gcode_state="FINISH")
+    assert "Not resending 'stiftlehre' any more: the job ended" in caplog.text
+    rig.report(gcode_state="IDLE")
+    rig.report(gcode_state="FAILED", print_error=BMCU)
+    rig.run(30)
+    assert resends(rig) == []
+    assert "already handled (the job ended)" in caplog.text
+
+
+def test_error_on_a_job_with_another_name_is_not_retried(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    rig.report(gcode_state="IDLE", subtask_name="from_touchscreen")
+    rig.report(gcode_state="FAILED", print_error=BMCU)
+    rig.run(30)
+    assert resends(rig) == []
+    assert "the failing job 'from_touchscreen' is not the one the app saw ('stiftlehre')" in (
+        caplog.text
+    )

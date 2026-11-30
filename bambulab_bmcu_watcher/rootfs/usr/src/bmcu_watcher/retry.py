@@ -106,6 +106,8 @@ class RetryEngine:
         self._last_command_at: float | None = None
         self._last_resend_at: float | None = None
         self._running_since: float | None = None
+        self._seen_active = False
+        self._handled_because = ""
         self._connected = True
         self._lost_after_resend = False
         self._verify_until = 0.0
@@ -126,6 +128,7 @@ class RetryEngine:
         self.attempts = 0
         self._consumed = False
         self._running_since = None
+        self._seen_active = False
         self._last_send_at = dispatch.seen_at
 
     def on_own_answer(self, body: Mapping[str, Any]) -> None:
@@ -273,7 +276,13 @@ class RetryEngine:
         if dispatch is None:
             return "no print job was seen, so there is nothing to resend"
         if self._consumed:
-            return f"the job '{dispatch.name}' was already handled"
+            return f"the job '{dispatch.name}' was already handled ({self._handled_because})"
+        name = dispatch.body.get("subtask_name")
+        if snap.subtask_name and name and snap.subtask_name != name:
+            return (
+                f"the failing job '{snap.subtask_name}' is not the one the app saw "
+                f"('{dispatch.name}')"
+            )
         if not dispatch.resendable:
             return f"the job uses a {dispatch.scheme} URL, only local files are resent"
         if self._clock() - self._last_send_at > self._settings.dispatch_max_age_seconds:
@@ -292,14 +301,16 @@ class RetryEngine:
         if dispatch is None or self._consumed:
             return
         name = dispatch.body.get("subtask_name")
-        if (
-            snap.gcode_state in ("PREPARE", "RUNNING")
-            and snap.subtask_name
-            and name
-            and snap.subtask_name != name
-        ):
-            self._retire(f"the printer started another job ('{snap.subtask_name}')")
-        elif snap.gcode_state == "FINISH" or snap.print_error == codes.PRINT_ERROR_TASK_CANCELLED:
+        if snap.gcode_state in ("PREPARE", "RUNNING"):
+            if snap.subtask_name and name and snap.subtask_name != name:
+                self._retire(f"the printer started another job ('{snap.subtask_name}')")
+                return
+            self._seen_active = True
+        if not self._seen_active:
+            # FINISH, FAILED or a cancel code left over from the previous print
+            # say nothing about this job, which has not started yet.
+            return
+        if snap.gcode_state == "FINISH" or snap.print_error == codes.PRINT_ERROR_TASK_CANCELLED:
             self._retire("the job ended")
         elif snap.gcode_state == "RUNNING":
             now = self._clock()
@@ -312,8 +323,9 @@ class RetryEngine:
 
     def _retire(self, reason: str) -> None:
         self._consumed = True
+        self._handled_because = reason
         self._running_since = None
-        _LOGGER.debug(
+        _LOGGER.info(
             "Not resending '%s' any more: %s", self.dispatch.name if self.dispatch else "?", reason
         )
 
@@ -416,6 +428,7 @@ class RetryEngine:
         self.phase = Phase.IDLE
         self._queue.clear()
         self._consumed = True
+        self._handled_because = f"its retry cycle ended: {outcome}"
         self._lost_after_resend = False
         self.totals.outcomes.append(outcome)
         if outcome == "success":
