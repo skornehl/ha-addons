@@ -7,6 +7,12 @@
 - A notification in Home Assistant when a retry gives up or developer mode is missing; optionally also to a `notify_service`.
 - Diagnostic files now live in the app's own folder under `/addon_configs`, so they can be opened with Samba or a file editor. Existing files are moved there.
 
+## 0.3.4
+
+- A new job sent while the printer still showed FINISH (or a cancel code) from the previous print was taken as already finished and never retried ("Not retrying: the job '…' was already handled"). A job now only counts as finished or cancelled after it was seen preparing or printing.
+- A BMCU error on a job with a different name than the one the app saw is not retried.
+- The log says why a job is no longer resent.
+
 ## 0.3.3
 
 - Retry resends the job from the SD card (`file:///sdcard/<file>`) instead of the slicer's `ftp://` upload address, and leaves out the upload's `file` and `md5` fields. A second command with the `ftp://` address restarted the P1S network module twice, with long and with short sequence ids; the same file started from the SD card printed right away.
