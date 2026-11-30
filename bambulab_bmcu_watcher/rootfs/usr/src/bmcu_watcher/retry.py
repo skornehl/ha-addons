@@ -27,7 +27,7 @@ from typing import Any
 
 from . import codes
 from .diagnostics import Diagnostics
-from .dispatch import Dispatch
+from .dispatch import SD_CARD_PREFIX, Dispatch
 from .printer_mqtt import Link
 from .state import READY_STATES, Snapshot
 
@@ -42,6 +42,9 @@ BLOCKING_STATES = frozenset({"RUNNING", "PAUSE"})
 VERIFY_FAILED_WINDOW = 15.0
 # After a reconnect, give the printer's full status report time to arrive.
 RECONNECT_GRACE_SECONDS = 15.0
+# How long to wait for the connection to come back after the resend. The P1S
+# needed about a minute when its network module restarted.
+RECONNECT_WAIT_SECONDS = 90.0
 # A job that has been printing this long started fine and is never resent.
 STARTED_AFTER_SECONDS = 60.0
 
@@ -105,6 +108,7 @@ class RetryEngine:
         self._running_since: float | None = None
         self._connected = True
         self._lost_after_resend = False
+        self._verify_until = 0.0
 
     # inputs from the watcher ---------------------------------------------------
 
@@ -197,7 +201,7 @@ class RetryEngine:
     def on_connect(self) -> None:
         self._connected = True
         if self.phase is Phase.VERIFY:
-            self._deadline = max(self._deadline, self._clock() + RECONNECT_GRACE_SECONDS)
+            self._deadline = max(self._verify_until, self._clock() + RECONNECT_GRACE_SECONDS)
 
     def on_disconnect(self) -> None:
         self._connected = False
@@ -205,7 +209,9 @@ class RetryEngine:
             # Nothing is left to send; only the check whether the print started
             # has to wait for the connection.
             self._lost_after_resend = True
-            since = self._clock() - (self._last_resend_at or self._clock())
+            now = self._clock()
+            self._deadline = max(self._verify_until, now + RECONNECT_WAIT_SECONDS)
+            since = now - (self._last_resend_at or now)
             _LOGGER.warning(
                 "Lost the connection %.0f s after the resend; checking whether the print "
                 "started once the printer is back",
@@ -393,10 +399,13 @@ class RetryEngine:
         self._last_send_at = now
         self.phase = Phase.VERIFY
         self._deadline = now + self._settings.verify_timeout_seconds
+        self._verify_until = self._deadline
         self._lost_after_resend = False
+        from_sd = str(payload["print"].get("url", "")).startswith(SD_CARD_PREFIX)
         _LOGGER.warning(
-            "Resent '%s' (attempt %d of %d)",
+            "Resent '%s'%s (attempt %d of %d)",
             dispatch.name,
+            " from the SD card" if from_sd else "",
             self.attempts,
             self._settings.max_retries,
         )
