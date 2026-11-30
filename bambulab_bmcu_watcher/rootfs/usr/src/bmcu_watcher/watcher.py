@@ -32,8 +32,12 @@ from .state import PrinterState, Snapshot
 _LOGGER = logging.getLogger(__name__)
 
 PUSHALL_MIN_INTERVAL = 300.0
-VERSION_RETRY_INTERVAL = 300.0
-VERSION_MAX_REQUESTS = 3
+# A pushall that got no full report back (the connection dropped, e.g. during
+# the request topic probe) may be repeated sooner, a few times.
+PUSHALL_UNANSWERED_RETRY = 30.0
+PUSHALL_UNANSWERED_MAX = 3
+VERSION_RETRY_INTERVAL = 60.0
+VERSION_MAX_REQUESTS = 5
 PRUNE_INTERVAL = 3600.0
 DISPATCH_RELEVANT_SECONDS = 600.0
 RESENDABLE_SCHEMES = frozenset({"ftp", "file"})
@@ -106,6 +110,8 @@ class Watcher:
         self._prev: Snapshot | None = None
         self.last_dispatch: Dispatch | None = None
         self._last_job_answer: float | None = None
+        self._last_job_answer_body: dict[str, Any] | None = None
+        self._baseline_logged = False
         self.bmcu_errors = 0
 
         self.connected = False
@@ -113,6 +119,8 @@ class Watcher:
         self._reading_confirmed = False
         self._pushall_due = False
         self._last_pushall: float | None = None
+        self._pushall_pending = False
+        self._unanswered_pushalls = 0
         self._versions_logged = False
         self._version_requests = 0
         self._last_version_request: float | None = None
@@ -235,11 +243,16 @@ class Watcher:
         return str(next(self._seq))
 
     def _maybe_pushall(self, now: float) -> None:
-        missing = not self.state.has_data
+        missing = not self._baseline_logged
         if not (self._pushall_due or missing):
             return
-        if self._last_pushall is not None and now - self._last_pushall < PUSHALL_MIN_INTERVAL:
-            return
+        if self._last_pushall is not None:
+            quick_retry = (
+                self._pushall_pending and self._unanswered_pushalls < PUSHALL_UNANSWERED_MAX
+            )
+            wait = PUSHALL_UNANSWERED_RETRY if quick_retry else PUSHALL_MIN_INTERVAL
+            if now - self._last_pushall < wait:
+                return
         payload = {
             "pushing": {
                 "sequence_id": self._next_seq(),
@@ -249,8 +262,11 @@ class Watcher:
             }
         }
         if self._link.publish(payload):
+            if self._pushall_pending:
+                self._unanswered_pushalls += 1
             self._last_pushall = now
             self._pushall_due = False
+            self._pushall_pending = True
             _LOGGER.debug("Requested a full status report (pushall)")
 
     def _maybe_get_version(self, now: float) -> None:
@@ -305,13 +321,20 @@ class Watcher:
             self._on_response(system["command"], system)
 
     def _on_push_status(self, section: Mapping[str, Any]) -> None:
-        first = not self.state.has_data
+        if self._pushall_pending and ("gcode_state" in section or len(section) >= 20):
+            self._pushall_pending = False
+            self._unanswered_pushalls = 0
         snap = self.state.merge(section)
         prev, self._prev = self._prev, snap
-        if first or prev is None:
-            self._log_baseline(snap)
+        if not self._baseline_logged:
+            # P1 printers send only changed fields; wait for a report that
+            # carries the printer state before describing it.
+            if snap.gcode_state is not None:
+                self._baseline_logged = True
+                self._log_baseline(snap)
             return
-        self._compare(prev, snap)
+        if prev is not None:
+            self._compare(prev, snap)
 
     def _log_baseline(self, snap: Snapshot) -> None:
         _LOGGER.info(
@@ -333,6 +356,8 @@ class Watcher:
     def _compare(self, prev: Snapshot, snap: Snapshot) -> None:
         if snap.gcode_state != prev.gcode_state:
             job = f" ('{snap.subtask_name}')" if snap.subtask_name else ""
+            if snap.gcode_state == "PREPARE" and snap.gcode_file:
+                job += f", file {snap.gcode_file}"
             _LOGGER.info("Printer state %s -> %s%s", prev.gcode_state, snap.gcode_state, job)
             self._diag.event(
                 "gcode_state", old=prev.gcode_state, new=snap.gcode_state, job=snap.subtask_name
@@ -409,12 +434,26 @@ class Watcher:
                 "(cloud print, or the topic is not readable); it could not be resent automatically"
             )
             answer = self._last_job_answer
+            body = self._last_job_answer_body
             if answer is not None and self._clock() - answer <= DISPATCH_RELEVANT_SECONDS:
                 _LOGGER.info(
                     "Diagnosis: the printer did answer a project_file command %.0f s earlier, "
                     "so the job reached it by another way",
                     self._clock() - answer,
                 )
+                if body is not None:
+                    echoed = Dispatch(body=body, seen_at=answer)
+                    _LOGGER.info(
+                        "Diagnosis: that answer %s url and ams_mapping (url scheme %s), so a "
+                        "resend %s be rebuilt from it",
+                        "carries"
+                        if echoed.resendable and echoed.ams_mapping is not None
+                        else "does not carry both",
+                        echoed.scheme,
+                        "could"
+                        if echoed.resendable and echoed.ams_mapping is not None
+                        else "could not",
+                    )
         self._diag.event(
             "bmcu_error",
             print_error=code,
@@ -458,6 +497,13 @@ class Watcher:
         self._diag.event("response", command=command, body=dict(body))
         if command == "project_file":
             self._last_job_answer = self._clock()
+            self._last_job_answer_body = copy.deepcopy(dict(body))
+            echoed = Dispatch(body=self._last_job_answer_body, seen_at=self._last_job_answer)
+            _LOGGER.info(
+                "The project_file answer contains %s; job %s",
+                ", ".join(sorted(str(key) for key in body)),
+                echoed.summary(),
+            )
             self._diag.capture("printer answered project_file")
 
     def _on_versions(self, info: Mapping[str, Any]) -> None:

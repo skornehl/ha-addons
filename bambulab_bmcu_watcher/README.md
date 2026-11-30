@@ -14,6 +14,12 @@ without touching printer or BMCU firmware.
 > print errors and HMS codes and explains each BMCU start error. The automatic
 > retry follows in a later version. See the Documentation tab.
 
+## Tested with
+
+| Printer | Firmware | Mode | Result |
+| --- | --- | --- | --- |
+| P1S with BMCU 11.00.00.00 | 01.10.00.00 | LAN only, developer mode | Status reports readable. The request topic is not: the printer drops the connection right after the subscription. Print error code still to be confirmed. |
+
 ## Development
 
 ```bash

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- After the short disconnects of the request topic check, the full status and the firmware versions are requested again within a minute instead of after five minutes, and the printer state is only described once it is known (no more `Printer state: ?`).
+- Logs which fields the printer's answer to a print job contains, and whether a resend could be rebuilt from it. On the P1S the request topic cannot be read, so this answer is the remaining way to see the job.
+- The state change to `PREPARE` names the G-code file.
+
 ## 0.2.0
 
 - Observe mode: the app connects to the printer over local MQTT (TLS, port 8883) with its own client ID and logs print errors, HMS codes, printer state changes and print jobs sent by a slicer.
