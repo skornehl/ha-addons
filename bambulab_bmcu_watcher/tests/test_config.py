@@ -89,6 +89,17 @@ def test_invalid_retry_options(override, message):
         config.from_mapping({**VALID, **override})
 
 
+def test_ha_options():
+    cfg = config.from_mapping(
+        {**VALID, "ha_mqtt_discovery": False, "notify_service": "notify.mobile_app_pixel"}
+    )
+    assert cfg.ha_mqtt_discovery is False
+    assert cfg.notify_service == "notify.mobile_app_pixel"
+    assert config.from_mapping(VALID).notify_service is None
+    with pytest.raises(config.ConfigError, match="notify_service"):
+        config.from_mapping({**VALID, "notify_service": "persistent_notification.create"})
+
+
 def test_ipv6_without_brackets_is_fine():
     assert (
         config.from_mapping({**VALID, "printer_host": "2001:db8::5"}).printer_host == "2001:db8::5"

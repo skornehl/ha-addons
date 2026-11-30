@@ -30,6 +30,14 @@ configuration:
   ready_timeout_seconds:
     name: Wait for the printer
     description: Seconds the app waits for the printer to clear the error before it gives up.
+  ha_mqtt_discovery:
+    name: Entities in Home Assistant
+    description: Create the BMCU Watcher device and its entities through the MQTT broker (Mosquitto app).
+  notify_service:
+    name: Notify service
+    description: >-
+      Optional, e.g. notify.mobile_app_phone. Gets a message when a retry gives up or
+      developer mode is missing, in addition to the notification in Home Assistant.
   log_level:
     name: Log level
     description: How much the app writes to its log.

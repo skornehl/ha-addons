@@ -72,3 +72,10 @@ def test_formatter_masks_args_and_tracebacks():
     out = formatter.format(record)
     assert CODE not in out
     assert SERIAL not in out
+
+
+def test_add_secret_later():
+    red = Redactor([CODE])
+    red.add_secret("brokerpw")
+    red.add_secret(None)
+    assert red.text("pw brokerpw code ab12cd34") == f"pw {MASK} code {MASK}"

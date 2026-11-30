@@ -30,6 +30,14 @@ configuration:
   ready_timeout_seconds:
     name: Warten auf den Drucker
     description: Sekunden, die die App wartet, bis der Drucker den Fehler gelöscht hat.
+  ha_mqtt_discovery:
+    name: Entitäten in Home Assistant
+    description: Legt das Gerät BMCU Watcher mit seinen Entitäten über den MQTT-Broker (Mosquitto-App) an.
+  notify_service:
+    name: Benachrichtigungsdienst
+    description: >-
+      Optional, z. B. notify.mobile_app_handy. Bekommt eine Nachricht, wenn ein Retry aufgibt oder
+      der Developer Mode fehlt, zusätzlich zur Benachrichtigung in Home Assistant.
   log_level:
     name: Log-Level
     description: Wie viel die App ins Log schreibt.

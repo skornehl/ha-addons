@@ -353,6 +353,20 @@ def test_resend_payload_from_answer():
     assert dispatch.body["sequence_id"] == "20001"
 
 
+def test_switching_off_aborts_and_ignores_errors(ready):
+    rig = ready
+    rig.link.on_publish = None
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(1)
+    rig.retry.set_enabled(False)
+    assert rig.retry.phase is Phase.IDLE
+    assert rig.retry.totals.outcomes == ["aborted"]
+    answer(rig, {**JOB, "sequence_id": "20009"})
+    rig.report(print_error=0)
+    rig.report(print_error=BMCU)
+
+
 def test_new_job_reusing_a_sequence_id_is_not_ignored(ready, caplog):
     """A slicer restart can reuse sequence ids; a different job must replace the old one."""
     caplog.set_level(logging.INFO)
@@ -405,6 +419,38 @@ def test_other_job_in_prepare_retires_even_without_cancel(ready):
     rig.report(gcode_state="FAILED", print_error=BMCU)
     rig.run(30)
     assert resends(rig) == []
+
+
+def test_switching_on_later_retries_the_next_job(ready):
+    rig = ready
+    rig.retry.set_enabled(False)
+    slicer_sends_job(rig)  # still remembered while off
+    rig.retry.set_enabled(True)
+    printer_rejects_start(rig)
+    rig.run(8)
+    assert len(resends(rig)) == 1
+
+
+def test_events_reach_the_reporter(tmp_path):
+    from bmcu_watcher.events import RecordingReporter
+    from bmcu_watcher.retry import RetryEngine, RetrySettings
+    from conftest import Rig
+
+    rig = Rig(tmp_path)
+    reporter = RecordingReporter()
+    rig.retry = RetryEngine(RetrySettings(), rig.link, rig.diag, clock=rig.clock, reporter=reporter)
+    rig.watcher._retry = rig.retry
+    rig.watcher._reporter = reporter
+    rig.connect(request_granted=False)
+    rig.report(gcode_state="FAILED", print_error=0, hms=[])
+    printer_clears_when_acknowledged(rig)
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(8)
+    own_answer_and_start(rig)
+    kinds = reporter.kinds()
+    for kind in ("connected", "request_topic", "dispatch", "error", "retry", "resend", "success"):
+        assert kind in kinds, kind
 
 
 def test_job_printing_for_a_minute_is_never_resent(ready):
