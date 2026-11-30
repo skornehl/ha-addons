@@ -104,3 +104,17 @@ def test_ipv6_without_brackets_is_fine():
     assert (
         config.from_mapping({**VALID, "printer_host": "2001:db8::5"}).printer_host == "2001:db8::5"
     )
+
+
+def test_bambu_account_options():
+    cfg = config.from_mapping(
+        {**VALID, "bambu_email": " user@example.com ", "bambu_password": "not-a-real-password"}
+    )
+    assert cfg.bambu_email == "user@example.com"
+    assert cfg.bambu_password == "not-a-real-password"
+    assert "example.com" not in repr(cfg)
+    assert "not-a-real-password" not in repr(cfg)
+    plain = config.from_mapping(VALID)
+    assert (plain.bambu_email, plain.bambu_password) == (None, None)
+    with pytest.raises(config.ConfigError, match="bambu_email"):
+        config.from_mapping({**VALID, "bambu_email": "not-an-address"})

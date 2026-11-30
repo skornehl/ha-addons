@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Filament presets from the Bambu Cloud: with the new options `bambu_email` and `bambu_password` the app reads your own filament presets (the ones Bambu Studio syncs) once a day, at start and on "Reload presets". Printing stays on the LAN. A login code from the e-mail goes into the new text entity "Bambu login code".
+- Selects tray -> vendor -> product line -> variety and a "Write preset to tray" button, which sends `ams_filament_setting` for the chosen tray and keeps its colour. Only while the printer is idle and no retry runs.
+- Sensors "Tray 1-4 filament" with the preset name instead of the raw id, and "Bambu Cloud login" with the login state. Event `bambulab_bmcu_watcher_cloud_login` when that state changes.
+
 ## 0.4.0
 
 - Home Assistant device "BMCU Watcher" through MQTT discovery (Mosquitto app): status, last error, retry counters, request topic and connection sensors, and a select to switch between `observe` and `retry` without a restart.

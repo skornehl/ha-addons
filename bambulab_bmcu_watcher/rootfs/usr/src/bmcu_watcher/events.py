@@ -1,7 +1,7 @@
 """What the watcher and the retry engine tell the outside world.
 
 Kinds: connected, disconnected, request_topic, dispatch, error, retry, resend,
-success, exhausted, aborted, developer_mode_required, mode.
+success, exhausted, aborted, developer_mode_required, mode, cloud_login.
 """
 
 from __future__ import annotations
@@ -25,6 +25,14 @@ class ModeCommand:
     """Mode change requested from Home Assistant (select entity)."""
 
     mode: str
+
+
+@dataclass(frozen=True)
+class EntityCommand:
+    """A command for another entity (select, button, text) from Home Assistant."""
+
+    key: str
+    value: str
 
 
 @dataclass
