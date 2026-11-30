@@ -1,0 +1,353 @@
+"""Retry mode: acknowledge the BMCU start error and send the same job again.
+
+The cycle follows OrcaStudio's BMCU auto retry (see docs/HANDOVER.md §7):
+
+    IDLE --BMCU error--> WAIT_READY (clean_print_error, close dialog, ignore)
+    WAIT_READY --printer idle, no error--> COUNTDOWN --> resend --> VERIFY
+    VERIFY --RUNNING--> success
+    VERIFY --BMCU error again--> next attempt, until max_retries
+
+Guards: never send anything while a print runs or pauses, only react to the
+configured BMCU codes, give up on a new job from someone else, on a lost
+connection, a cancelled task, "device busy" or a rejected command, and never
+retry the same job again after a cycle ended.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+import time
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from . import codes
+from .diagnostics import Diagnostics
+from .dispatch import Dispatch
+from .printer_mqtt import Link
+from .state import READY_STATES, Snapshot
+
+_LOGGER = logging.getLogger(__name__)
+
+# Our sequence ids, far from what slicers use, so the printer's answers can be
+# told apart from answers to other clients.
+SEQUENCE_BASE = 1_900_000_000
+BLOCKING_STATES = frozenset({"RUNNING", "PAUSE"})
+VERIFY_FAILED_WINDOW = 15.0
+
+
+class Phase(StrEnum):
+    IDLE = "idle"
+    WAIT_READY = "wait_ready"
+    COUNTDOWN = "countdown"
+    VERIFY = "verify"
+
+
+ACTIVE_PHASES = frozenset({Phase.WAIT_READY, Phase.COUNTDOWN, Phase.VERIFY})
+
+
+@dataclass(frozen=True)
+class RetrySettings:
+    max_retries: int = 3
+    countdown_seconds: float = 3.0
+    ready_timeout_seconds: float = 20.0
+    verify_timeout_seconds: float = 60.0
+    command_spacing_seconds: float = 1.5
+    resend_spacing_seconds: float = 2.5
+    dispatch_max_age_seconds: float = 600.0
+
+
+@dataclass
+class RetryTotals:
+    resends: int = 0
+    successes: int = 0
+    exhausted: int = 0
+    aborted: int = 0
+    outcomes: list[str] = field(default_factory=list)
+
+
+class RetryEngine:
+    def __init__(
+        self,
+        settings: RetrySettings,
+        link: Link,
+        diagnostics: Diagnostics,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._settings = settings
+        self._link = link
+        self._diag = diagnostics
+        self._clock = clock
+        self._seq = itertools.count(SEQUENCE_BASE)
+        self._own_seqs: dict[str, float] = {}
+        self._queue: deque[dict[str, Any]] = deque()
+
+        self.phase = Phase.IDLE
+        self.attempts = 0
+        self.dispatch: Dispatch | None = None
+        self.developer_mode_required = False
+        self.totals = RetryTotals()
+        self._consumed = True
+        self._deadline = 0.0
+        self._last_send_at = 0.0
+        self._last_command_at: float | None = None
+        self._last_resend_at: float | None = None
+
+    # inputs from the watcher ---------------------------------------------------
+
+    def is_own(self, sequence_id: str | None) -> bool:
+        return sequence_id is not None and sequence_id in self._own_seqs
+
+    def on_dispatch(self, dispatch: Dispatch) -> None:
+        """A print job from someone else (slicer, user, another integration)."""
+        current = self.dispatch
+        if (
+            current is not None
+            and dispatch.sequence_id is not None
+            and dispatch.sequence_id == current.sequence_id
+        ):
+            return  # the same command, seen on the request topic and in the answer
+        if self.phase in ACTIVE_PHASES:
+            self._finish("aborted", "another client sent a new print job")
+        self.dispatch = dispatch
+        self.attempts = 0
+        self._consumed = False
+        self._last_send_at = dispatch.seen_at
+
+    def on_own_answer(self, body: Mapping[str, Any]) -> None:
+        """The printer answered one of our resends."""
+        result = str(body.get("result", "")).lower()
+        if self.phase is Phase.VERIFY and result and result != "success":
+            self._finish("aborted", f"the printer rejected the resend ({body.get('reason', '-')})")
+
+    def on_bmcu_error(self, snap: Snapshot) -> None:
+        if self.developer_mode_required:
+            _LOGGER.warning("Not retrying: the printer needs developer mode for commands")
+            return
+        if self.phase in (Phase.WAIT_READY, Phase.COUNTDOWN):
+            return  # already acknowledging this error
+        reason = self._why_not(snap)
+        if reason is not None:
+            if self.phase is Phase.VERIFY:
+                self._finish("aborted", reason)
+            else:
+                _LOGGER.info("Not retrying: %s", reason)
+            return
+        dispatch = self.dispatch
+        if dispatch is None:  # pragma: no cover - _why_not checks this
+            return
+        if self.attempts >= self._settings.max_retries:
+            self._finish(
+                "exhausted",
+                f"still failing after {self.attempts} resends; send the job again by hand "
+                "or reset the BMCU",
+            )
+            return
+        self.phase = Phase.WAIT_READY
+        self._deadline = self._clock() + self._settings.ready_timeout_seconds
+        self._queue_acknowledge(snap)
+        _LOGGER.warning(
+            "Retrying '%s' (attempt %d of %d): acknowledging %s",
+            dispatch.name,
+            self.attempts + 1,
+            self._settings.max_retries,
+            codes.format_print_error(snap.print_error),
+        )
+        self._diag.event(
+            "retry_start",
+            attempt=self.attempts + 1,
+            code=codes.format_print_error(snap.print_error),
+        )
+
+    def on_snapshot(self, snap: Snapshot) -> None:
+        if self.phase is Phase.IDLE:
+            return
+        if snap.print_error == codes.PRINT_ERROR_TASK_CANCELLED:
+            self._finish("aborted", "the task was cancelled")
+        elif snap.print_error == codes.PRINT_ERROR_DEVICE_BUSY:
+            self._finish("aborted", "the printer reported 'device busy'")
+        elif self.phase is Phase.VERIFY and snap.gcode_state == "RUNNING" and snap.print_error == 0:
+            self._finish("success", "the print is running")
+
+    def on_hms(self, added: Iterable[str]) -> None:
+        if codes.HMS_MQTT_VERIFY_FAILED not in added or self._last_command_at is None:
+            return
+        if self._clock() - self._last_command_at > VERIFY_FAILED_WINDOW:
+            return
+        self.developer_mode_required = True
+        _LOGGER.error(
+            "The printer rejected our command (MQTT command verification failed). Retry mode "
+            "needs developer mode on the printer; no more commands are sent until the app restarts"
+        )
+        self._diag.event("developer_mode_required")
+        if self.phase in ACTIVE_PHASES:
+            self._finish("aborted", "developer mode is off")
+
+    def on_disconnect(self) -> None:
+        if self.phase in ACTIVE_PHASES:
+            self._finish("aborted", "the connection to the printer was lost")
+
+    def tick(self, snap: Snapshot | None) -> None:
+        now = self._clock()
+        self._expire_own_seqs(now)
+        if self.phase is Phase.IDLE or snap is None:
+            return
+        if self.phase is not Phase.VERIFY and snap.gcode_state in BLOCKING_STATES:
+            self._finish("aborted", "a print started in the meantime")
+            return
+        self._send_queued(now)
+
+        if self.phase is Phase.WAIT_READY:
+            if not self._queue and self._ready(snap):
+                self.phase = Phase.COUNTDOWN
+                self._deadline = now + self._settings.countdown_seconds
+                _LOGGER.info(
+                    "Printer is ready, resending in %.0f s", self._settings.countdown_seconds
+                )
+            elif now >= self._deadline:
+                self._finish(
+                    "exhausted",
+                    f"the printer did not become ready within "
+                    f"{self._settings.ready_timeout_seconds:.0f} s",
+                )
+        elif self.phase is Phase.COUNTDOWN and now >= self._deadline:
+            if not self._ready(snap):
+                self._finish("exhausted", "the printer was not ready when the countdown ended")
+            elif (
+                self._last_resend_at is None
+                or now - self._last_resend_at >= self._settings.resend_spacing_seconds
+            ):
+                self._resend(now)
+        elif self.phase is Phase.VERIFY and now >= self._deadline:
+            if snap.gcode_state == "PREPARE" and snap.print_error == 0:
+                self._finish("success", "no error while the printer prepares the print")
+            else:
+                self._finish("exhausted", "the printer did not start the job")
+
+    # internals --------------------------------------------------------------------
+
+    def _why_not(self, snap: Snapshot) -> str | None:
+        dispatch = self.dispatch
+        if dispatch is None:
+            return "no print job was seen, so there is nothing to resend"
+        if self._consumed:
+            return f"the job '{dispatch.name}' was already handled"
+        if not dispatch.resendable:
+            return f"the job uses a {dispatch.scheme} URL, only local files are resent"
+        if self._clock() - self._last_send_at > self._settings.dispatch_max_age_seconds:
+            return f"the job '{dispatch.name}' is too old"
+        if snap.gcode_state in BLOCKING_STATES:
+            return "a print is running"
+        return None
+
+    @staticmethod
+    def _ready(snap: Snapshot) -> bool:
+        return snap.gcode_state in READY_STATES and snap.print_error == 0
+
+    def _next_seq(self) -> str:
+        seq = str(next(self._seq))
+        self._own_seqs[seq] = self._clock()
+        return seq
+
+    def _expire_own_seqs(self, now: float) -> None:
+        for seq, sent in list(self._own_seqs.items()):
+            if now - sent > 600:
+                del self._own_seqs[seq]
+
+    def _queue_acknowledge(self, snap: Snapshot) -> None:
+        error = snap.print_error
+        self._queue.append(
+            {
+                "print": {
+                    "command": "clean_print_error",
+                    "subtask_id": snap.subtask_id or "0",
+                    "print_error": error,
+                }
+            }
+        )
+        self._queue.append(
+            {
+                "system": {
+                    "command": "uiop",
+                    "name": "print_error",
+                    "action": "close",
+                    "source": 1,
+                    "type": "dialog",
+                    "err": codes.print_error_hex(error),
+                }
+            }
+        )
+        if snap.job_id and snap.job_id != "0":
+            self._queue.append(
+                {
+                    "print": {
+                        "command": "ignore",
+                        "err": str(error),
+                        "param": "reserve",
+                        "job_id": snap.job_id,
+                    }
+                }
+            )
+
+    def _send_queued(self, now: float) -> None:
+        if not self._queue:
+            return
+        if (
+            self._last_command_at is not None
+            and now - self._last_command_at < self._settings.command_spacing_seconds
+        ):
+            return
+        payload = self._queue.popleft()
+        ((section, body),) = payload.items()
+        body = {**body, "sequence_id": self._next_seq()}
+        if self._link.publish({section: body}):
+            self._last_command_at = now
+            _LOGGER.info("Sent %s.%s", section, body["command"])
+        else:
+            self._finish("aborted", f"could not send {body['command']}")
+
+    def _resend(self, now: float) -> None:
+        dispatch = self.dispatch
+        if dispatch is None:  # pragma: no cover - guarded by on_bmcu_error
+            self._finish("aborted", "no job to resend")
+            return
+        payload = dispatch.resend_payload(self._next_seq())
+        if not self._link.publish(payload):
+            self._finish("aborted", "could not send the print job")
+            return
+        self.attempts += 1
+        self.totals.resends += 1
+        self._last_command_at = now
+        self._last_resend_at = now
+        self._last_send_at = now
+        self.phase = Phase.VERIFY
+        self._deadline = now + self._settings.verify_timeout_seconds
+        _LOGGER.warning(
+            "Resent '%s' (attempt %d of %d)",
+            dispatch.name,
+            self.attempts,
+            self._settings.max_retries,
+        )
+        self._diag.event("resend", attempt=self.attempts, payload=payload)
+
+    def _finish(self, outcome: str, reason: str) -> None:
+        name = self.dispatch.name if self.dispatch else "?"
+        self.phase = Phase.IDLE
+        self._queue.clear()
+        self._consumed = True
+        self.totals.outcomes.append(outcome)
+        if outcome == "success":
+            self.totals.successes += 1
+            _LOGGER.info(
+                "Retry succeeded for '%s' after %d resend(s): %s", name, self.attempts, reason
+            )
+        elif outcome == "exhausted":
+            self.totals.exhausted += 1
+            _LOGGER.error("Retry gave up on '%s': %s", name, reason)
+        else:
+            self.totals.aborted += 1
+            _LOGGER.warning("Retry stopped for '%s': %s", name, reason)
+        self._diag.event("retry_end", outcome=outcome, reason=reason, attempts=self.attempts)

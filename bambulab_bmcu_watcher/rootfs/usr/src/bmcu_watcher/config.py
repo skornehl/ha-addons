@@ -24,6 +24,7 @@ DEFAULT_SUPPRESS_HMS_CODES = (
     "0503040000010044",
 )
 LOG_LEVELS = ("debug", "info", "warning", "error")
+MODES = ("observe", "retry")
 
 _SERIAL_RE = re.compile(r"^[0-9A-Z]{10,20}$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
@@ -45,6 +46,10 @@ class Config:
     error_codes: frozenset[int] = frozenset(int(c, 16) for c in DEFAULT_ERROR_CODES)
     suppress_hms_codes: frozenset[str] = frozenset(DEFAULT_SUPPRESS_HMS_CODES)
     log_level: str = "info"
+    mode: str = "observe"
+    max_retries: int = 3
+    retry_countdown_seconds: int = 3
+    ready_timeout_seconds: int = 20
 
     @property
     def report_topic(self) -> str:
@@ -100,6 +105,13 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     if log_level not in LOG_LEVELS:
         problems.append(f"log_level must be one of {', '.join(LOG_LEVELS)}")
 
+    mode = str(options.get("mode") or "observe").lower()
+    if mode not in MODES:
+        problems.append(f"mode must be one of {', '.join(MODES)}")
+    max_retries = _parse_int(options, "max_retries", 3, (1, 10), problems)
+    countdown = _parse_int(options, "retry_countdown_seconds", 3, (1, 60), problems)
+    ready_timeout = _parse_int(options, "ready_timeout_seconds", 20, (5, 120), problems)
+
     if problems:
         raise ConfigError("; ".join(problems))
 
@@ -110,7 +122,26 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         error_codes=frozenset(int(c, 16) for c in error_codes),
         suppress_hms_codes=frozenset(c.upper() for c in suppress_hms),
         log_level=log_level,
+        mode=mode,
+        max_retries=max_retries,
+        retry_countdown_seconds=countdown,
+        ready_timeout_seconds=ready_timeout,
     )
+
+
+def _parse_int(
+    options: Mapping[str, Any],
+    name: str,
+    default: int,
+    bounds: tuple[int, int],
+    problems: list[str],
+) -> int:
+    low, high = bounds
+    value = options.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        problems.append(f"{name} must be a whole number from {low} to {high}")
+        return default
+    return value
 
 
 def _parse_codes(

@@ -210,17 +210,16 @@ def test_non_json_message_is_ignored(rig):
     assert not rig.watcher.state.has_data
 
 
-def test_job_answer_without_visible_dispatch_is_pointed_out(rig, caplog):
+def test_job_answer_counts_as_dispatch(rig, caplog):
     caplog.set_level(logging.INFO)
-    rig.connect()
+    rig.connect(request_granted=False)
     rig.report(gcode_state="IDLE", print_error=0, hms=[])
-    rig.watcher.handle(
-        Message(REPORT, {"print": {"command": "project_file", "result": "success"}}, 9)
-    )
+    answer = {**PROJECT_FILE["print"], "result": "success"}
+    rig.watcher.handle(Message(REPORT, {"print": answer}, 9))
     rig.advance(2)
     rig.report(gcode_state="FAILED", print_error=83902621)
-    assert "no print job was seen" in caplog.text
-    assert "printer did answer a project_file command 2 s earlier" in caplog.text
+    assert "print job seen 2 s earlier (printer's answer)" in caplog.text
+    assert "could be resent automatically" in caplog.text
 
 
 def test_probe_disconnects_do_not_delay_full_status(rig, caplog):
@@ -259,22 +258,52 @@ def test_project_file_answer_contents_are_logged(rig, caplog):
     answer = {**PROJECT_FILE["print"], "result": "success"}
     rig.watcher.handle(Message(REPORT, {"print": answer}, 300))
     rig.report(gcode_state="PREPARE", gcode_file="Metadata/plate_1.gcode", subtask_name="Cube")
-    rig.report(gcode_state="FAILED", print_error=83902621)
     text = caplog.text
+    assert "Print job sent to the printer (printer answered): 'Cube'" in text
     assert "The project_file answer contains ams_mapping, bed_leveling, command" in text
     assert "url ftp://***/Cube.gcode.3mf" in text
     assert "PREPARE ('Cube'), file Metadata/plate_1.gcode" in text
-    assert "that answer carries url and ams_mapping (url scheme ftp)" in text
-    assert "a resend could be rebuilt from it" in text
 
 
-def test_project_file_answer_without_url_is_not_rebuildable(rig, caplog):
-    caplog.set_level(logging.INFO)
+def test_failed_project_file_answer_is_not_a_dispatch(rig):
     rig.connect(request_granted=False)
     rig.report(gcode_state="IDLE", print_error=0, hms=[])
-    rig.watcher.handle(
-        Message(REPORT, {"print": {"command": "project_file", "result": "success"}}, 9)
+    answer = {**PROJECT_FILE["print"], "result": "fail", "reason": "busy"}
+    rig.watcher.handle(Message(REPORT, {"print": answer}, 9))
+    assert rig.watcher.last_dispatch is None
+
+
+def test_same_job_on_request_topic_and_in_answer_is_one_dispatch(rig, caplog):
+    caplog.set_level(logging.INFO)
+    rig.connect()
+    rig.request(PROJECT_FILE)
+    answer = {**PROJECT_FILE["print"], "result": "success"}
+    rig.watcher.handle(Message(REPORT, {"print": answer}, 9))
+    assert caplog.text.count("Print job sent to the printer") == 1
+
+
+def test_versions_from_other_clients_are_logged_once(rig, caplog):
+    caplog.set_level(logging.INFO)
+    rig.connect()
+    info = {"info": {"command": "get_version", "module": [{"name": "ota", "sw_ver": "1"}]}}
+    rig.watcher.handle(Message(REPORT, info, 9))
+    rig.watcher.handle(Message(REPORT, info, 9))
+    assert caplog.text.count("Firmware versions") == 1
+
+
+def test_unexpected_hms_logs_ams_state(rig, caplog):
+    caplog.set_level(logging.INFO)
+    rig.connect()
+    rig.report(
+        gcode_state="RUNNING",
+        print_error=0,
+        hms=[],
+        ams_status=768,
+        layer_num=12,
+        ams={"tray_now": "2", "tray_tar": "3", "tray_pre": "2"},
     )
-    rig.report(print_error=83902621)
-    assert "does not carry both url and ams_mapping (url scheme None)" in caplog.text
-    assert "a resend could not be rebuilt" in caplog.text
+    rig.report(hms=[{"attr": 0x07000200, "code": 0x00020001}])
+    assert (
+        "HMS 0700_0200_0002_0001: unknown; AMS state: tray_now 2, tray_tar 3, tray_pre 2, "
+        "ams_status 768, gcode_state RUNNING, layer 12" in caplog.text
+    )

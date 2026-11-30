@@ -14,13 +14,14 @@ from .diagnostics import Diagnostics
 from .printer_mqtt import Event, PrinterClient
 from .redact import RedactingFormatter, Redactor, mask_serial
 from .request_probe import RequestTopicProbe
+from .retry import RetryEngine, RetrySettings
 from .store import Store
 from .watcher import Watcher
 
 _LOGGER = logging.getLogger("bmcu_watcher")
 _LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
 _DATE_FORMAT = "%H:%M:%S"
-TICK_SECONDS = 1.0
+TICK_SECONDS = 0.5
 
 
 def setup_logging(redactor: Redactor, level: str = "info") -> None:
@@ -44,10 +45,11 @@ def main() -> int:
     redactor = Redactor([cfg.access_code], [cfg.printer_serial])
     setup_logging(redactor, cfg.log_level)
     _LOGGER.info(
-        "config ok (version %s, printer %s, serial %s, mode observe)",
+        "config ok (version %s, printer %s, serial %s, mode %s)",
         __version__,
         cfg.printer_host,
         mask_serial(cfg.printer_serial),
+        cfg.mode,
     )
 
     events: queue.Queue[Event | None] = queue.Queue()
@@ -64,7 +66,23 @@ def main() -> int:
     diagnostics = Diagnostics(redactor)
     diagnostics.event("start", version=__version__, host=cfg.printer_host)
     client = PrinterClient(cfg, events)
-    watcher = Watcher(cfg, client, diagnostics, RequestTopicProbe(Store()))
+    retry = None
+    if cfg.mode == "retry":
+        retry = RetryEngine(
+            RetrySettings(
+                max_retries=cfg.max_retries,
+                countdown_seconds=cfg.retry_countdown_seconds,
+                ready_timeout_seconds=cfg.ready_timeout_seconds,
+            ),
+            client,
+            diagnostics,
+        )
+        _LOGGER.info(
+            "Retry mode: BMCU start errors are acknowledged and the job is sent again "
+            "(up to %d times); this needs developer mode on the printer",
+            cfg.max_retries,
+        )
+    watcher = Watcher(cfg, client, diagnostics, RequestTopicProbe(Store()), retry=retry)
     client.start()
     try:
         while not stop.is_set():

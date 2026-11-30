@@ -18,6 +18,6 @@ LABEL \
     io.hass.type="app" \
     io.hass.arch="aarch64|amd64" \
     org.opencontainers.image.title="Home Assistant App: Bambu Lab BMCU Watcher" \
-    org.opencontainers.image.description="Watches a Bambu Lab printer with BMCU for the 050X_409D start error (observe only for now)." \
+    org.opencontainers.image.description="Watches a Bambu Lab printer with BMCU for the 050X_409D start error and can resend the job." \
     org.opencontainers.image.source="https://github.com/skornehl/ha-addons" \
     org.opencontainers.image.licenses="AGPL-3.0-or-later"

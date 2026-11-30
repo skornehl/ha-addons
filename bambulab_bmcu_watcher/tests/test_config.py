@@ -65,3 +65,24 @@ def test_load_file(tmp_path):
 def test_load_missing_file(tmp_path):
     with pytest.raises(config.ConfigError, match="not found"):
         config.load(tmp_path / "missing.json")
+
+
+def test_retry_options():
+    cfg = config.from_mapping({**VALID, "mode": "retry", "max_retries": 5})
+    assert cfg.mode == "retry"
+    assert cfg.max_retries == 5
+    assert config.from_mapping(VALID).mode == "observe"
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"mode": "notify"}, "mode must be one of observe, retry"),
+        ({"max_retries": 11}, "max_retries must be a whole number from 1 to 10"),
+        ({"retry_countdown_seconds": True}, "retry_countdown_seconds"),
+        ({"ready_timeout_seconds": "20"}, "ready_timeout_seconds"),
+    ],
+)
+def test_invalid_retry_options(override, message):
+    with pytest.raises(config.ConfigError, match=message):
+        config.from_mapping({**VALID, **override})

@@ -16,6 +16,20 @@ configuration:
   suppress_hms_codes:
     name: Expected HMS warnings
     description: HMS codes (16 hex digits) that a BMCU always causes. They are logged as expected instead of as a problem.
+  mode:
+    name: Mode
+    description: >-
+      observe only logs. retry acknowledges a BMCU start error and sends the same job
+      again; it needs developer mode on the printer.
+  max_retries:
+    name: Maximum resends
+    description: How often one job is sent again before the app gives up.
+  retry_countdown_seconds:
+    name: Countdown before a resend
+    description: Seconds between "printer ready" and the resend.
+  ready_timeout_seconds:
+    name: Wait for the printer
+    description: Seconds the app waits for the printer to clear the error before it gives up.
   log_level:
     name: Log level
     description: How much the app writes to its log.
