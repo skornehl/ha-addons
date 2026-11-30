@@ -37,6 +37,16 @@ Developer mode on the printer should not be needed for this.
 If the printer reports a different code than `050X_409D`, the line starts with
 `Print error` instead. Add that code to `error_codes`.
 
+### Request topic on the P1S
+
+On a P1S with firmware 01.10.00.00 the printer closes the connection as soon
+as a client subscribes to its request topic. At the first start you therefore
+see three `Disconnected from the printer` lines within a few seconds, followed
+by `The printer does not let the app read its request topic`. That is
+expected: the app stops trying for 24 hours and keeps reading the status
+reports. It then learns about a print job from the printer's answer to it
+(`The project_file answer contains ...`).
+
 ## Configuration
 
 | Option | Meaning |

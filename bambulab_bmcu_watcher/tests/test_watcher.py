@@ -160,9 +160,9 @@ def test_versions_logged_once(rig, caplog):
 def test_get_version_retried_a_few_times_when_unanswered(rig):
     rig.connect()
     rig.report(gcode_state="IDLE", print_error=0, hms=[])
-    for _ in range(5):
-        rig.advance(301)
-    assert rig.link.commands().count("get_version") == 3
+    for _ in range(10):
+        rig.advance(61)
+    assert rig.link.commands().count("get_version") == 5
 
 
 def test_pushall_rate_limited_across_reconnects(rig):
@@ -221,3 +221,60 @@ def test_job_answer_without_visible_dispatch_is_pointed_out(rig, caplog):
     rig.report(gcode_state="FAILED", print_error=83902621)
     assert "no print job was seen" in caplog.text
     assert "printer did answer a project_file command 2 s earlier" in caplog.text
+
+
+def test_probe_disconnects_do_not_delay_full_status(rig, caplog):
+    """Field log 2026-11-30: three quick disconnects during the request topic probe."""
+    caplog.set_level(logging.INFO)
+    for _ in range(3):
+        rig.connect(request_granted=None)
+        rig.advance(1)
+        rig.watcher.handle(Disconnected("Unspecified error"))
+        rig.advance(5)
+    rig.connect(request_granted=None)
+    rig.report(wifi_signal="-50dBm")  # a delta without the printer state
+    assert "Printer state:" not in caplog.text
+    rig.advance(30)
+    assert rig.link.commands().count("pushall") == 2
+    rig.report(gcode_state="IDLE", print_error=0, hms=[])
+    assert "Printer state: IDLE, print_error none, HMS none" in caplog.text
+    rig.advance(600)
+    assert rig.link.commands().count("pushall") == 2
+
+
+def test_unanswered_pushall_falls_back_to_slow_retries(rig):
+    rig.connect()
+    for _ in range(10):
+        rig.advance(31)
+    # first pushall + 3 quick retries, then at most one per 5 minutes
+    assert rig.link.commands().count("pushall") == 4
+    rig.advance(300)
+    assert rig.link.commands().count("pushall") == 5
+
+
+def test_project_file_answer_contents_are_logged(rig, caplog):
+    caplog.set_level(logging.INFO)
+    rig.connect(request_granted=False)
+    rig.report(gcode_state="IDLE", print_error=0, hms=[])
+    answer = {**PROJECT_FILE["print"], "result": "success"}
+    rig.watcher.handle(Message(REPORT, {"print": answer}, 300))
+    rig.report(gcode_state="PREPARE", gcode_file="Metadata/plate_1.gcode", subtask_name="Cube")
+    rig.report(gcode_state="FAILED", print_error=83902621)
+    text = caplog.text
+    assert "The project_file answer contains ams_mapping, bed_leveling, command" in text
+    assert "url ftp://***/Cube.gcode.3mf" in text
+    assert "PREPARE ('Cube'), file Metadata/plate_1.gcode" in text
+    assert "that answer carries url and ams_mapping (url scheme ftp)" in text
+    assert "a resend could be rebuilt from it" in text
+
+
+def test_project_file_answer_without_url_is_not_rebuildable(rig, caplog):
+    caplog.set_level(logging.INFO)
+    rig.connect(request_granted=False)
+    rig.report(gcode_state="IDLE", print_error=0, hms=[])
+    rig.watcher.handle(
+        Message(REPORT, {"print": {"command": "project_file", "result": "success"}}, 9)
+    )
+    rig.report(print_error=83902621)
+    assert "does not carry both url and ams_mapping (url scheme None)" in caplog.text
+    assert "a resend could not be rebuilt" in caplog.text
