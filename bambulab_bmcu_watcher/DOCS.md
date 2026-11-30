@@ -1,51 +1,59 @@
 # Bambu Lab BMCU Watcher
 
 Printers of the Bambu Lab P1 series with newer firmware often reject a print
-start when a BMCU is attached (print error `050X_409D`). Sending the same job
-again usually works after one to three tries. This app is meant to spot that
-error and, in a later version, to resend the job for you.
+start when a BMCU is attached. Bambu Studio then shows "The firmware of AMS A
+does not match the printer" with the code `0500-409D`. Sending the same job
+again usually works after one to three tries. This app spots that error and,
+in retry mode, sends the job again for you.
 
-## What this version does
+## Modes
 
-Version 0.2 only **observes**. It connects to the printer over the local MQTT
-interface and writes to its log:
+- **observe** (default): the app only reads. It logs print jobs, printer state
+  changes, print errors and HMS codes, and explains each BMCU start error.
+- **retry**: on a BMCU start error the app acknowledges the error, waits until
+  the printer is idle, counts down and sends the same job again, up to
+  `max_retries` times. This needs **developer mode** on the printer (Settings,
+  LAN only, Developer Mode), because the printer ignores unsigned commands
+  otherwise. Bambu Handy and cloud printing do not work in developer mode.
 
-- when a slicer sends a print job (name, plate, AMS mapping),
-- printer state changes (`IDLE`, `PREPARE`, `RUNNING`, `FAILED`, ...),
-- print errors and HMS codes,
-- the firmware versions the printer reports, once after start.
+What retry mode never does:
 
-It sends only two read requests to the printer: `pushall` (full status, after
-connecting and at most every five minutes) and `get_version` (once). It never
-acknowledges errors, never starts or stops prints and changes no settings.
+- send anything while the printer prints, pauses or prepares a print,
+- react to any error other than the codes in `error_codes`,
+- retry a job after a cycle ended (success, gave up or stopped),
+- resend a job that came with a cloud download link (only local files),
+- continue after a lost connection, a cancelled task, "device busy", a
+  rejected command, or when someone else sends a new job in the meantime.
 
-Developer mode on the printer should not be needed for this.
+If the printer answers a command with "MQTT command verification failed",
+developer mode is off: the app stops sending commands until it restarts.
 
-## Diagnosis run
+## How the app sees the print job
 
-1. Fill in the options and start the app. The log should show
-   `Connected to the printer` and `Receiving status reports from the printer`.
-2. Print as you normally do until the BMCU error appears on the printer.
-3. Open the app log. Look for these lines:
-   - `BMCU start error 0500_409D (print_error 83902621, AMS 0)`: the exact
-     error code your printer reports.
-   - `Diagnosis: ...`: whether the app saw the print job before the error,
-     and whether it could resend it later.
-   - `The printer accepted the request topic subscription` or
-     `The printer does not let the app read its request topic`.
+On a P1S with firmware 01.10.00.00 the printer closes the connection as soon
+as a client subscribes to its request topic, so the slicer's command cannot be
+read there. At the first start you therefore see three
+`Disconnected from the printer` lines within a few seconds, followed by
+`The printer does not let the app read its request topic`. That is expected:
+the app stops trying for 24 hours.
+
+The printer answers every print job on its status topic and repeats the whole
+command in that answer (file, plate, AMS mapping, calibration flags). The app
+takes the job from there (`Print job sent to the printer (printer answered)`).
+
+## Reading the log
+
+- `BMCU start error 0500_409D (print_error 83902621, AMS 0)`: the printer
+  rejected the start because of the BMCU.
+- `Diagnosis: ...`: whether the app saw the job and could resend it.
+- `Retrying ... (attempt 1 of 3)`, `Resent ...`, `Retry succeeded ...`,
+  `Retry gave up ...` or `Retry stopped ...`: what retry mode did.
+- HMS codes other than the expected AMS firmware warning are logged with the
+  AMS state (active and target slot, AMS status), which helps with feeding
+  problems.
 
 If the printer reports a different code than `050X_409D`, the line starts with
 `Print error` instead. Add that code to `error_codes`.
-
-### Request topic on the P1S
-
-On a P1S with firmware 01.10.00.00 the printer closes the connection as soon
-as a client subscribes to its request topic. At the first start you therefore
-see three `Disconnected from the printer` lines within a few seconds, followed
-by `The printer does not let the app read its request topic`. That is
-expected: the app stops trying for 24 hours and keeps reading the status
-reports. It then learns about a print job from the printer's answer to it
-(`The project_file answer contains ...`).
 
 ## Configuration
 
@@ -54,6 +62,10 @@ reports. It then learns about a print job from the printer's answer to it
 | `printer_host` | IP address or host name of the printer. |
 | `printer_serial` | Serial number of the printer. |
 | `access_code` | LAN access code from the printer display (Settings, WLAN). It is stored by the Supervisor and never written to the log. |
+| `mode` | `observe` (default) or `retry`. |
+| `max_retries` | How often one job is sent again before the app gives up (1 to 10, default 3). |
+| `retry_countdown_seconds` | Seconds between "printer ready" and the resend (default 3). |
+| `ready_timeout_seconds` | Seconds the app waits for the printer to clear the error (default 20). |
 | `error_codes` | print_error values that mean "rejected because of the BMCU". Defaults: `0500409D` to `0503409D` (AMS unit 0 to 3). |
 | `suppress_hms_codes` | HMS warnings a BMCU always causes (`050X_0400_0001_0044`, "AMS firmware does not match"). They are logged as expected. |
 | `log_level` | `debug`, `info`, `warning` or `error`. |
@@ -70,12 +82,11 @@ part of a backup of this app.
 
 - The access code never appears in logs or files.
 - The serial number is shown with its last four characters only.
-- Download URLs in print jobs are cut down to the scheme and the file name,
-  because cloud prints carry signed links.
+- Download URLs in print jobs are cut down to the scheme and the file name.
 
 ## Coexistence with other Bambu Lab tools
 
 The app uses its own slug, opens no host ports and keeps exactly one MQTT
 connection to the printer with its own client ID (`bmcu-watcher-<uuid>`). It
 reconnects with a growing delay (5 seconds up to 5 minutes) so it does not take
-connection slots from the Bambu Lab integration, BamBuddy or your slicer.
+connection slots from the Bambu Lab integration or your slicer.

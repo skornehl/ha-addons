@@ -10,15 +10,20 @@ usually works after one to three tries. The goal of this app is to spot that
 error over the printer's local MQTT connection and resend the job for you,
 without touching printer or BMCU firmware.
 
-> **Status:** experimental. Version 0.2 only observes: it logs print jobs,
-> print errors and HMS codes and explains each BMCU start error. The automatic
-> retry follows in a later version. See the Documentation tab.
+> **Status:** experimental. By default the app only observes. With
+> `mode: retry` (needs developer mode on the printer) it acknowledges the BMCU
+> start error and sends the job again. See the Documentation tab.
 
 ## Tested with
 
 | Printer | Firmware | Mode | Result |
 | --- | --- | --- | --- |
-| P1S with BMCU 11.00.00.00 | 01.10.00.00 | LAN only, developer mode | Status reports readable. The request topic is not: the printer drops the connection right after the subscription. Print error code still to be confirmed. |
+| P1S with BMCU 11.00.00.00 (reports as `ams/0` AMS08) | 01.10.00.00 | LAN only, developer mode | Status reports readable. The request topic is not: the printer drops the connection right after the subscription. The printer's answer to `project_file` repeats the whole job (FTP URL, plate, `ams_mapping`, `ams_mapping2`, flags), so retry mode takes the job from there. Bambu Studio shows the start error as `0500-409D` ("The firmware of AMS A does not match the printer"). |
+
+Changes against the design notes: the job comes from the printer's answer
+instead of the request topic; there is no `notify` mode (the Bambu Lab
+integration already notifies); any new job from someone else ends a retry
+cycle, so there is no separate `recent_foreign_dispatch_seconds` option.
 
 ## Development
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Retry mode (`mode: retry`, needs developer mode on the printer): on a BMCU start error the app acknowledges the error, waits until the printer is idle and sends the same job again, up to `max_retries` times. It never sends anything while a print runs and stops on a new job from someone else, a lost connection, a cancelled task, "device busy" or a rejected command. Default stays `observe`.
+- The job is taken from the printer's answer to `project_file` when the request topic cannot be read (P1S).
+- New options: `mode`, `max_retries`, `retry_countdown_seconds`, `ready_timeout_seconds`.
+- HMS codes other than the expected AMS firmware warning are logged with the AMS slot state.
+- Firmware versions are logged only once, even when other clients ask for them.
+
 ## 0.2.1
 
 - After the short disconnects of the request topic check, the full status and the firmware versions are requested again within a minute instead of after five minutes, and the printer state is only described once it is known (no more `Printer state: ?`).
