@@ -18,6 +18,7 @@ from . import codes, request_probe
 from .config import Config
 from .diagnostics import Diagnostics
 from .dispatch import SOURCE_ANSWER, SOURCE_REQUEST, Dispatch
+from .events import NullReporter, Reporter
 from .printer_mqtt import (
     Connected,
     ConnectFailed,
@@ -68,9 +69,11 @@ class Watcher:
         *,
         clock: Callable[[], float] = time.monotonic,
         retry: RetryEngine | None = None,
+        reporter: Reporter | None = None,
     ) -> None:
         self._cfg = cfg
         self._retry = retry
+        self._reporter: Reporter = reporter or NullReporter()
         self._link = link
         self._diag = diagnostics
         self._probe = probe
@@ -119,6 +122,7 @@ class Watcher:
                 "should show up in this log"
             )
             self._diag.event("request_topic", status=request_probe.ACTIVE)
+            self._reporter.emit("request_topic", {"status": request_probe.ACTIVE})
 
         if self.connected and self._report_subscribed:
             self._maybe_pushall(now)
@@ -141,6 +145,7 @@ class Watcher:
         self._pushall_due = True
         _LOGGER.info("Connected to the printer")
         self._diag.event("connected")
+        self._reporter.emit("connected", {})
         self._link.subscribe(self._cfg.report_topic)
         if self._retry is not None:
             self._retry.on_connect()
@@ -152,6 +157,7 @@ class Watcher:
                 "Not reading the request topic (%s); print jobs come from the printer's answers",
                 self._probe.reason or "rejected earlier",
             )
+            self._reporter.emit("request_topic", {"status": request_probe.REJECTED})
 
     def _on_connect_failed(self, event: ConnectFailed) -> None:
         self.connected = False
@@ -177,6 +183,7 @@ class Watcher:
         if was_connected:
             _LOGGER.warning("Disconnected from the printer (%s)", event.reason)
             self._diag.event("disconnected", reason=event.reason)
+            self._reporter.emit("disconnected", {"reason": event.reason})
         if self._probe.disconnected() == request_probe.REJECTED:
             self._log_request_topic_rejected()
         if self._retry is not None:
@@ -213,6 +220,7 @@ class Watcher:
             self._probe.reason,
         )
         self._diag.event("request_topic", status=request_probe.REJECTED, reason=self._probe.reason)
+        self._reporter.emit("request_topic", {"status": request_probe.REJECTED})
 
     # requests we send (read-only) --------------------------------------------
 
@@ -431,6 +439,15 @@ class Watcher:
             dispatch_age_s=None if age is None else round(age, 1),
             dispatch=dispatch.body if recent and dispatch is not None else None,
         )
+        self._reporter.emit(
+            "error",
+            {
+                "code": codes.format_print_error(code),
+                "print_error": code,
+                "job": snap.subtask_name,
+                "attempt": self._retry.attempts if self._retry is not None else 0,
+            },
+        )
         if self._retry is not None:
             self._retry.on_bmcu_error(snap)
 
@@ -541,5 +558,6 @@ class Watcher:
                 "dispatch", source=source, body=dispatch.body, url_scheme=dispatch.scheme
             )
             self._diag.capture("print job sent")
+            self._reporter.emit("dispatch", {"job": dispatch.name, "source": source})
         if self._retry is not None:
             self._retry.on_dispatch(dispatch)

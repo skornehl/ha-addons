@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Home Assistant device "BMCU Watcher" through MQTT discovery (Mosquitto app): status, last error, retry counters, request topic and connection sensors, and a select to switch between `observe` and `retry` without a restart.
+- Events `bambulab_bmcu_watcher_error`, `_retry`, `_success`, `_exhausted` and `_aborted` for automations.
+- A notification in Home Assistant when a retry gives up or developer mode is missing; optionally also to a `notify_service`.
+- Diagnostic files now live in the app's own folder under `/addon_configs`, so they can be opened with Samba or a file editor. Existing files are moved there.
+
 ## 0.3.4
 
 - A new job sent while the printer still showed FINISH (or a cancel code) from the previous print was taken as already finished and never retried ("Not retrying: the job '…' was already handled"). A job now only counts as finished or cancelled after it was seen preparing or printing.

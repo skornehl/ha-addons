@@ -30,6 +30,7 @@ _SERIAL_RE = re.compile(r"^[0-9A-Z]{10,20}$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
 _ERROR_CODE_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
 _HMS_CODE_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
+_NOTIFY_RE = re.compile(r"^notify\.[a-z0-9_]+$")
 
 
 class ConfigError(ValueError):
@@ -50,6 +51,8 @@ class Config:
     max_retries: int = 3
     retry_countdown_seconds: int = 3
     ready_timeout_seconds: int = 20
+    ha_mqtt_discovery: bool = True
+    notify_service: str | None = None
 
     @property
     def report_topic(self) -> str:
@@ -115,6 +118,14 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     countdown = _parse_int(options, "retry_countdown_seconds", 3, (1, 60), problems)
     ready_timeout = _parse_int(options, "ready_timeout_seconds", 20, (5, 120), problems)
 
+    discovery = options.get("ha_mqtt_discovery", True)
+    if not isinstance(discovery, bool):
+        problems.append("ha_mqtt_discovery must be true or false")
+        discovery = True
+    notify_service = str(options.get("notify_service") or "").strip() or None
+    if notify_service is not None and not _NOTIFY_RE.match(notify_service):
+        problems.append("notify_service must look like notify.mobile_app_phone")
+
     if problems:
         raise ConfigError("; ".join(problems))
 
@@ -129,6 +140,8 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         max_retries=max_retries,
         retry_countdown_seconds=countdown,
         ready_timeout_seconds=ready_timeout,
+        ha_mqtt_discovery=discovery,
+        notify_service=notify_service,
     )
 
 
