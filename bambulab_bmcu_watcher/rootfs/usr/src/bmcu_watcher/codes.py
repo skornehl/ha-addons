@@ -86,7 +86,9 @@ def describe_print_error(value: int) -> str:
     if value == PRINT_ERROR_DEVICE_BUSY:
         return "device busy, cannot start a new task"
     if value & 0xFF00FFFF == 0x0500409D:
-        return f"print start rejected by the AMS check (AMS {ams_index(value)})"
+        return (
+            f"firmware of AMS {ams_index(value)} does not match the printer, print start rejected"
+        )
     return "unknown"
 
 

@@ -1,0 +1,350 @@
+"""Retry mode against a simulated printer (docs/HANDOVER.md §7 and §10)."""
+
+import logging
+
+import pytest
+
+from bmcu_watcher.dispatch import Dispatch
+from bmcu_watcher.printer_mqtt import Disconnected, Message
+from bmcu_watcher.retry import SEQUENCE_BASE, Phase
+from conftest import REPORT
+
+BMCU = 0x0500409D
+JOB = {
+    "command": "project_file",
+    "sequence_id": "20001",
+    "param": "Metadata/plate_1.gcode",
+    "url": "ftp:///stiftlehre.gcode.3mf",
+    "subtask_name": "stiftlehre",
+    "use_ams": True,
+    "ams_mapping": [3, -1, -1],
+    "ams_mapping2": [{"ams_id": 0, "slot_id": 3}],
+    "bed_leveling": True,
+    "md5": "abc",
+}
+
+
+def answer(rig, body, result="success"):
+    rig.watcher.handle(Message(REPORT, {"print": {**body, "result": result, "reason": result}}, 9))
+
+
+def slicer_sends_job(rig, body=None):
+    answer(rig, body or JOB)
+    rig.report(gcode_state="FAILED", print_error=0)  # leftover state, like in the field log
+
+
+def printer_rejects_start(rig):
+    rig.report(gcode_state="PREPARE", subtask_name="stiftlehre", subtask_id="0", job_id="0")
+    rig.report(gcode_state="FAILED", print_error=BMCU)
+
+
+def printer_clears_when_acknowledged(rig):
+    """Clear the error once clean_print_error went out (what the P1S should do)."""
+
+    def on_publish(payload):
+        body = payload.get("print", {})
+        if body.get("command") == "clean_print_error":
+            rig.report(print_error=0, gcode_state="IDLE")
+
+    rig.link.on_publish = on_publish
+
+
+def resends(rig):
+    return [
+        p["print"]
+        for p in rig.link.published
+        if p.get("print", {}).get("command") == "project_file"
+    ]
+
+
+def own_answer_and_start(rig, ok=True):
+    sent = resends(rig)[-1]
+    answer(rig, sent, "success")
+    rig.report(gcode_state="PREPARE")
+    if ok:
+        rig.report(gcode_state="RUNNING")
+    else:
+        rig.report(gcode_state="FAILED", print_error=BMCU)
+
+
+@pytest.fixture
+def ready(retry_rig):
+    rig = retry_rig
+    rig.connect(request_granted=False)
+    rig.report(gcode_state="FAILED", print_error=0, hms=[])
+    printer_clears_when_acknowledged(rig)
+    return rig
+
+
+def test_success_after_one_resend(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    assert rig.retry.phase is Phase.WAIT_READY
+    rig.run(1)
+    sent = [next(iter(p.values()))["command"] for p in rig.link.published]
+    assert "clean_print_error" in sent
+    rig.run(6)
+    (resend,) = resends(rig)
+    assert resend["url"] == JOB["url"]
+    assert resend["ams_mapping"] == [3, -1, -1]
+    assert resend["ams_mapping2"] == JOB["ams_mapping2"]
+    assert "result" not in resend and "reason" not in resend
+    assert int(resend["sequence_id"]) >= SEQUENCE_BASE
+    own_answer_and_start(rig)
+    assert rig.retry.totals.successes == 1
+    assert rig.retry.phase is Phase.IDLE
+    assert "Retry succeeded for 'stiftlehre' after 1 resend(s)" in caplog.text
+    assert rig.watcher.last_dispatch.sequence_id == "20001"  # own answer is not a new job
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_success_after_more_resends(ready, failures):
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    for _ in range(failures):
+        rig.run(8)
+        own_answer_and_start(rig, ok=False)
+    rig.run(8)
+    own_answer_and_start(rig)
+    assert len(resends(rig)) == failures + 1
+    assert rig.retry.totals.successes == 1
+
+
+def test_exhausted_after_max_retries(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    for _ in range(3):
+        rig.run(8)
+        own_answer_and_start(rig, ok=False)
+    rig.run(30)
+    assert len(resends(rig)) == 3
+    assert rig.retry.totals.exhausted == 1
+    assert "Retry gave up on 'stiftlehre': still failing after 3 resends" in caplog.text
+    # the same job is never retried again, even if the error shows up once more
+    rig.report(print_error=0)
+    rig.report(print_error=BMCU)
+    rig.run(30)
+    assert len(resends(rig)) == 3
+
+
+def test_resend_only_after_countdown_and_spacing(ready):
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(3)  # acknowledge commands go out 1.5 s apart, then the 3 s countdown starts
+    assert resends(rig) == []
+    rig.run(4)
+    assert len(resends(rig)) == 1
+
+
+def test_commands_are_spaced(ready):
+    rig = ready
+    rig.link.on_publish = None  # printer does not clear: we only look at the spacing
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    times = []
+    rig.link.on_publish = lambda payload: times.append(rig.clock.now)
+    rig.run(5)
+    assert len(times) == 2  # clean_print_error + uiop close (job_id "0" -> no ignore)
+    assert times[1] - times[0] >= 1.5
+
+
+def test_ignore_is_sent_when_there_is_a_job_id(ready):
+    rig = ready
+    rig.link.on_publish = None
+    slicer_sends_job(rig)
+    rig.report(gcode_state="PREPARE", job_id="1234", subtask_id="99")
+    rig.report(gcode_state="FAILED", print_error=BMCU)
+    rig.run(6)
+    bodies = [next(iter(p.values())) for p in rig.link.published]
+    clean = next(b for b in bodies if b["command"] == "clean_print_error")
+    ignore = next(b for b in bodies if b["command"] == "ignore")
+    uiop = next(b for b in bodies if b["command"] == "uiop")
+    assert clean["subtask_id"] == "99" and clean["print_error"] == BMCU
+    assert ignore["job_id"] == "1234" and ignore["err"] == str(BMCU)
+    assert uiop["err"] == "0500409D" and uiop["action"] == "close"
+
+
+def test_foreign_job_aborts_the_cycle(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    rig.link.on_publish = None
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(1)
+    answer(rig, {**JOB, "sequence_id": "20002", "subtask_name": "other"})
+    assert "Retry stopped for 'stiftlehre': another client sent a new print job" in caplog.text
+    assert rig.retry.phase is Phase.IDLE
+    assert rig.retry.dispatch.name == "other"
+    assert rig.retry.attempts == 0
+    rig.run(30)
+    assert resends(rig) == []
+
+
+def test_busy_answer_aborts(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(8)
+    rig.report(print_error=0x05004004)
+    assert "device busy" in caplog.text
+    assert rig.retry.totals.aborted == 1
+    rig.run(30)
+    assert len(resends(rig)) == 1
+
+
+def test_cancelled_task_aborts(ready):
+    rig = ready
+    rig.link.on_publish = None
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.report(print_error=0x0300400C)
+    assert rig.retry.phase is Phase.IDLE
+    rig.run(30)
+    assert resends(rig) == []
+
+
+def test_disconnect_aborts_and_never_resends_blindly(ready):
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(1)
+    rig.watcher.handle(Disconnected("lost"))
+    rig.run(10)
+    rig.connect(request_granted=None)
+    rig.report(gcode_state="IDLE", print_error=0)
+    rig.run(30)
+    assert resends(rig) == []
+    assert rig.retry.totals.aborted == 1
+
+
+def test_developer_mode_off_stops_all_commands(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    rig.link.on_publish = None
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(1)
+    rig.report(hms=[{"attr": 0x05000500, "code": 0x00010007}])
+    assert rig.retry.developer_mode_required
+    assert "needs developer mode" in caplog.text
+    count = len(rig.link.published)
+    rig.report(print_error=0)
+    answer(rig, {**JOB, "sequence_id": "20003"})
+    rig.report(print_error=BMCU)
+    rig.run(30)
+    writes = [p for p in rig.link.published[count:] if "pushing" not in p and "info" not in p]
+    assert writes == []
+
+
+def test_ready_timeout_gives_up(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    rig.link.on_publish = None  # the error never clears
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(25)
+    assert "did not become ready within 20 s" in caplog.text
+    assert resends(rig) == []
+
+
+def test_rejected_resend_aborts(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(8)
+    answer(rig, resends(rig)[-1], "fail")
+    assert "the printer rejected the resend" in caplog.text
+
+
+def test_no_job_means_no_commands(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    printer_rejects_start(rig)
+    rig.run(30)
+    assert "Not retrying: no print job was seen" in caplog.text
+    assert all("pushing" in p or "info" in p for p in rig.link.published)
+
+
+def test_cloud_url_is_not_resent(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig, {**JOB, "url": "https://cdn.example/x.3mf?sig=1"})
+    printer_rejects_start(rig)
+    rig.run(30)
+    assert "only local files are resent" in caplog.text
+    assert resends(rig) == []
+
+
+def test_old_job_is_not_resent(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    rig.run(700)
+    printer_rejects_start(rig)
+    assert "is too old" in caplog.text
+
+
+def test_never_touches_a_running_print(ready):
+    rig = ready
+    slicer_sends_job(rig)
+    rig.report(gcode_state="RUNNING", print_error=0)
+    rig.report(print_error=BMCU)  # the code showing up mid-print must not trigger anything
+    rig.run(30)
+    assert all("pushing" in p or "info" in p for p in rig.link.published)
+
+
+def test_print_started_elsewhere_while_waiting_aborts(ready):
+    rig = ready
+    rig.link.on_publish = None
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(1)
+    rig.report(print_error=0, gcode_state="RUNNING")
+    rig.run(30)
+    assert resends(rig) == []
+    assert rig.retry.totals.aborted == 1
+
+
+def test_project_file_never_sent_while_printer_is_busy(ready):
+    """Guard for every scenario: whenever a job goes out, the printer is idle."""
+    rig = ready
+    busy_at_send = []
+
+    def check(payload):
+        if payload.get("print", {}).get("command") == "project_file":
+            snap = rig.watcher.state.snapshot()
+            busy_at_send.append(snap.busy or snap.print_error != 0)
+        if payload.get("print", {}).get("command") == "clean_print_error":
+            rig.report(print_error=0, gcode_state="IDLE")
+
+    rig.link.on_publish = check
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    for _ in range(3):
+        rig.run(8)
+        own_answer_and_start(rig, ok=False)
+    assert busy_at_send == [False, False, False]
+
+
+def test_same_job_seen_twice_keeps_attempt_count(ready):
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(8)
+    rig.request({"print": JOB})  # the original command shows up late on the request topic
+    assert rig.retry.attempts == 1
+
+
+def test_resend_payload_from_answer():
+    dispatch = Dispatch(body={**JOB, "result": "success", "reason": "success"}, seen_at=0)
+    payload = dispatch.resend_payload("1900000005")
+    assert payload == {"print": {**JOB, "sequence_id": "1900000005"}}
+    assert dispatch.body["sequence_id"] == "20001"

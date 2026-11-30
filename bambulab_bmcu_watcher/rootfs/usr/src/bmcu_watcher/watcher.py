@@ -1,7 +1,8 @@
-"""Observe mode: follow the printer, log what matters for the BMCU start error.
+"""Follow the printer and log what matters for the BMCU start error.
 
-Runs entirely in the main thread. It reads; the only things it ever publishes
-are the read-only pushall and get_version requests.
+Runs entirely in the main thread. The watcher itself only publishes the
+read-only pushall and get_version requests; in retry mode it hands BMCU start
+errors to the RetryEngine, which is the only part that sends commands.
 """
 
 from __future__ import annotations
@@ -11,12 +12,12 @@ import itertools
 import logging
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from typing import Any
 
 from . import codes, request_probe
 from .config import Config
 from .diagnostics import Diagnostics
+from .dispatch import SOURCE_ANSWER, SOURCE_REQUEST, Dispatch
 from .printer_mqtt import (
     Connected,
     ConnectFailed,
@@ -26,7 +27,7 @@ from .printer_mqtt import (
     Message,
     Subscribed,
 )
-from .redact import redact_url, url_scheme
+from .retry import RetryEngine
 from .state import PrinterState, Snapshot
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,7 +41,6 @@ VERSION_RETRY_INTERVAL = 60.0
 VERSION_MAX_REQUESTS = 5
 PRUNE_INTERVAL = 3600.0
 DISPATCH_RELEVANT_SECONDS = 600.0
-RESENDABLE_SCHEMES = frozenset({"ftp", "file"})
 
 # Commands from other clients and printer answers worth an INFO line.
 NOTABLE_COMMANDS = frozenset(
@@ -58,38 +58,6 @@ NOTABLE_COMMANDS = frozenset(
 )
 
 
-@dataclass(frozen=True)
-class Dispatch:
-    """A project_file command seen on the request topic."""
-
-    body: dict[str, Any]
-    seen_at: float
-
-    @property
-    def name(self) -> str:
-        return str(self.body.get("subtask_name") or "?")
-
-    @property
-    def scheme(self) -> str | None:
-        return url_scheme(self.body.get("url"))
-
-    @property
-    def ams_mapping(self) -> Any:
-        return self.body.get("ams_mapping")
-
-    @property
-    def resendable(self) -> bool:
-        return self.scheme in RESENDABLE_SCHEMES
-
-    def summary(self) -> str:
-        url = self.body.get("url")
-        return (
-            f"'{self.name}' (plate {self.body.get('param', '?')}, "
-            f"url {redact_url(url) if isinstance(url, str) else '-'}, "
-            f"use_ams={self.body.get('use_ams', '-')}, ams_mapping={self.ams_mapping})"
-        )
-
-
 class Watcher:
     def __init__(
         self,
@@ -97,9 +65,12 @@ class Watcher:
         link: Link,
         diagnostics: Diagnostics,
         probe: request_probe.RequestTopicProbe,
+        *,
         clock: Callable[[], float] = time.monotonic,
+        retry: RetryEngine | None = None,
     ) -> None:
         self._cfg = cfg
+        self._retry = retry
         self._link = link
         self._diag = diagnostics
         self._probe = probe
@@ -109,8 +80,6 @@ class Watcher:
         self.state = PrinterState()
         self._prev: Snapshot | None = None
         self.last_dispatch: Dispatch | None = None
-        self._last_job_answer: float | None = None
-        self._last_job_answer_body: dict[str, Any] | None = None
         self._baseline_logged = False
         self.bmcu_errors = 0
 
@@ -122,6 +91,7 @@ class Watcher:
         self._pushall_pending = False
         self._unanswered_pushalls = 0
         self._versions_logged = False
+        self._versions_text: str | None = None
         self._version_requests = 0
         self._last_version_request: float | None = None
         self._last_prune: float | None = None
@@ -153,6 +123,9 @@ class Watcher:
         if self.connected and self._report_subscribed:
             self._maybe_pushall(now)
             self._maybe_get_version(now)
+
+        if self._retry is not None:
+            self._retry.tick(self._prev if self._baseline_logged else None)
 
         if self._last_prune is None or now - self._last_prune >= PRUNE_INTERVAL:
             self._last_prune = now
@@ -204,6 +177,8 @@ class Watcher:
             self._diag.event("disconnected", reason=event.reason)
         if self._probe.disconnected() == request_probe.REJECTED:
             self._log_request_topic_rejected()
+        if self._retry is not None:
+            self._retry.on_disconnect()
 
     def _on_subscribed(self, event: Subscribed) -> None:
         if event.topic == self._cfg.report_topic:
@@ -335,6 +310,8 @@ class Watcher:
             return
         if prev is not None:
             self._compare(prev, snap)
+        if self._retry is not None:
+            self._retry.on_snapshot(snap)
 
     def _log_baseline(self, snap: Snapshot) -> None:
         _LOGGER.info(
@@ -418,7 +395,12 @@ class Watcher:
         recent = dispatch is not None and age is not None and age <= DISPATCH_RELEVANT_SECONDS
         _LOGGER.info("Diagnosis: request topic subscription %s", self._probe.status)
         if recent and dispatch is not None and age is not None:
-            _LOGGER.info("Diagnosis: print job seen %.0f s earlier: %s", age, dispatch.summary())
+            _LOGGER.info(
+                "Diagnosis: print job seen %.0f s earlier (%s): %s",
+                age,
+                "printer's answer" if dispatch.source == SOURCE_ANSWER else "request topic",
+                dispatch.summary(),
+            )
             if dispatch.resendable and dispatch.ams_mapping is not None:
                 _LOGGER.info("Diagnosis: this job could be resent automatically")
             else:
@@ -430,30 +412,9 @@ class Watcher:
                 )
         else:
             _LOGGER.info(
-                "Diagnosis: no print job was seen on the request topic before this error "
-                "(cloud print, or the topic is not readable); it could not be resent automatically"
+                "Diagnosis: no print job was seen before this error; "
+                "it could not be resent automatically"
             )
-            answer = self._last_job_answer
-            body = self._last_job_answer_body
-            if answer is not None and self._clock() - answer <= DISPATCH_RELEVANT_SECONDS:
-                _LOGGER.info(
-                    "Diagnosis: the printer did answer a project_file command %.0f s earlier, "
-                    "so the job reached it by another way",
-                    self._clock() - answer,
-                )
-                if body is not None:
-                    echoed = Dispatch(body=body, seen_at=answer)
-                    _LOGGER.info(
-                        "Diagnosis: that answer %s url and ams_mapping (url scheme %s), so a "
-                        "resend %s be rebuilt from it",
-                        "carries"
-                        if echoed.resendable and echoed.ams_mapping is not None
-                        else "does not carry both",
-                        echoed.scheme,
-                        "could"
-                        if echoed.resendable and echoed.ams_mapping is not None
-                        else "could not",
-                    )
         self._diag.event(
             "bmcu_error",
             print_error=code,
@@ -468,6 +429,8 @@ class Watcher:
             dispatch_age_s=None if age is None else round(age, 1),
             dispatch=dispatch.body if recent and dispatch is not None else None,
         )
+        if self._retry is not None:
+            self._retry.on_bmcu_error(snap)
 
     def _on_hms_change(self, old: tuple[str, ...], new: tuple[str, ...]) -> None:
         added = [c for c in new if c not in old]
@@ -480,9 +443,29 @@ class Watcher:
             elif code in self._cfg.suppress_hms_codes:
                 _LOGGER.info("%s (expected with a BMCU)", text)
             else:
-                _LOGGER.info("%s", text)
+                _LOGGER.info("%s; AMS state: %s", text, self._ams_context())
+                self._diag.capture(f"HMS {codes.format_hms(code)}")
         for code in removed:
             _LOGGER.debug("HMS %s cleared", codes.format_hms(code))
+        if self._retry is not None and added:
+            self._retry.on_hms(added)
+
+    def _ams_context(self) -> str:
+        """Slot and AMS status fields, to make sense of feeding problems later."""
+        data = self.state.data
+        raw_ams = data.get("ams")
+        ams: Mapping[str, Any] = raw_ams if isinstance(raw_ams, Mapping) else {}
+        fields = {
+            "tray_now": ams.get("tray_now"),
+            "tray_tar": ams.get("tray_tar"),
+            "tray_pre": ams.get("tray_pre"),
+            "ams_status": data.get("ams_status"),
+            "gcode_state": data.get("gcode_state"),
+            "layer": data.get("layer_num"),
+        }
+        return (
+            ", ".join(f"{key} {value}" for key, value in fields.items() if value is not None) or "-"
+        )
 
     def _on_response(self, command: str, body: Mapping[str, Any]) -> None:
         if command not in NOTABLE_COMMANDS:
@@ -496,29 +479,33 @@ class Watcher:
         )
         self._diag.event("response", command=command, body=dict(body))
         if command == "project_file":
-            self._last_job_answer = self._clock()
-            self._last_job_answer_body = copy.deepcopy(dict(body))
-            echoed = Dispatch(body=self._last_job_answer_body, seen_at=self._last_job_answer)
-            _LOGGER.info(
-                "The project_file answer contains %s; job %s",
-                ", ".join(sorted(str(key) for key in body)),
-                echoed.summary(),
-            )
             self._diag.capture("printer answered project_file")
+            sequence_id = body.get("sequence_id")
+            if self._retry is not None and self._retry.is_own(
+                None if sequence_id is None else str(sequence_id)
+            ):
+                self._retry.on_own_answer(body)
+                return
+            if str(body.get("result", "")).lower() == "success":
+                self._on_dispatch(body, SOURCE_ANSWER)
 
     def _on_versions(self, info: Mapping[str, Any]) -> None:
         modules = info.get("module")
         if not isinstance(modules, list):
             return
         self._versions_logged = True
-        parts = []
+        parts: list[str] = []
         for module in modules:
             if not isinstance(module, Mapping):
                 continue
             hw = module.get("hw_ver")
             part = f"{module.get('name', '?')} {module.get('sw_ver', '?')}"
             parts.append(f"{part} ({hw})" if hw else part)
-        _LOGGER.info("Firmware versions: %s", "; ".join(parts) or "none reported")
+        text = "; ".join(parts) or "none reported"
+        if text == self._versions_text:
+            return  # another client asked; nothing new
+        self._versions_text = text
+        _LOGGER.info("Firmware versions: %s", text)
         self._diag.event("versions", modules=modules)
 
     def _on_request(self, payload: Mapping[str, Any]) -> None:
@@ -529,16 +516,33 @@ class Watcher:
             if not isinstance(command, str):
                 continue
             if section == "print" and command == "project_file":
-                self._on_dispatch(body)
+                self._on_dispatch(body, SOURCE_REQUEST)
             elif command in NOTABLE_COMMANDS:
                 _LOGGER.info("Another client sent %s.%s to the printer", section, command)
                 self._diag.event("foreign_command", section=section, body=dict(body))
             else:
                 _LOGGER.debug("Another client sent %s.%s", section, command)
 
-    def _on_dispatch(self, body: Mapping[str, Any]) -> None:
-        dispatch = Dispatch(body=copy.deepcopy(dict(body)), seen_at=self._clock())
-        self.last_dispatch = dispatch
-        _LOGGER.info("Print job sent to the printer: %s", dispatch.summary())
-        self._diag.event("dispatch", body=dispatch.body, url_scheme=dispatch.scheme)
-        self._diag.capture("print job sent")
+    def _on_dispatch(self, body: Mapping[str, Any], source: str) -> None:
+        dispatch = Dispatch(body=copy.deepcopy(dict(body)), seen_at=self._clock(), source=source)
+        previous = self.last_dispatch
+        same = (
+            previous is not None
+            and dispatch.sequence_id is not None
+            and previous.sequence_id == dispatch.sequence_id
+        )
+        if not same:
+            self.last_dispatch = dispatch
+            how = "printer answered" if source == SOURCE_ANSWER else "seen on the request topic"
+            _LOGGER.info("Print job sent to the printer (%s): %s", how, dispatch.summary())
+            if source == SOURCE_ANSWER:
+                _LOGGER.info(
+                    "The project_file answer contains %s",
+                    ", ".join(sorted(str(key) for key in body)),
+                )
+            self._diag.event(
+                "dispatch", source=source, body=dispatch.body, url_scheme=dispatch.scheme
+            )
+            self._diag.capture("print job sent")
+        if self._retry is not None:
+            self._retry.on_dispatch(dispatch)
