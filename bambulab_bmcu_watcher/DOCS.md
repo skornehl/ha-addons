@@ -41,6 +41,46 @@ The printer answers every print job on its status topic and repeats the whole
 command in that answer (file, plate, AMS mapping, calibration flags). The app
 takes the job from there (`Print job sent to the printer (printer answered)`).
 
+## In Home Assistant
+
+With the Mosquitto app and the MQTT integration set up, the app creates the
+device **BMCU Watcher (serial)** with these entities:
+
+| Entity | Meaning |
+| --- | --- |
+| `sensor.bmcu_watcher_status` | `disconnected`, `watching`, `retrying`, `exhausted` or `developer_mode_required` |
+| `sensor.bmcu_watcher_last_error` | Last BMCU error code, with time, job and attempt as attributes |
+| `sensor.bmcu_watcher_retries_total` | Resends so far |
+| `sensor.bmcu_watcher_retries_success_total` | Retry cycles that ended with a running print |
+| `select.bmcu_watcher_mode` | `observe` or `retry`, switchable at any time without a restart |
+| `binary_sensor.bmcu_watcher_request_topic_available` | Whether the printer lets the app read its request topic |
+| `binary_sensor.bmcu_watcher_printer_connected` | Connection to the printer |
+
+A mode chosen with the select is kept across restarts until you change the
+`mode` option itself.
+
+The app also fires these events: `bambulab_bmcu_watcher_error`,
+`bambulab_bmcu_watcher_retry`, `bambulab_bmcu_watcher_success`,
+`bambulab_bmcu_watcher_exhausted` and `bambulab_bmcu_watcher_aborted`. When a
+retry gives up or developer mode is missing, it creates a notification in Home
+Assistant and, if `notify_service` is set, sends it there too.
+
+To be told only when the automatic retry could not help, trigger on the
+exhausted event instead of the printer's error:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: bambulab_bmcu_watcher_exhausted
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      title: BMCU Watcher
+      message: "{{ trigger.event.data.job }} still failed after {{ trigger.event.data.attempts }} resends"
+```
+
+Without the Mosquitto app everything else works; there are just no entities.
+
 ## Reading the log
 
 - `BMCU start error 0500_409D (print_error 83902621, AMS 0)`: the printer
@@ -68,15 +108,19 @@ If the printer reports a different code than `050X_409D`, the line starts with
 | `ready_timeout_seconds` | Seconds the app waits for the printer to clear the error (default 20). |
 | `error_codes` | print_error values that mean "rejected because of the BMCU". Defaults: `0500409D` to `0503409D` (AMS unit 0 to 3). |
 | `suppress_hms_codes` | HMS warnings a BMCU always causes (`050X_0400_0001_0044`, "AMS firmware does not match"). They are logged as expected. |
+| `ha_mqtt_discovery` | Create the device and entities through the MQTT broker (default on). |
+| `notify_service` | Optional, e.g. `notify.mobile_app_phone`: also send the "gave up" and "developer mode" notifications there. |
 | `log_level` | `debug`, `info`, `warning` or `error`. |
 
 ## Diagnostic files
 
-Besides the log, the app writes JSON lines to `/data/diagnostics/YYYY-MM-DD.jsonl`
-inside its own data folder: events, the full printer state after connecting
-and the raw messages around a print start or error. Files older than seven
-days are deleted, and a file stops taking raw messages at 10 MB. The folder is
-part of a backup of this app.
+Besides the log, the app writes JSON lines to `diagnostics/YYYY-MM-DD.jsonl`
+in its own folder under `/addon_configs` (for example
+`/addon_configs/6dc2c37d_bambulab_bmcu_watcher/diagnostics`, reachable with
+the Samba share or a file editor app): events, the full printer state after
+connecting and the raw messages around a print start, an error or an
+unexpected HMS code. Files older than seven days are deleted, and a file stops
+taking raw messages at 10 MB.
 
 ## Privacy
 

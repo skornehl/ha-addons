@@ -27,6 +27,7 @@ from typing import Any
 from . import codes
 from .diagnostics import Diagnostics
 from .dispatch import Dispatch
+from .events import NullReporter, Reporter
 from .printer_mqtt import Link
 from .state import READY_STATES, Snapshot
 
@@ -75,9 +76,14 @@ class RetryEngine:
         settings: RetrySettings,
         link: Link,
         diagnostics: Diagnostics,
+        *,
         clock: Callable[[], float] = time.monotonic,
+        reporter: Reporter | None = None,
+        enabled: bool = True,
     ) -> None:
         self._settings = settings
+        self._reporter: Reporter = reporter or NullReporter()
+        self.enabled = enabled
         self._link = link
         self._diag = diagnostics
         self._clock = clock
@@ -97,6 +103,14 @@ class RetryEngine:
         self._last_resend_at: float | None = None
 
     # inputs from the watcher ---------------------------------------------------
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Switch retry on or off at runtime (mode select)."""
+        if self.enabled == enabled:
+            return
+        self.enabled = enabled
+        if not enabled and self.phase in ACTIVE_PHASES:
+            self._finish("aborted", "retry was switched off")
 
     def is_own(self, sequence_id: str | None) -> bool:
         return sequence_id is not None and sequence_id in self._own_seqs
@@ -124,6 +138,8 @@ class RetryEngine:
             self._finish("aborted", f"the printer rejected the resend ({body.get('reason', '-')})")
 
     def on_bmcu_error(self, snap: Snapshot) -> None:
+        if not self.enabled:
+            return
         if self.developer_mode_required:
             _LOGGER.warning("Not retrying: the printer needs developer mode for commands")
             return
@@ -161,6 +177,15 @@ class RetryEngine:
             attempt=self.attempts + 1,
             code=codes.format_print_error(snap.print_error),
         )
+        self._reporter.emit(
+            "retry",
+            {
+                "job": dispatch.name,
+                "attempt": self.attempts + 1,
+                "max_retries": self._settings.max_retries,
+                "code": codes.format_print_error(snap.print_error),
+            },
+        )
 
     def on_snapshot(self, snap: Snapshot) -> None:
         if self.phase is Phase.IDLE:
@@ -183,6 +208,7 @@ class RetryEngine:
             "needs developer mode on the printer; no more commands are sent until the app restarts"
         )
         self._diag.event("developer_mode_required")
+        self._reporter.emit("developer_mode_required", {})
         if self.phase in ACTIVE_PHASES:
             self._finish("aborted", "developer mode is off")
 
@@ -332,6 +358,7 @@ class RetryEngine:
             self._settings.max_retries,
         )
         self._diag.event("resend", attempt=self.attempts, payload=payload)
+        self._reporter.emit("resend", {"job": dispatch.name, "attempt": self.attempts})
 
     def _finish(self, outcome: str, reason: str) -> None:
         name = self.dispatch.name if self.dispatch else "?"
@@ -351,3 +378,4 @@ class RetryEngine:
             self.totals.aborted += 1
             _LOGGER.warning("Retry stopped for '%s': %s", name, reason)
         self._diag.event("retry_end", outcome=outcome, reason=reason, attempts=self.attempts)
+        self._reporter.emit(outcome, {"job": name, "attempts": self.attempts, "reason": reason})

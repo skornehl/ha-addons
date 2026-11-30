@@ -12,7 +12,9 @@ without touching printer or BMCU firmware.
 
 > **Status:** experimental. By default the app only observes. With
 > `mode: retry` (needs developer mode on the printer) it acknowledges the BMCU
-> start error and sends the job again. See the Documentation tab.
+> start error and sends the job again. It adds a BMCU Watcher device with
+> status, counters and a mode select to Home Assistant. See the Documentation
+> tab.
 
 ## Tested with
 
@@ -21,8 +23,9 @@ without touching printer or BMCU firmware.
 | P1S with BMCU 11.00.00.00 (reports as `ams/0` AMS08) | 01.10.00.00 | LAN only, developer mode | Status reports readable. The request topic is not: the printer drops the connection right after the subscription. The printer's answer to `project_file` repeats the whole job (FTP URL, plate, `ams_mapping`, `ams_mapping2`, flags), so retry mode takes the job from there. Bambu Studio shows the start error as `0500-409D` ("The firmware of AMS A does not match the printer"). |
 
 Changes against the design notes: the job comes from the printer's answer
-instead of the request topic; there is no `notify` mode (the Bambu Lab
-integration already notifies); any new job from someone else ends a retry
+instead of the request topic; there is no `notify` mode (the app notifies
+when a retry gives up, and the Bambu Lab integration already notifies on
+errors); any new job from someone else ends a retry
 cycle, so there is no separate `recent_foreign_dispatch_seconds` option.
 
 ## Development

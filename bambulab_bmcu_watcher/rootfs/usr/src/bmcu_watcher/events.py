@@ -1,0 +1,40 @@
+"""What the watcher and the retry engine tell the outside world.
+
+Kinds: connected, disconnected, request_topic, dispatch, error, retry, resend,
+success, exhausted, aborted, developer_mode_required, mode.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+
+class Reporter(Protocol):
+    def emit(self, kind: str, data: Mapping[str, Any]) -> None: ...
+
+
+class NullReporter:
+    def emit(self, kind: str, data: Mapping[str, Any]) -> None:
+        return None
+
+
+@dataclass(frozen=True)
+class ModeCommand:
+    """Mode change requested from Home Assistant (select entity)."""
+
+    mode: str
+
+
+@dataclass
+class RecordingReporter:
+    """Keeps everything that was emitted (tests, debugging)."""
+
+    events: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    def emit(self, kind: str, data: Mapping[str, Any]) -> None:
+        self.events.append((kind, dict(data)))
+
+    def kinds(self) -> list[str]:
+        return [kind for kind, _ in self.events]

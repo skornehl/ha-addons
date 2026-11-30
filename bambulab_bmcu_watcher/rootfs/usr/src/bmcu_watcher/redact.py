@@ -65,6 +65,11 @@ class Redactor:
         self._secrets = sorted({s for s in secrets if s}, key=len, reverse=True)
         self._serials = sorted({s for s in serials if s}, key=len, reverse=True)
 
+    def add_secret(self, secret: str | None) -> None:
+        """Mask one more secret from now on (e.g. the MQTT broker password)."""
+        if secret and secret not in self._secrets:
+            self._secrets = sorted([*self._secrets, secret], key=len, reverse=True)
+
     def text(self, value: str) -> str:
         for secret in self._secrets:
             value = value.replace(secret, MASK)
