@@ -38,6 +38,16 @@ configuration:
     description: >-
       Optional, e.g. notify.mobile_app_phone. Gets a message when a retry gives up or
       developer mode is missing, in addition to the notification in Home Assistant.
+  bambu_email:
+    name: Bambu account e-mail
+    description: >-
+      Optional. Only used to read your own filament presets from the Bambu Cloud for
+      the tray selects. Printing stays on the LAN. Never logged.
+  bambu_password:
+    name: Bambu account password
+    description: >-
+      Optional. Leave empty for accounts without a password (Google, Apple); then a
+      login code is always sent by e-mail. Never logged.
   log_level:
     name: Log level
     description: How much the app writes to its log.
