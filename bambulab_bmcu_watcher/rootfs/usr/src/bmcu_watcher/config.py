@@ -1,0 +1,126 @@
+"""Load and validate the app options from /data/options.json."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+OPTIONS_PATH = Path("/data/options.json")
+
+PRINTER_PORT = 8883
+PRINTER_USERNAME = "bblp"
+
+# print_error 0x050X409D: print start rejected by the AMS/BMCU check (X = AMS index 0-3).
+DEFAULT_ERROR_CODES = ("0500409D", "0501409D", "0502409D", "0503409D")
+# HMS 050X_0400_0001_0044: "The firmware of AMS X does not match the printer" (warning only).
+DEFAULT_SUPPRESS_HMS_CODES = (
+    "0500040000010044",
+    "0501040000010044",
+    "0502040000010044",
+    "0503040000010044",
+)
+LOG_LEVELS = ("debug", "info", "warning", "error")
+
+_SERIAL_RE = re.compile(r"^[0-9A-Z]{10,20}$")
+_HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
+_ERROR_CODE_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
+_HMS_CODE_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
+
+
+class ConfigError(ValueError):
+    """Raised when the options are missing or invalid."""
+
+
+@dataclass(frozen=True)
+class Config:
+    """Validated app options."""
+
+    printer_host: str
+    printer_serial: str
+    access_code: str = field(repr=False)
+    error_codes: frozenset[int] = frozenset(int(c, 16) for c in DEFAULT_ERROR_CODES)
+    suppress_hms_codes: frozenset[str] = frozenset(DEFAULT_SUPPRESS_HMS_CODES)
+    log_level: str = "info"
+
+    @property
+    def report_topic(self) -> str:
+        return f"device/{self.printer_serial}/report"
+
+    @property
+    def request_topic(self) -> str:
+        return f"device/{self.printer_serial}/request"
+
+
+def load(path: Path = OPTIONS_PATH) -> Config:
+    """Read the options file written by the Supervisor."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as err:
+        raise ConfigError(f"options file {path} not found") from err
+    except (OSError, json.JSONDecodeError) as err:
+        raise ConfigError(f"cannot read options file {path}: {err}") from err
+    if not isinstance(raw, dict):
+        raise ConfigError("options file does not contain an object")
+    return from_mapping(raw)
+
+
+def from_mapping(options: Mapping[str, Any]) -> Config:
+    """Validate the options and build a Config. Collects all problems at once."""
+    problems: list[str] = []
+
+    host = str(options.get("printer_host") or "").strip()
+    if not host:
+        problems.append("printer_host is empty")
+    elif not _HOST_RE.match(host):
+        problems.append("printer_host must be a plain IP address or host name (no scheme, no port)")
+
+    serial = str(options.get("printer_serial") or "").strip().upper()
+    if not _SERIAL_RE.match(serial):
+        problems.append("printer_serial must be 10-20 characters A-Z/0-9")
+
+    access_code = str(options.get("access_code") or "").strip()
+    if not access_code:
+        problems.append("access_code is empty")
+
+    error_codes = _parse_codes(
+        options.get("error_codes", DEFAULT_ERROR_CODES), _ERROR_CODE_RE, "error_codes", problems
+    )
+    suppress_hms = _parse_codes(
+        options.get("suppress_hms_codes", DEFAULT_SUPPRESS_HMS_CODES),
+        _HMS_CODE_RE,
+        "suppress_hms_codes",
+        problems,
+    )
+
+    log_level = str(options.get("log_level") or "info").lower()
+    if log_level not in LOG_LEVELS:
+        problems.append(f"log_level must be one of {', '.join(LOG_LEVELS)}")
+
+    if problems:
+        raise ConfigError("; ".join(problems))
+
+    return Config(
+        printer_host=host,
+        printer_serial=serial,
+        access_code=access_code,
+        error_codes=frozenset(int(c, 16) for c in error_codes),
+        suppress_hms_codes=frozenset(c.upper() for c in suppress_hms),
+        log_level=log_level,
+    )
+
+
+def _parse_codes(
+    value: object, pattern: re.Pattern[str], name: str, problems: list[str]
+) -> list[str]:
+    if isinstance(value, str) or not isinstance(value, Iterable):
+        problems.append(f"{name} must be a list")
+        return []
+    codes = [str(item).strip() for item in value]
+    bad = [code for code in codes if not pattern.match(code)]
+    if bad:
+        problems.append(f"{name} has invalid entries: {', '.join(bad)}")
+    return [code for code in codes if pattern.match(code)]

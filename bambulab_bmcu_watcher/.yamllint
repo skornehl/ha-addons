@@ -1,0 +1,14 @@
+extends: default
+
+ignore: |
+  .venv/
+  docs/
+
+rules:
+  document-start: disable
+  truthy:
+    check-keys: false
+  line-length:
+    max: 140
+  comments:
+    min-spaces-from-content: 1
