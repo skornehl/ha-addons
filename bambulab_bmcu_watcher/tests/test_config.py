@@ -1,0 +1,67 @@
+import json
+
+import pytest
+
+from bmcu_watcher import config
+
+VALID = {
+    "printer_host": "192.168.1.50",
+    "printer_serial": "01P00A123456789",
+    "access_code": "ab12cd34",
+    "log_level": "info",
+}
+
+
+def test_valid_options_use_default_codes():
+    cfg = config.from_mapping(VALID)
+    assert cfg.printer_host == "192.168.1.50"
+    assert cfg.report_topic == "device/01P00A123456789/report"
+    assert cfg.request_topic == "device/01P00A123456789/request"
+    assert 0x0500409D in cfg.error_codes
+    assert len(cfg.error_codes) == 4
+    assert "0500040000010044" in cfg.suppress_hms_codes
+
+
+def test_access_code_not_in_repr():
+    assert "ab12cd34" not in repr(config.from_mapping(VALID))
+
+
+def test_codes_are_normalised():
+    cfg = config.from_mapping(
+        {**VALID, "error_codes": ["0500409d"], "suppress_hms_codes": ["0500040000010044"]}
+    )
+    assert cfg.error_codes == frozenset({0x0500409D})
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"printer_host": ""}, "printer_host is empty"),
+        ({"printer_host": "mqtts://printer:8883/x"}, "plain IP address"),
+        ({"printer_serial": "abc"}, "printer_serial"),
+        ({"access_code": ""}, "access_code is empty"),
+        ({"error_codes": ["xyz"]}, "error_codes has invalid entries: xyz"),
+        ({"error_codes": "0500409D"}, "error_codes must be a list"),
+        ({"log_level": "loud"}, "log_level"),
+    ],
+)
+def test_invalid_options(override, message):
+    with pytest.raises(config.ConfigError, match=message):
+        config.from_mapping({**VALID, **override})
+
+
+def test_all_problems_reported_together():
+    with pytest.raises(config.ConfigError) as err:
+        config.from_mapping({"printer_host": "", "printer_serial": "", "access_code": ""})
+    assert str(err.value).count(";") == 2
+
+
+def test_load_file(tmp_path):
+    path = tmp_path / "options.json"
+    path.write_text(json.dumps(VALID), encoding="utf-8")
+    assert config.load(path).printer_serial == "01P00A123456789"
+
+
+def test_load_missing_file(tmp_path):
+    with pytest.raises(config.ConfigError, match="not found"):
+        config.load(tmp_path / "missing.json")
