@@ -13,13 +13,16 @@ from types import FrameType
 from typing import Any
 
 from . import __version__, config
+from .cloud_service import CloudPresets, CloudResult, CloudWorker
 from .diagnostics import Diagnostics
-from .events import ModeCommand
+from .events import EntityCommand, ModeCommand
 from .ha_bridge import MODES, HaBridge, HaMqtt
-from .printer_mqtt import PrinterClient
+from .preset_ui import PresetUi, read_trays
+from .printer_mqtt import Message, PrinterClient
 from .redact import RedactingFormatter, Redactor, mask_serial
 from .request_probe import RequestTopicProbe
-from .retry import RetryEngine, RetrySettings
+from .retry import Phase, RetryEngine, RetrySettings
+from .state import READY_STATES
 from .store import Store
 from .supervisor import BackgroundCaller, SupervisorApi
 from .watcher import Watcher
@@ -81,7 +84,9 @@ def main() -> int:  # noqa: PLR0915 - wiring
         _LOGGER.error("Invalid configuration: %s", err)
         return 1
 
-    redactor = Redactor([cfg.access_code], [cfg.printer_serial])
+    redactor = Redactor(
+        [cfg.access_code, cfg.bambu_email or "", cfg.bambu_password or ""], [cfg.printer_serial]
+    )
     setup_logging(redactor, cfg.log_level)
     store = Store()
     mode = resolve_mode(cfg, store)
@@ -165,6 +170,49 @@ def main() -> int:  # noqa: PLR0915 - wiring
     def retry_mode() -> str:
         return "retry" if retry.enabled else "observe"
 
+    def write_blocker() -> str | None:
+        snap = watcher.last_snapshot
+        if not watcher.connected:
+            return "the printer is not connected"
+        if retry.developer_mode_required:
+            return "developer mode is off on the printer"
+        if retry.phase is not Phase.IDLE:
+            return "a retry is in progress"
+        if snap is None:
+            return "the printer state is not known yet"
+        if snap.gcode_state not in READY_STATES:
+            return f"the printer is {snap.gcode_state or 'busy'}"
+        return None
+
+    cloud_worker: CloudWorker | None = None
+    cloud: CloudPresets | None = None
+    ui: PresetUi | None = None
+    if ha_mqtt is not None:
+        cloud_worker = CloudWorker(events)
+        cloud = CloudPresets(
+            cfg.bambu_email,
+            cfg.bambu_password,
+            store,
+            submit=cloud_worker.submit,
+            reporter=bridge,
+            on_secret=redactor.add_secret,
+        )
+        ui = PresetUi(
+            bridge.base,
+            cloud,
+            client,
+            trays=lambda: read_trays(watcher.state.data),
+            write_blocker=write_blocker,
+            publish=bridge.refresh,
+        )
+        cloud.on_change = ui.on_catalog_changed
+        bridge.add_provider(ui)
+        bridge.refresh(discovery=True)
+        cloud_worker.start()
+        cloud.start()
+    elif cfg.bambu_email:
+        _LOGGER.info("Bambu Cloud presets need the Home Assistant MQTT broker; not logging in")
+
     client.start()
     try:
         while not stop.is_set():
@@ -175,9 +223,19 @@ def main() -> int:  # noqa: PLR0915 - wiring
             try:
                 if isinstance(event, ModeCommand):
                     apply_mode(event.mode)
+                elif isinstance(event, EntityCommand):
+                    if ui is None or not ui.handle(event.key, event.value):
+                        _LOGGER.debug("Ignoring a command for %s", event.key)
+                elif isinstance(event, CloudResult):
+                    if cloud is not None:
+                        cloud.on_result(event)
                 elif event is not None:
                     watcher.handle(event)
+                    if ui is not None and isinstance(event, Message):
+                        ui.on_printer_update()
                 watcher.tick()
+                if cloud is not None:
+                    cloud.tick()
             except Exception:
                 _LOGGER.exception("Unexpected error while handling %s", type(event).__name__)
     finally:
@@ -186,6 +244,8 @@ def main() -> int:  # noqa: PLR0915 - wiring
             ha_mqtt.stop()
         if caller is not None:
             caller.stop()
+        if cloud_worker is not None:
+            cloud_worker.stop()
         diagnostics.event("stop")
     return 0
 

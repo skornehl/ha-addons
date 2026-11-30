@@ -47,6 +47,7 @@ DISPATCH_RELEVANT_SECONDS = 600.0
 NOTABLE_COMMANDS = frozenset(
     {
         "project_file",
+        "ams_filament_setting",
         "clean_print_error",
         "ignore",
         "uiop",
@@ -99,6 +100,11 @@ class Watcher:
         self._last_version_request: float | None = None
         self._last_prune: float | None = None
         self._connect_failures = 0
+
+    @property
+    def last_snapshot(self) -> Snapshot | None:
+        """The printer state once it is known (after the first report with a state)."""
+        return self._prev if self._baseline_logged else None
 
     # events -------------------------------------------------------------------
 

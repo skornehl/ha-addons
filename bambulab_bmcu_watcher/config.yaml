@@ -1,6 +1,6 @@
 # https://developers.home-assistant.io/docs/apps/configuration
 name: "Bambu Lab BMCU Watcher"
-version: "0.4.0"
+version: "0.5.0"
 slug: bambulab_bmcu_watcher
 description: "Watches a Bambu Lab printer with BMCU for the 050X_409D start error and can resend the job."
 url: "https://github.com/skornehl/ha-addons/tree/main/bambulab_bmcu_watcher"
@@ -48,4 +48,6 @@ schema:
   ready_timeout_seconds: "int(5,120)"
   ha_mqtt_discovery: bool
   notify_service: "match(^notify\\.[a-z0-9_]+$)?"
+  bambu_email: "email?"
+  bambu_password: "password?"
   log_level: "list(debug|info|warning|error)"

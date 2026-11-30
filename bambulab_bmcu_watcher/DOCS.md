@@ -91,6 +91,58 @@ actions:
 
 Without the Mosquitto app everything else works; there are just no entities.
 
+## Filament presets from the Bambu Cloud
+
+The printer only knows a tray's preset id (`tray_info_idx`, for your own
+presets `P` plus seven characters). The names live in the presets that Bambu
+Studio syncs to the Bambu Cloud. With `bambu_email` and `bambu_password` set,
+the app logs in to the cloud only to read those presets; printing stays on the
+LAN and ha-bambulab can stay in LAN mode.
+
+1. Enter the e-mail address and the password of the Bambu account in the app
+   options and restart the app. Accounts without a password (Google, Apple)
+   leave the password empty.
+2. If Bambu asks for a code, `sensor.bmcu_watcher_cloud_login` shows
+   `code_required` and a code arrives by e-mail. Type it into
+   `text.bmcu_watcher_bambu_code`.
+3. The login is kept in the app's private storage. When it runs out the
+   sensor shows `expired`; the app logs in again and asks for a new code if
+   Bambu wants one.
+
+The presets are read at start, once a day and with
+`button.bmcu_watcher_reload_presets`. The last list is kept, so the names stay
+when the cloud cannot be reached.
+
+| Entity | Meaning |
+| --- | --- |
+| `sensor.bmcu_watcher_cloud_login` | `not_configured`, `logging_in`, `code_required`, `ok`, `expired` or `error`; the attribute `message` says why |
+| `text.bmcu_watcher_bambu_code` | Login code from the e-mail |
+| `button.bmcu_watcher_reload_presets` | Read the presets again |
+| `select.bmcu_watcher_preset_tray` | Tray 1 to 4 of the BMCU |
+| `select.bmcu_watcher_preset_vendor`, `_preset_line`, `_preset_variety` | Preset to write, e.g. Sunlu / PLA 2.0 / Silk. Each list fills once the one above is chosen; a list with one entry chooses itself |
+| `sensor.bmcu_watcher_selected_preset` | The chosen preset, with filament id, type, temperatures and the result of the last write |
+| `button.bmcu_watcher_write_preset` | Write the chosen preset to the chosen tray |
+| `sensor.bmcu_watcher_tray_1_filament` … `_tray_4_filament` | Preset name of the tray, `Unknown (<id>)` for an id that is not one of your presets, `not set` for an empty tray |
+
+Only presets for the P1S with 0.4 mm nozzle appear in the selects; the tray
+sensors know the names of all your presets. Choosing a tray shows its current
+preset. Writing sends `ams_filament_setting` with the preset's id, type and
+nozzle temperatures and keeps the tray's colour. It needs developer mode and is
+refused while the printer prints, prepares or pauses and while a retry runs.
+
+Product line and variety are split from the preset name: the vendor is cut
+off, the line is the first word plus a version or suffix (`PLA 2.0`, `PLA+`,
+`PETG Pro`), the rest is the variety (`Silk`). When a name does not fit that
+pattern the variety is simply the rest of the name.
+
+The cloud API is not official. Errors show up in the login sensor and the log,
+and the app tries again an hour later; the retry is never affected.
+Two-factor authentication and the China region are not supported. The event
+`bambulab_bmcu_watcher_cloud_login` (data: `status`, `message`) is fired on
+every change of the login state, for example to send a push when it is
+`expired` or `code_required`. The request shapes follow pybambu from
+[ha-bambulab](https://github.com/greghesp/ha-bambulab) (MIT).
+
 ## Reading the log
 
 - `BMCU start error 0500_409D (print_error 83902621, AMS 0)`: the printer
@@ -120,6 +172,7 @@ If the printer reports a different code than `050X_409D`, the line starts with
 | `suppress_hms_codes` | HMS warnings a BMCU always causes (`050X_0400_0001_0044`, "AMS firmware does not match"). They are logged as expected. |
 | `ha_mqtt_discovery` | Create the device and entities through the MQTT broker (default on). |
 | `notify_service` | Optional, e.g. `notify.mobile_app_phone`: also send the "gave up" and "developer mode" notifications there. |
+| `bambu_email`, `bambu_password` | Optional Bambu account for reading your filament presets from the cloud (see above). Never logged. |
 | `log_level` | `debug`, `info`, `warning` or `error`. |
 
 ## Diagnostic files
@@ -135,6 +188,9 @@ taking raw messages at 10 MB.
 ## Privacy
 
 - The access code never appears in logs or files.
+- The Bambu e-mail address, password, login code and cloud token never appear
+  in the log or in the diagnostic files. The token is kept in the app's private
+  storage (`/data`).
 - The serial number is shown with its last four characters only.
 - Download URLs in print jobs are cut down to the scheme and the file name.
 

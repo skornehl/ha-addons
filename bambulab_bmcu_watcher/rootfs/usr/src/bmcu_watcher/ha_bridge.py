@@ -23,14 +23,14 @@ import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
 from . import __version__
-from .events import ModeCommand
+from .events import EntityCommand, ModeCommand
 from .store import Store
 from .supervisor import MqttService
 
 _LOGGER = logging.getLogger(__name__)
 
 EVENT_PREFIX = "bambulab_bmcu_watcher_"
-FIRED_EVENTS = frozenset({"error", "retry", "success", "exhausted", "aborted"})
+FIRED_EVENTS = frozenset({"error", "retry", "success", "exhausted", "aborted", "cloud_login"})
 NOTIFY_EVENTS = frozenset({"exhausted", "developer_mode_required"})
 STATUS_OPTIONS = ["disconnected", "watching", "retrying", "exhausted", "developer_mode_required"]
 MODES = ["observe", "retry"]
@@ -51,6 +51,14 @@ class CoreApi(Protocol):
 
 class Publisher(Protocol):
     def publish(self, topic: str, payload: str, retain: bool = False) -> None: ...
+
+
+class EntityProvider(Protocol):
+    """More entities on the same device (component, key, config) and their states."""
+
+    def entities(self) -> list[tuple[str, str, dict[str, Any]]]: ...
+
+    def states(self) -> list[tuple[str, str]]: ...
 
 
 class HaBridge:
@@ -76,6 +84,7 @@ class HaBridge:
         self._wall = wall_clock
         self._lock = threading.Lock()
         self._publisher: Publisher | None = None
+        self._providers: list[EntityProvider] = []
         stats = store.get(STATS_KEY) or {}
         self.state: dict[str, Any] = {
             "status": "disconnected",
@@ -94,6 +103,15 @@ class HaBridge:
     def attach(self, publisher: Publisher | None) -> None:
         with self._lock:
             self._publisher = publisher
+
+    def add_provider(self, provider: EntityProvider) -> None:
+        self._providers.append(provider)
+
+    def refresh(self, discovery: bool = False) -> None:
+        """Publish again after a provider changed (discovery when select options changed)."""
+        if discovery:
+            self.publish_discovery()
+        self.publish_states()
 
     # Reporter ---------------------------------------------------------------------
 
@@ -298,6 +316,8 @@ class HaBridge:
                 },
             ),
         ]
+        for provider in self._providers:
+            entities.extend(provider.entities())
         messages = []
         for component, key, config in entities:
             payload = {
@@ -313,6 +333,7 @@ class HaBridge:
         with self._lock:
             state = dict(self.state)
         request_topic = state["request_topic"]
+        extra = [message for provider in self._providers for message in provider.states()]
         return [
             (f"{self.base}/status", state["status"]),
             (f"{self.base}/last_error", state["last_error"] or "none"),
@@ -322,6 +343,7 @@ class HaBridge:
             (f"{self.base}/mode", state["mode"]),
             (f"{self.base}/connected", "ON" if state["connected"] else "OFF"),
             (f"{self.base}/request_topic", "ON" if request_topic else "OFF"),
+            *extra,
         ]
 
     def publish_discovery(self) -> None:
@@ -384,7 +406,7 @@ class HaMqtt:
         if reason_code.is_failure:
             _LOGGER.warning("Home Assistant MQTT broker refused the connection: %s", reason_code)
             return
-        client.subscribe(f"{self._bridge.base}/mode/set")
+        client.subscribe(f"{self._bridge.base}/+/set")
         client.subscribe(f"{DISCOVERY_PREFIX}/status")
         self._announce()
 
@@ -398,8 +420,23 @@ class HaMqtt:
         if message.topic == f"{DISCOVERY_PREFIX}/status":
             if payload == "online":
                 self._announce()  # Home Assistant restarted
-        elif message.topic == f"{self._bridge.base}/mode/set" and payload in MODES:
-            self._events.put(ModeCommand(payload))
+        else:
+            command = route(self._bridge.base, message.topic, payload)
+            if command is not None:
+                self._events.put(command)
+
+
+def route(base: str, topic: str, payload: str) -> ModeCommand | EntityCommand | None:
+    """Turn "<base>/<key>/set" into a command for the main loop."""
+    prefix, suffix = f"{base}/", "/set"
+    if not (topic.startswith(prefix) and topic.endswith(suffix)):
+        return None
+    key = topic[len(prefix) : -len(suffix)]
+    if not key or "/" in key:
+        return None
+    if key == "mode":
+        return ModeCommand(payload) if payload in MODES else None
+    return EntityCommand(key, payload)
 
 
 def _plain(data: Mapping[str, Any]) -> dict[str, Any]:

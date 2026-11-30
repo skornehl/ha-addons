@@ -31,6 +31,7 @@ _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
 _ERROR_CODE_RE = re.compile(r"^[0-9A-Fa-f]{8}$")
 _HMS_CODE_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
 _NOTIFY_RE = re.compile(r"^notify\.[a-z0-9_]+$")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class ConfigError(ValueError):
@@ -53,6 +54,8 @@ class Config:
     ready_timeout_seconds: int = 20
     ha_mqtt_discovery: bool = True
     notify_service: str | None = None
+    bambu_email: str | None = field(default=None, repr=False)
+    bambu_password: str | None = field(default=None, repr=False)
 
     @property
     def report_topic(self) -> str:
@@ -126,6 +129,11 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     if notify_service is not None and not _NOTIFY_RE.match(notify_service):
         problems.append("notify_service must look like notify.mobile_app_phone")
 
+    bambu_email = str(options.get("bambu_email") or "").strip() or None
+    if bambu_email is not None and not _EMAIL_RE.match(bambu_email):
+        problems.append("bambu_email must be the e-mail address of the Bambu account")
+    bambu_password = str(options.get("bambu_password") or "") or None
+
     if problems:
         raise ConfigError("; ".join(problems))
 
@@ -142,6 +150,8 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         ready_timeout_seconds=ready_timeout,
         ha_mqtt_discovery=discovery,
         notify_service=notify_service,
+        bambu_email=bambu_email,
+        bambu_password=bambu_password,
     )
 
 
