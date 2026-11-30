@@ -6,7 +6,7 @@ import pytest
 
 from bmcu_watcher.dispatch import Dispatch
 from bmcu_watcher.printer_mqtt import Disconnected, Message
-from bmcu_watcher.retry import SEQUENCE_BASE, Phase
+from bmcu_watcher.retry import SEQUENCE_IDS, Phase
 from conftest import REPORT
 
 BMCU = 0x0500409D
@@ -91,7 +91,7 @@ def test_success_after_one_resend(ready, caplog):
     assert resend["ams_mapping"] == [3, -1, -1]
     assert resend["ams_mapping2"] == JOB["ams_mapping2"]
     assert "result" not in resend and "reason" not in resend
-    assert int(resend["sequence_id"]) >= SEQUENCE_BASE
+    assert int(resend["sequence_id"]) in SEQUENCE_IDS
     own_answer_and_start(rig)
     assert rig.retry.totals.successes == 1
     assert rig.retry.phase is Phase.IDLE
@@ -345,8 +345,8 @@ def test_same_job_seen_twice_keeps_attempt_count(ready):
 
 def test_resend_payload_from_answer():
     dispatch = Dispatch(body={**JOB, "result": "success", "reason": "success"}, seen_at=0)
-    payload = dispatch.resend_payload("1900000005")
-    assert payload == {"print": {**JOB, "sequence_id": "1900000005"}}
+    payload = dispatch.resend_payload("10005")
+    assert payload == {"print": {**JOB, "sequence_id": "10005"}}
     assert dispatch.body["sequence_id"] == "20001"
 
 
@@ -416,3 +416,83 @@ def test_job_printing_for_a_minute_is_never_resent(ready):
     rig.report(gcode_state="FAILED", print_error=BMCU)
     rig.run(30)
     assert resends(rig) == []
+
+
+def resend_then_lose_connection(rig):
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(8)
+    answer(rig, resends(rig)[-1], "success")
+    rig.run(45)  # the printer goes silent, like the P1S in the field
+    rig.watcher.handle(Disconnected("Unspecified error"))
+    assert rig.retry.phase is Phase.VERIFY
+
+
+def test_sequence_ids_are_short_like_studios(ready):
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(8)
+    retry_ids = [
+        next(iter(p.values()))["sequence_id"]
+        for p in rig.link.published
+        if next(iter(p.values()))["command"] in {"clean_print_error", "uiop", "project_file"}
+    ]
+    assert retry_ids
+    assert all(len(seq) == 5 and int(seq) in SEQUENCE_IDS for seq in retry_ids)
+    assert all(rig.retry.is_own(seq) for seq in retry_ids)
+    assert not rig.retry.is_own("20056")  # Bambu Studio's range
+
+
+def test_print_running_after_reconnect_counts_as_success(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    resend_then_lose_connection(rig)
+    assert "Lost the connection 48 s after the resend" in caplog.text
+    rig.run(6)
+    rig.connect(request_granted=None)
+    rig.report(gcode_state="RUNNING", print_error=0)
+    assert rig.retry.totals.successes == 1
+    assert len(resends(rig)) == 1
+
+
+def test_printer_idle_after_reconnect_gives_up_without_resending(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    resend_then_lose_connection(rig)
+    rig.run(6)
+    rig.connect(request_granted=None)
+    rig.report(gcode_state="IDLE", print_error=0)
+    rig.run(30)
+    assert rig.retry.totals.exhausted == 1
+    assert len(resends(rig)) == 1
+    assert "dropped the connection after the resend (it may have restarted)" in caplog.text
+
+
+def test_still_offline_when_the_check_is_due_aborts(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    resend_then_lose_connection(rig)
+    rig.run(30)
+    assert rig.retry.totals.aborted == 1
+    assert "the connection to the printer was lost after the resend" in caplog.text
+    rig.connect(request_granted=None)
+    rig.report(gcode_state="IDLE", print_error=0)
+    rig.run(30)
+    assert len(resends(rig)) == 1
+
+
+def test_reconnect_shortly_before_the_deadline_waits_for_the_report(ready):
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(8)
+    answer(rig, resends(rig)[-1], "success")
+    rig.run(50)
+    rig.watcher.handle(Disconnected("lost"))
+    rig.run(2)
+    rig.connect(request_granted=None)
+    rig.run(10)  # past the original 60 s, the full report is still on its way
+    assert rig.retry.phase is Phase.VERIFY
+    rig.report(gcode_state="RUNNING", print_error=0)
+    assert rig.retry.totals.successes == 1
