@@ -142,12 +142,14 @@ class Watcher:
         _LOGGER.info("Connected to the printer")
         self._diag.event("connected")
         self._link.subscribe(self._cfg.report_topic)
+        if self._retry is not None:
+            self._retry.on_connect()
         if self._probe.should_subscribe:
             if self._link.subscribe(self._cfg.request_topic):
                 self._probe.requested()
         else:
             _LOGGER.info(
-                "Not reading the request topic (%s); print jobs will not be visible",
+                "Not reading the request topic (%s); print jobs come from the printer's answers",
                 self._probe.reason or "rejected earlier",
             )
 

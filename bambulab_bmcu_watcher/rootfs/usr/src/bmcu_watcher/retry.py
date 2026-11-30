@@ -9,8 +9,9 @@ The cycle follows OrcaStudio's BMCU auto retry (see docs/HANDOVER.md §7):
 
 Guards: never send anything while a print runs or pauses, only react to the
 configured BMCU codes, give up on a new job from someone else, on a lost
-connection, a cancelled task, "device busy" or a rejected command, and never
-retry the same job again after a cycle ended.
+connection before the resend, a cancelled task, "device busy" or a rejected
+command, and never retry the same job again after a cycle ended. A connection
+lost after the resend only delays the check whether the print started.
 """
 
 from __future__ import annotations
@@ -32,11 +33,15 @@ from .state import READY_STATES, Snapshot
 
 _LOGGER = logging.getLogger(__name__)
 
-# Our sequence ids, far from what slicers use, so the printer's answers can be
-# told apart from answers to other clients.
-SEQUENCE_BASE = 1_900_000_000
+# Our sequence ids stay short, like Bambu Studio's (from 20000 up) and
+# ha-bambulab's ("0"). A P1S (AP 01.16.38.70) restarted its network module
+# right after a project_file with a ten-digit id. Answers to us are told apart
+# by the exact ids we sent, not by their range.
+SEQUENCE_IDS = range(10_000, 20_000)
 BLOCKING_STATES = frozenset({"RUNNING", "PAUSE"})
 VERIFY_FAILED_WINDOW = 15.0
+# After a reconnect, give the printer's full status report time to arrive.
+RECONNECT_GRACE_SECONDS = 15.0
 # A job that has been printing this long started fine and is never resent.
 STARTED_AFTER_SECONDS = 60.0
 
@@ -83,7 +88,7 @@ class RetryEngine:
         self._link = link
         self._diag = diagnostics
         self._clock = clock
-        self._seq = itertools.count(SEQUENCE_BASE)
+        self._seq = itertools.cycle(SEQUENCE_IDS)
         self._own_seqs: dict[str, float] = {}
         self._queue: deque[dict[str, Any]] = deque()
 
@@ -98,6 +103,8 @@ class RetryEngine:
         self._last_command_at: float | None = None
         self._last_resend_at: float | None = None
         self._running_since: float | None = None
+        self._connected = True
+        self._lost_after_resend = False
 
     # inputs from the watcher ---------------------------------------------------
 
@@ -187,8 +194,25 @@ class RetryEngine:
         if self.phase in ACTIVE_PHASES:
             self._finish("aborted", "developer mode is off")
 
+    def on_connect(self) -> None:
+        self._connected = True
+        if self.phase is Phase.VERIFY:
+            self._deadline = max(self._deadline, self._clock() + RECONNECT_GRACE_SECONDS)
+
     def on_disconnect(self) -> None:
-        if self.phase in ACTIVE_PHASES:
+        self._connected = False
+        if self.phase is Phase.VERIFY:
+            # Nothing is left to send; only the check whether the print started
+            # has to wait for the connection.
+            self._lost_after_resend = True
+            since = self._clock() - (self._last_resend_at or self._clock())
+            _LOGGER.warning(
+                "Lost the connection %.0f s after the resend; checking whether the print "
+                "started once the printer is back",
+                since,
+            )
+            self._diag.event("verify_disconnected", seconds_after_resend=round(since, 1))
+        elif self.phase in ACTIVE_PHASES:
             self._finish("aborted", "the connection to the printer was lost")
 
     def tick(self, snap: Snapshot | None) -> None:
@@ -223,8 +247,16 @@ class RetryEngine:
             ):
                 self._resend(now)
         elif self.phase is Phase.VERIFY and now >= self._deadline:
-            if snap.gcode_state == "PREPARE" and snap.print_error == 0:
+            if not self._connected:
+                self._finish("aborted", "the connection to the printer was lost after the resend")
+            elif snap.gcode_state == "PREPARE" and snap.print_error == 0:
                 self._finish("success", "no error while the printer prepares the print")
+            elif self._lost_after_resend:
+                self._finish(
+                    "exhausted",
+                    "the printer did not start the job and dropped the connection after "
+                    "the resend (it may have restarted)",
+                )
             else:
                 self._finish("exhausted", "the printer did not start the job")
 
@@ -361,6 +393,7 @@ class RetryEngine:
         self._last_send_at = now
         self.phase = Phase.VERIFY
         self._deadline = now + self._settings.verify_timeout_seconds
+        self._lost_after_resend = False
         _LOGGER.warning(
             "Resent '%s' (attempt %d of %d)",
             dispatch.name,
@@ -374,6 +407,7 @@ class RetryEngine:
         self.phase = Phase.IDLE
         self._queue.clear()
         self._consumed = True
+        self._lost_after_resend = False
         self.totals.outcomes.append(outcome)
         if outcome == "success":
             self.totals.successes += 1
