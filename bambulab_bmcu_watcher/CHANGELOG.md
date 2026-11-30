@@ -7,6 +7,11 @@
 - A notification in Home Assistant when a retry gives up or developer mode is missing; optionally also to a `notify_service`.
 - Diagnostic files now live in the app's own folder under `/addon_configs`, so they can be opened with Samba or a file editor. Existing files are moved there.
 
+## 0.3.3
+
+- Retry resends the job from the SD card (`file:///sdcard/<file>`) instead of the slicer's `ftp://` upload address, and leaves out the upload's `file` and `md5` fields. A second command with the `ftp://` address restarted the P1S network module twice, with long and with short sequence ids; the same file started from the SD card printed right away.
+- After a lost connection following the resend, the app waits up to 90 s for the printer to come back before it gives up on checking the print.
+
 ## 0.3.2
 
 - Commands from the app use short sequence ids (10000–19999) like Bambu Studio's. On the first real retry the P1S accepted the resent job with a ten-digit id, sent no status for 54 s, restarted its network module and stayed idle. Studio's command, identical except for the id, had started the print.

@@ -20,7 +20,7 @@ without touching printer or BMCU firmware.
 
 | Printer | Firmware | Mode | Result |
 | --- | --- | --- | --- |
-| P1S with BMCU 11.00.00.00 (reports as `ams/0` AMS08) | 01.10.00.00 | LAN only, developer mode | Status reports readable. The request topic is not: the printer drops the connection right after the subscription. The printer's answer to `project_file` repeats the whole job (FTP URL, plate, `ams_mapping`, `ams_mapping2`, flags), so retry mode takes the job from there. Bambu Studio shows the start error as `0500-409D` ("The firmware of AMS A does not match the printer"). |
+| P1S with BMCU 11.00.00.00 (reports as `ams/0` AMS08) | 01.10.00.00 | LAN only, developer mode | Status reports readable. The request topic is not: the printer drops the connection right after the subscription. The printer's answer to `project_file` repeats the whole job (FTP URL, plate, `ams_mapping`, `ams_mapping2`, flags), so retry mode takes the job from there and resends it from the SD card (`file:///sdcard/…`); resending the `ftp://` address made the printer restart its network module. Bambu Studio shows the start error as `0500-409D` ("The firmware of AMS A does not match the printer"). |
 
 Changes against the design notes: the job comes from the printer's answer
 instead of the request topic; there is no `notify` mode (the app notifies

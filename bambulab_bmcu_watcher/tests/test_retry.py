@@ -4,7 +4,7 @@ import logging
 
 import pytest
 
-from bmcu_watcher.dispatch import Dispatch
+from bmcu_watcher.dispatch import Dispatch, sd_card_url
 from bmcu_watcher.printer_mqtt import Disconnected, Message
 from bmcu_watcher.retry import SEQUENCE_IDS, Phase
 from conftest import REPORT
@@ -87,7 +87,8 @@ def test_success_after_one_resend(ready, caplog):
     assert "clean_print_error" in sent
     rig.run(6)
     (resend,) = resends(rig)
-    assert resend["url"] == JOB["url"]
+    assert resend["url"] == "file:///sdcard/stiftlehre.gcode.3mf"
+    assert "md5" not in resend
     assert resend["ams_mapping"] == [3, -1, -1]
     assert resend["ams_mapping2"] == JOB["ams_mapping2"]
     assert "result" not in resend and "reason" not in resend
@@ -346,7 +347,9 @@ def test_same_job_seen_twice_keeps_attempt_count(ready):
 def test_resend_payload_from_answer():
     dispatch = Dispatch(body={**JOB, "result": "success", "reason": "success"}, seen_at=0)
     payload = dispatch.resend_payload("10005")
-    assert payload == {"print": {**JOB, "sequence_id": "10005"}}
+    expected = {k: v for k, v in JOB.items() if k != "md5"}
+    expected |= {"sequence_id": "10005", "url": "file:///sdcard/stiftlehre.gcode.3mf"}
+    assert payload == {"print": expected}
     assert dispatch.body["sequence_id"] == "20001"
 
 
@@ -381,7 +384,7 @@ def test_new_job_reusing_a_sequence_id_is_not_ignored(ready, caplog):
     rig.report(gcode_state="FAILED", print_error=BMCU)
     rig.run(8)
     (resend,) = resends(rig)
-    assert resend["url"] == "ftp:///deckel.gcode.3mf"
+    assert resend["url"] == "file:///sdcard/deckel.gcode.3mf"
 
 
 def test_same_command_seen_twice_within_window_is_one_job(ready):
@@ -474,6 +477,39 @@ def resend_then_lose_connection(rig):
     assert rig.retry.phase is Phase.VERIFY
 
 
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("ftp:///stiftlehre.gcode.3mf", "file:///sdcard/stiftlehre.gcode.3mf"),
+        ("ftp://stiftlehre.gcode.3mf", "file:///sdcard/stiftlehre.gcode.3mf"),
+        ("ftp:///cache/a b.gcode.3mf", "file:///sdcard/cache/a b.gcode.3mf"),
+        ("FTP://host/dir/x.3mf", "file:///sdcard/dir/x.3mf"),
+        ("file:///sdcard/x.3mf", "file:///sdcard/x.3mf"),
+        ("ftp://", None),
+        ("https://example.com/x.3mf", None),
+        (None, None),
+    ],
+)
+def test_sd_card_url(url, expected):
+    assert sd_card_url(url) == expected
+
+
+def test_job_already_on_the_sd_card_is_resent_unchanged():
+    body = {**JOB, "url": "file:///sdcard/stiftlehre.gcode.3mf", "sequence_id": "0"}
+    payload = Dispatch(body=body, seen_at=0).resend_payload("10001")
+    assert payload["print"]["url"] == body["url"]
+    assert payload["print"]["md5"] == "abc"  # nothing was changed, so nothing is dropped
+
+
+def test_resend_from_sd_card_is_logged(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(8)
+    assert "Resent 'stiftlehre' from the SD card (attempt 1 of 3)" in caplog.text
+
+
 def test_sequence_ids_are_short_like_studios(ready):
     rig = ready
     slicer_sends_job(rig)
@@ -519,7 +555,9 @@ def test_still_offline_when_the_check_is_due_aborts(ready, caplog):
     caplog.set_level(logging.INFO)
     rig = ready
     resend_then_lose_connection(rig)
-    rig.run(30)
+    rig.run(60)  # the P1S needed about a minute to come back
+    assert rig.retry.phase is Phase.VERIFY
+    rig.run(35)
     assert rig.retry.totals.aborted == 1
     assert "the connection to the printer was lost after the resend" in caplog.text
     rig.connect(request_granted=None)
