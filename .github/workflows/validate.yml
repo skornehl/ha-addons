@@ -26,7 +26,7 @@ jobs:
           path: "./${{ matrix.addon }}"
 
   bmcu-watcher-checks:
-    name: BMCU Watcher lint and tests
+    name: BMCU Helper lint and tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -56,7 +56,7 @@ jobs:
           dockerfile: bambulab_bmcu_watcher/Dockerfile
 
   bmcu-watcher-build:
-    name: BMCU Watcher image (${{ matrix.arch }})
+    name: BMCU Helper image (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false

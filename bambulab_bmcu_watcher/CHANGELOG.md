@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Renamed to **Bambu Lab BMCU Helper**; the Home Assistant device is now "BMCU Helper (serial)". Slug, entity IDs (`*.bmcu_watcher_*`), events (`bambulab_bmcu_watcher_*`), MQTT topics and the folder keep the old name, so nothing has to be set up again and automations keep working.
+
 ## 0.6.0
 
 - Warning about jams at the BMCU: when the slot in use reports "empty" for a moment while printing, the app logs a warning, counts it in the new sensor "Feed dropouts" and fires `bambulab_bmcu_watcher_feed_warning`. On 2026-12-01 a jammed filament caused three such reports eleven minutes before the printer paused.

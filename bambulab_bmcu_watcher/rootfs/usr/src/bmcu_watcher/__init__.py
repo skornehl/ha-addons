@@ -1,3 +1,3 @@
-"""Bambu Lab BMCU Watcher."""
+"""Bambu Lab BMCU Helper (package and IDs keep the old name bmcu_watcher)."""
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"

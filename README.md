@@ -3,7 +3,7 @@
 [![Add repository to Home Assistant](https://img.shields.io/badge/Home%20Assistant-Add--on%20Repository-18BCF2?style=for-the-badge&logo=homeassistant&logoColor=white)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fskornehl%2Fha-addons)
 [![DLS Bridge](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fskornehl%2Fha-addons%2Fmain%2Fdls_mein_essen_bridge%2Fconfig.yaml&query=%24.version&label=DLS%20Bridge&prefix=v&style=for-the-badge&color=6366F1)](dls_mein_essen_bridge/CHANGELOG.md)
 [![Kleinanzeigen Bridge](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fskornehl%2Fha-addons%2Fmain%2Fkleinanzeigen_bridge%2Fconfig.yaml&query=%24.version&label=Kleinanzeigen%20Bridge&prefix=v&style=for-the-badge&color=6366F1)](kleinanzeigen_bridge/CHANGELOG.md)
-[![BMCU Watcher](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fskornehl%2Fha-addons%2Fmain%2Fbambulab_bmcu_watcher%2Fconfig.yaml&query=%24.version&label=BMCU%20Watcher&prefix=v&style=for-the-badge&color=6366F1)](bambulab_bmcu_watcher/CHANGELOG.md)
+[![BMCU Helper](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fskornehl%2Fha-addons%2Fmain%2Fbambulab_bmcu_watcher%2Fconfig.yaml&query=%24.version&label=BMCU%20Helper&prefix=v&style=for-the-badge&color=6366F1)](bambulab_bmcu_watcher/CHANGELOG.md)
 [![Checks](https://img.shields.io/github/actions/workflow/status/skornehl/ha-addons/validate.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/skornehl/ha-addons/actions/workflows/validate.yml)
 [![License](https://img.shields.io/github/license/skornehl/ha-addons?style=for-the-badge&color=9333EA)](LICENSE)
 
@@ -17,7 +17,7 @@ expects one integration per repository).
 |---|---|
 | [DLS Mein Essen Bridge](dls_mein_essen_bridge) | [ha-dls-mein-essen](https://github.com/skornehl/ha-dls-mein-essen) |
 | [Kleinanzeigen Bridge](kleinanzeigen_bridge) | [ha-kleinanzeigen](https://github.com/skornehl/ha-kleinanzeigen) |
-| [Bambu Lab BMCU Watcher](bambulab_bmcu_watcher) | standalone, watches a Bambu Lab printer with BMCU |
+| [Bambu Lab BMCU Helper](bambulab_bmcu_watcher) | standalone, watches a Bambu Lab printer with BMCU |
 
 ## Installation
 
@@ -32,5 +32,5 @@ the repository URL, so it is the same on every installation.
 ## License
 
 MIT (see [LICENSE](LICENSE)), except
-[Bambu Lab BMCU Watcher](bambulab_bmcu_watcher), which is AGPL-3.0-or-later
+[Bambu Lab BMCU Helper](bambulab_bmcu_watcher), which is AGPL-3.0-or-later
 (see [its LICENSE](bambulab_bmcu_watcher/LICENSE)).
