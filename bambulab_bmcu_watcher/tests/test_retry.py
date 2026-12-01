@@ -6,8 +6,8 @@ import pytest
 
 from bmcu_watcher.dispatch import Dispatch, sd_card_url
 from bmcu_watcher.printer_mqtt import Disconnected, Message
-from bmcu_watcher.retry import SEQUENCE_IDS, Phase
-from conftest import REPORT
+from bmcu_watcher.retry import SEQUENCE_IDS, Phase, RetrySettings
+from conftest import REPORT, Rig
 
 BMCU = 0x0500409D
 JOB = {
@@ -538,17 +538,74 @@ def test_print_running_after_reconnect_counts_as_success(ready, caplog):
     assert len(resends(rig)) == 1
 
 
-def test_printer_idle_after_reconnect_gives_up_without_resending(ready, caplog):
+def test_printer_idle_after_a_restart_gets_the_job_once_more(ready, caplog):
+    """Field log 2026-12-01 07:27: resend, 53 s silence, back idle; a new start then works."""
     caplog.set_level(logging.INFO)
     rig = ready
     resend_then_lose_connection(rig)
     rig.run(6)
     rig.connect(request_granted=None)
-    rig.report(gcode_state="IDLE", print_error=0)
-    rig.run(30)
-    assert rig.retry.totals.exhausted == 1
+    rig.report(gcode_state="IDLE", print_error=0, subtask_name="")
+    for _ in range(40):  # the check is due 15 s after the reconnect at the latest
+        rig.run(0.5)
+        if rig.retry.phase is Phase.COUNTDOWN:
+            break
+    assert rig.retry.phase is Phase.COUNTDOWN
     assert len(resends(rig)) == 1
+    assert "sending 'stiftlehre' once more in 10 s (attempt 2 of 3)" in caplog.text
+    rig.run(9.5)
+    assert len(resends(rig)) == 1  # waits 10 s after deciding
+    rig.run(1)
+    assert len(resends(rig)) == 2
+    assert rig.retry.attempts == 2
+    assert resends(rig)[-1]["url"] == "file:///sdcard/stiftlehre.gcode.3mf"
+    own_answer_and_start(rig)
+    assert rig.retry.totals.successes == 1
+    assert "clean_print_error" not in rig.link.commands()[-2:]
+
+
+def test_restart_on_the_last_attempt_gives_up(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    rig = Rig(tmp_path, RetrySettings(max_retries=1))
+    rig.connect(request_granted=False)
+    rig.report(gcode_state="FAILED", print_error=0, hms=[])
+    printer_clears_when_acknowledged(rig)
+    resend_then_lose_connection(rig)
+    rig.run(6)
+    rig.connect(request_granted=None)
+    rig.report(gcode_state="IDLE", print_error=0)
+    rig.run(40)
+    assert len(resends(rig)) == 1
+    assert rig.retry.totals.exhausted == 1
     assert "dropped the connection after the resend (it may have restarted)" in caplog.text
+
+
+def test_printer_with_an_error_after_the_restart_is_left_alone(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    resend_then_lose_connection(rig)
+    rig.run(6)
+    rig.connect(request_granted=None)
+    rig.report(gcode_state="IDLE", print_error=0x07008011)  # some other error
+    rig.run(40)
+    assert len(resends(rig)) == 1
+    assert rig.retry.totals.exhausted == 1
+    assert "not ready for another attempt" in caplog.text
+
+
+def test_own_restart_of_the_job_during_the_wait_stops_the_retry(ready, caplog):
+    caplog.set_level(logging.INFO)
+    rig = ready
+    resend_then_lose_connection(rig)
+    rig.run(6)
+    rig.connect(request_granted=None)
+    rig.report(gcode_state="IDLE", print_error=0, subtask_name="")
+    rig.run(16)
+    assert rig.retry.phase is Phase.COUNTDOWN
+    answer(rig, {**JOB, "sequence_id": "20003", "md5": "new"})  # restarted by hand in Studio
+    rig.run(20)
+    assert len(resends(rig)) == 1
+    assert "another client sent a new print job" in caplog.text
 
 
 def test_still_offline_when_the_check_is_due_aborts(ready, caplog):

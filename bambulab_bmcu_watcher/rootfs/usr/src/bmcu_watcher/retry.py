@@ -46,6 +46,10 @@ RECONNECT_GRACE_SECONDS = 15.0
 # How long to wait for the connection to come back after the resend. The P1S
 # needed about a minute when its network module restarted.
 RECONNECT_WAIT_SECONDS = 90.0
+# The P1S sometimes restarts its network module right after a resend and then
+# stays idle; every start right after such a restart worked so far. Wait this
+# long after it is back before the next attempt.
+AFTER_RESTART_SECONDS = 10.0
 # A job that has been printing this long started fine and is never resent.
 STARTED_AFTER_SECONDS = 60.0
 
@@ -287,15 +291,46 @@ class RetryEngine:
             elif snap.gcode_state == "PREPARE" and snap.print_error == 0:
                 self._finish("success", "no error while the printer prepares the print")
             elif self._lost_after_resend:
-                self._finish(
-                    "exhausted",
-                    "the printer did not start the job and dropped the connection after "
-                    "the resend (it may have restarted)",
-                )
+                self._after_restart(snap, now)
             else:
                 self._finish("exhausted", "the printer did not start the job")
 
     # internals --------------------------------------------------------------------
+
+    def _after_restart(self, snap: Snapshot, now: float) -> None:
+        """The printer dropped the connection after the resend and is idle again."""
+        reason = (
+            "the printer did not start the job and dropped the connection after the resend "
+            "(it may have restarted)"
+        )
+        dispatch = self.dispatch
+        if dispatch is None or self.attempts >= self._settings.max_retries:
+            self._finish("exhausted", reason)
+            return
+        if not self._ready(snap):
+            self._finish("exhausted", f"{reason}; it is not ready for another attempt")
+            return
+        self._lost_after_resend = False
+        self.phase = Phase.COUNTDOWN
+        self._deadline = now + max(AFTER_RESTART_SECONDS, self._settings.countdown_seconds)
+        _LOGGER.warning(
+            "The printer dropped the connection after the resend and is idle again; "
+            "sending '%s' once more in %.0f s (attempt %d of %d)",
+            dispatch.name,
+            self._deadline - now,
+            self.attempts + 1,
+            self._settings.max_retries,
+        )
+        self._diag.event("retry_after_restart", attempt=self.attempts + 1)
+        self._reporter.emit(
+            "retry",
+            {
+                "job": dispatch.name,
+                "attempt": self.attempts + 1,
+                "max_retries": self._settings.max_retries,
+                "code": "restart",
+            },
+        )
 
     def _why_not(self, snap: Snapshot) -> str | None:
         dispatch = self.dispatch
