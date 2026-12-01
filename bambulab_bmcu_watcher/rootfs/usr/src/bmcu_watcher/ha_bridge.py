@@ -30,7 +30,9 @@ from .supervisor import MqttService
 _LOGGER = logging.getLogger(__name__)
 
 EVENT_PREFIX = "bambulab_bmcu_watcher_"
-FIRED_EVENTS = frozenset({"error", "retry", "success", "exhausted", "aborted", "cloud_login"})
+FIRED_EVENTS = frozenset(
+    {"error", "retry", "success", "exhausted", "aborted", "cloud_login", "feed_warning", "runout"}
+)
 NOTIFY_EVENTS = frozenset({"exhausted", "developer_mode_required"})
 STATUS_OPTIONS = ["disconnected", "watching", "retrying", "exhausted", "developer_mode_required"]
 MODES = ["observe", "retry"]
@@ -96,6 +98,9 @@ class HaBridge:
             "last_error_attributes": {},
             "retries_total": int(stats.get("retries_total", 0)),
             "retries_success_total": int(stats.get("retries_success_total", 0)),
+            "feed_dropouts": 0,
+            "feed_dropouts_total": int(stats.get("feed_dropouts_total", 0)),
+            "feed_attributes": {},
         }
 
     # wiring ---------------------------------------------------------------------
@@ -167,6 +172,8 @@ class HaBridge:
                 state["retry_status"] = "watching"
         elif kind == "developer_mode_required":
             state["retry_status"] = "developer_mode_required"
+        elif kind in {"feed_reset", "feed_warning", "runout"}:
+            self._apply_feed(kind, data)
         # The retry outcome survives connection hiccups; only developer mode
         # trumps "disconnected", because it needs action at the printer.
         if state["retry_status"] == "developer_mode_required" or state["connected"]:
@@ -175,12 +182,39 @@ class HaBridge:
             state["status"] = "disconnected"
         return state != before
 
+    def _apply_feed(self, kind: str, data: Mapping[str, Any]) -> None:
+        state = self.state
+        if kind == "feed_reset":
+            state["feed_dropouts"] = 0
+            state["feed_attributes"] = {"job": data.get("job")}
+            return
+        now = datetime.fromtimestamp(self._wall(), tz=UTC).isoformat(timespec="seconds")
+        attributes = {**state["feed_attributes"], "job": data.get("job")}
+        if kind == "feed_warning":
+            state["feed_dropouts"] = int(data.get("dropouts") or 0)
+            state["feed_dropouts_total"] += 1
+            attributes.update(
+                last_dropout=now,
+                last_slot=data.get("slot"),
+                last_duration_s=data.get("duration_s"),
+                last_layer=data.get("layer"),
+            )
+            self._save_stats()
+        else:
+            attributes.update(
+                runout=now,
+                runout_slot=data.get("slot"),
+                runout_slot_reports_spool=data.get("slot_reports_spool"),
+            )
+        state["feed_attributes"] = attributes
+
     def _save_stats(self) -> None:
         self._store.set(
             STATS_KEY,
             {
                 "retries_total": self.state["retries_total"],
                 "retries_success_total": self.state["retries_success_total"],
+                "feed_dropouts_total": self.state["feed_dropouts_total"],
             },
         )
 
@@ -286,6 +320,17 @@ class HaBridge:
                 },
             ),
             (
+                "sensor",
+                "feed_dropouts",
+                {
+                    "name": "Feed dropouts",
+                    "state_topic": f"{self.base}/feed_dropouts",
+                    "json_attributes_topic": f"{self.base}/feed_dropouts/attributes",
+                    "state_class": "measurement",
+                    "icon": "mdi:tray-alert",
+                },
+            ),
+            (
                 "select",
                 "mode",
                 {
@@ -340,6 +385,11 @@ class HaBridge:
             (f"{self.base}/last_error/attributes", json.dumps(state["last_error_attributes"])),
             (f"{self.base}/retries_total", str(state["retries_total"])),
             (f"{self.base}/retries_success_total", str(state["retries_success_total"])),
+            (f"{self.base}/feed_dropouts", str(state["feed_dropouts"])),
+            (
+                f"{self.base}/feed_dropouts/attributes",
+                json.dumps({**state["feed_attributes"], "total": state["feed_dropouts_total"]}),
+            ),
             (f"{self.base}/mode", state["mode"]),
             (f"{self.base}/connected", "ON" if state["connected"] else "OFF"),
             (f"{self.base}/request_topic", "ON" if request_topic else "OFF"),

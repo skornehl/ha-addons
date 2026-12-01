@@ -17,7 +17,7 @@ from .cloud_service import CloudPresets, CloudResult, CloudWorker
 from .diagnostics import Diagnostics
 from .events import EntityCommand, ModeCommand
 from .ha_bridge import MODES, HaBridge, HaMqtt
-from .preset_ui import PresetUi, read_trays
+from .preset_ui import PresetUi
 from .printer_mqtt import Message, PrinterClient
 from .redact import RedactingFormatter, Redactor, mask_serial
 from .request_probe import RequestTopicProbe
@@ -25,6 +25,7 @@ from .retry import Phase, RetryEngine, RetrySettings
 from .state import READY_STATES
 from .store import Store
 from .supervisor import BackgroundCaller, SupervisorApi
+from .trays import read_trays
 from .watcher import Watcher
 
 _LOGGER = logging.getLogger("bmcu_watcher")

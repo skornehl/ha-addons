@@ -64,6 +64,7 @@ device **BMCU Watcher (serial)** with these entities:
 | `sensor.bmcu_watcher_last_error` | Last BMCU error code, with time, job and attempt as attributes |
 | `sensor.bmcu_watcher_retries_total` | Resends so far |
 | `sensor.bmcu_watcher_retries_success_total` | Retry cycles that ended with a running print |
+| `sensor.bmcu_watcher_feed_dropouts` | Short "empty" reports of the slot in use during the current print, see below |
 | `select.bmcu_watcher_mode` | `observe` or `retry`, switchable at any time without a restart |
 | `binary_sensor.bmcu_watcher_request_topic_available` | Whether the printer lets the app read its request topic |
 | `binary_sensor.bmcu_watcher_printer_connected` | Connection to the printer |
@@ -73,7 +74,9 @@ A mode chosen with the select is kept across restarts until you change the
 
 The app also fires these events: `bambulab_bmcu_watcher_error`,
 `bambulab_bmcu_watcher_retry`, `bambulab_bmcu_watcher_success`,
-`bambulab_bmcu_watcher_exhausted` and `bambulab_bmcu_watcher_aborted`. When a
+`bambulab_bmcu_watcher_exhausted` and `bambulab_bmcu_watcher_aborted`, plus
+`bambulab_bmcu_watcher_feed_warning` and `bambulab_bmcu_watcher_runout` (next
+section). When a
 retry gives up or developer mode is missing, it creates a notification in Home
 Assistant and, if `notify_service` is set, sends it there too.
 
@@ -92,6 +95,49 @@ actions:
 ```
 
 Without the Mosquitto app everything else works; there are just no entities.
+
+## Jams at the BMCU
+
+With a BMCU a jammed filament can look like an empty spool to the printer. The
+slot in use reports "empty" for a second or two, a few times, and minutes later
+the printer starts its run-out handling: it uses up the filament in the tube,
+fails to pull the rest out of the extruder (`0700_8003`) and pauses. On
+2026-12-01 the first short report came eleven minutes before the pause.
+
+The app watches for both signs. It never sends anything to the printer for
+them.
+
+- **Dropout**: while printing, the slot in use reports empty for up to 30 s
+  and then reports its spool again. The app logs a warning, counts it in
+  `sensor.bmcu_watcher_feed_dropouts` (reset when the next print starts; the
+  attribute `total` counts all of them) and fires
+  `bambulab_bmcu_watcher_feed_warning` with `slot`, `duration_s`, `dropouts`
+  (in this print), `job` and `layer`. Other slots, and slots that come and go
+  while the AMS changes filament, are only logged.
+- **Run-out**: the printer reports a slot as run out (HMS
+  `07xx_2y00_0003_0001` or `_0002_0001`) while printing. The app logs a
+  warning and fires `bambulab_bmcu_watcher_runout` with `slot`, `code`,
+  `dropouts`, `job`, `layer` and `slot_reports_spool`. When the slot still
+  reports a spool at that moment, the filament is most likely stuck rather
+  than used up.
+
+A push for the first dropout of a print:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: bambulab_bmcu_watcher_feed_warning
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.dropouts == 1 }}"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      title: P1S
+      message: >-
+        Slot {{ trigger.event.data.slot }} briefly reported empty
+        (layer {{ trigger.event.data.layer }}). Check whether the filament is stuck.
+```
 
 ## Filament presets from the Bambu Cloud
 
@@ -154,7 +200,11 @@ every change of the login state, for example to send a push when it is
   `Retry gave up ...` or `Retry stopped ...`: what retry mode did.
 - HMS codes other than the expected AMS firmware warning are logged with the
   AMS state (active and target slot, AMS status), which helps with feeding
-  problems.
+  problems. The app knows short texts for the AMS slot codes (`07xx_2y00_...`)
+  and the AMS print errors `07xx_8001` to `_8007`; other codes show as
+  `unknown`.
+- `Slot 1 reported empty for 2.1 s while printing ...` and
+  `AMS A slot 1 ran out of filament while printing ...`: see "Jams at the BMCU".
 
 If the printer reports a different code than `050X_409D`, the line starts with
 `Print error` instead. Add that code to `error_codes`.
