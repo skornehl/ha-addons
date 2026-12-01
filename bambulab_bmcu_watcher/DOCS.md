@@ -24,8 +24,10 @@ What retry mode never does:
 - resend a job that came with a cloud download link (only local files),
 - continue after a lost connection, a cancelled task, "device busy", a
   rejected command, or when someone else sends a new job in the meantime.
-  If the connection drops after the resend, the app only waits for it to
-  come back to see whether the print started; it does not send again.
+  If the connection drops after the resend, the app waits for the printer to
+  come back. Is it idle again without an error (the P1S sometimes restarts
+  its network module after a resend), the app sends the job once more as the
+  next attempt, 10 seconds later.
 
 If the printer answers a command with "MQTT command verification failed",
 developer mode is off: the app stops sending commands until it restarts.

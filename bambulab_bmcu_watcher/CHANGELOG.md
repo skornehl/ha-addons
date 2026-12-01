@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- When the printer drops the connection after a resend and comes back idle without an error (the P1S sometimes restarts its network module then), the app waits 10 s and sends the job once more, as the next attempt. Every start right after such a restart has worked so far; on 2026-12-01 07:27 the job had to be restarted by hand instead.
+
 ## 0.5.0
 
 - Filament presets from the Bambu Cloud: with the new options `bambu_email` and `bambu_password` the app reads your own filament presets (the ones Bambu Studio syncs) once a day, at start and on "Reload presets". Printing stays on the LAN. A login code from the e-mail goes into the new text entity "Bambu login code".
