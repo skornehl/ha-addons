@@ -64,7 +64,7 @@ def test_discovery_uses_own_namespace(tmp_path):
         assert topic.startswith(f"homeassistant/{topic.split('/')[1]}/bambulab_bmcu_watcher_")
         assert payload["unique_id"].startswith(f"bambulab_bmcu_watcher_{SERIAL}_")
         assert payload["default_entity_id"].split(".", 1)[1].startswith("bmcu_watcher_")
-        assert payload["device"]["name"] == f"BMCU Watcher ({SERIAL})"
+        assert payload["device"]["name"] == f"BMCU Helper ({SERIAL})"
         assert payload["availability_topic"] == f"bambulab_bmcu_watcher/{SERIAL}/availability"
         assert "via_device" not in payload["device"]
         ids.append(payload["default_entity_id"])

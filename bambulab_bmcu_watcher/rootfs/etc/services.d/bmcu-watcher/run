@@ -1,9 +1,9 @@
 #!/usr/bin/with-contenv bashio
 # ==============================================================================
-# Start the BMCU watcher service
+# Start the BMCU Helper service
 # s6-overlay docs: https://github.com/just-containers/s6-overlay
 # ==============================================================================
 
-bashio::log.info "Starting Bambu Lab BMCU Watcher"
+bashio::log.info "Starting Bambu Lab BMCU Helper"
 
 exec python3 -m bmcu_watcher

@@ -32,7 +32,7 @@ configuration:
     description: Seconds the app waits for the printer to clear the error before it gives up.
   ha_mqtt_discovery:
     name: Entities in Home Assistant
-    description: Create the BMCU Watcher device and its entities through the MQTT broker (Mosquitto app).
+    description: Create the BMCU Helper device and its entities through the MQTT broker (Mosquitto app).
   notify_service:
     name: Notify service
     description: >-

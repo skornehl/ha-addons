@@ -1,4 +1,4 @@
-# Bambu Lab BMCU Watcher
+# Bambu Lab BMCU Helper
 
 Printers of the Bambu Lab P1 series with newer firmware often reject a print
 start when a BMCU is attached. Bambu Studio then shows "The firmware of AMS A
@@ -56,7 +56,7 @@ SD card started right away.
 ## In Home Assistant
 
 With the Mosquitto app and the MQTT integration set up, the app creates the
-device **BMCU Watcher (serial)** with these entities:
+device **BMCU Helper (serial)** with these entities:
 
 | Entity | Meaning |
 | --- | --- |
@@ -71,6 +71,9 @@ device **BMCU Watcher (serial)** with these entities:
 
 A mode chosen with the select is kept across restarts until you change the
 `mode` option itself.
+
+Until 0.6.1 the app was called BMCU Watcher. Entity IDs, events and MQTT
+topics keep that name, so existing automations keep working.
 
 The app also fires these events: `bambulab_bmcu_watcher_error`,
 `bambulab_bmcu_watcher_retry`, `bambulab_bmcu_watcher_success`,
@@ -90,7 +93,7 @@ triggers:
 actions:
   - action: notify.mobile_app_phone
     data:
-      title: BMCU Watcher
+      title: BMCU Helper
       message: "{{ trigger.event.data.job }} still failed after {{ trigger.event.data.attempts }} resends"
 ```
 
