@@ -32,7 +32,7 @@ configuration:
     description: Sekunden, die die App wartet, bis der Drucker den Fehler gelöscht hat.
   ha_mqtt_discovery:
     name: Entitäten in Home Assistant
-    description: Legt das Gerät BMCU Watcher mit seinen Entitäten über den MQTT-Broker (Mosquitto-App) an.
+    description: Legt das Gerät BMCU Helper mit seinen Entitäten über den MQTT-Broker (Mosquitto-App) an.
   notify_service:
     name: Benachrichtigungsdienst
     description: >-

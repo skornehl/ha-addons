@@ -1,7 +1,7 @@
 """Home Assistant side: MQTT discovery entities, HA events and notifications.
 
 Entities live on the HA broker (Mosquitto app) under their own device
-"BMCU Watcher (<serial>)" and unique_id prefix bambulab_bmcu_watcher_, never in
+"BMCU Helper (<serial>)" and unique_id prefix bambulab_bmcu_watcher_, never in
 the bambu_lab namespace. Without a broker the app still fires events and
 creates notifications.
 """
@@ -233,15 +233,15 @@ class HaBridge:
         if core is None or caller is None:
             return
         if kind == "exhausted":
-            title = "BMCU Watcher: retry gave up"
+            title = "BMCU Helper: retry gave up"
             message = (
                 f"The automatic retry for '{data.get('job', '?')}' gave up: "
                 f"{data.get('reason', 'unknown reason')}. Send the job again by hand if needed."
             )
         else:
-            title = "BMCU Watcher: developer mode needed"
+            title = "BMCU Helper: developer mode needed"
             message = (
-                "The printer rejected a command from the BMCU Watcher. Retry mode needs "
+                "The printer rejected a command from the BMCU Helper. Retry mode needs "
                 "developer mode on the printer (Settings, LAN only, Developer Mode). "
                 "Restart the app after switching it on."
             )
@@ -263,8 +263,8 @@ class HaBridge:
         uid = f"bambulab_bmcu_watcher_{self.serial}"
         device = {
             "identifiers": [uid],
-            "name": f"BMCU Watcher ({self.serial})",
-            "manufacturer": "bambulab-bmcu-watcher",
+            "name": f"BMCU Helper ({self.serial})",
+            "manufacturer": "bambulab-bmcu-helper",
             "model": "Home Assistant app",
             "sw_version": __version__,
         }
@@ -272,7 +272,7 @@ class HaBridge:
             "availability_topic": f"{self.base}/availability",
             "device": device,
             "origin": {
-                "name": "Bambu Lab BMCU Watcher",
+                "name": "Bambu Lab BMCU Helper",
                 "sw_version": __version__,
                 "support_url": "https://github.com/skornehl/ha-addons/tree/main/bambulab_bmcu_watcher",
             },
