@@ -13,8 +13,9 @@ without touching printer or BMCU firmware.
 > **Status:** experimental. By default the app only observes. With
 > `mode: retry` (needs developer mode on the printer) it acknowledges the BMCU
 > start error and sends the job again. It adds a BMCU Watcher device with
-> status, counters and a mode select to Home Assistant. See the Documentation
-> tab.
+> status, counters and a mode select to Home Assistant, and warns when the
+> slot in use briefly reports "empty" during a print, an early sign of a jam.
+> See the Documentation tab.
 
 ## Tested with
 

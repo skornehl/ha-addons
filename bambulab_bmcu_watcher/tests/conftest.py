@@ -8,6 +8,7 @@ import pytest
 
 from bmcu_watcher import config
 from bmcu_watcher.diagnostics import Diagnostics
+from bmcu_watcher.events import Reporter
 from bmcu_watcher.printer_mqtt import Connected, Message, Subscribed
 from bmcu_watcher.redact import Redactor
 from bmcu_watcher.request_probe import RequestTopicProbe
@@ -52,7 +53,12 @@ class FakeLink:
 class Rig:
     """A watcher wired to fakes, plus helpers to feed it printer traffic."""
 
-    def __init__(self, tmp_path: Path, retry: RetrySettings | None = None) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        retry: RetrySettings | None = None,
+        reporter: Reporter | None = None,
+    ) -> None:
         self.clock = Clock()
         self.wall = Clock(1_764_500_000.0)
         self.link = FakeLink()
@@ -67,7 +73,13 @@ class Rig:
             None if retry is None else RetryEngine(retry, self.link, self.diag, clock=self.clock)
         )
         self.watcher = Watcher(
-            self.cfg, self.link, self.diag, self.probe, clock=self.clock, retry=self.retry
+            self.cfg,
+            self.link,
+            self.diag,
+            self.probe,
+            clock=self.clock,
+            retry=self.retry,
+            reporter=reporter,
         )
 
     def connect(self, request_granted: bool | None = True) -> None:

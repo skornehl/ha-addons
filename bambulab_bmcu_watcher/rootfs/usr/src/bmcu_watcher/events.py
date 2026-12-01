@@ -1,7 +1,8 @@
 """What the watcher and the retry engine tell the outside world.
 
 Kinds: connected, disconnected, request_topic, dispatch, error, retry, resend,
-success, exhausted, aborted, developer_mode_required, mode, cloud_login.
+success, exhausted, aborted, developer_mode_required, mode, cloud_login, feed_reset,
+feed_warning, runout.
 """
 
 from __future__ import annotations
