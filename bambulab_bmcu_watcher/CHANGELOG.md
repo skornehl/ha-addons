@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Warning about jams at the BMCU: when the slot in use reports "empty" for a moment while printing, the app logs a warning, counts it in the new sensor "Feed dropouts" and fires `bambulab_bmcu_watcher_feed_warning`. On 2026-12-01 a jammed filament caused three such reports eleven minutes before the printer paused.
+- When the printer reports a slot as run out during a print, the app fires `bambulab_bmcu_watcher_runout` and says whether the slot still reports a spool, which points to a jam rather than an empty spool.
+- Short texts for the AMS slot HMS codes and the AMS print errors `07xx_8001` to `_8007` in the log, instead of "unknown".
+
 ## 0.5.1
 
 - When the printer drops the connection after a resend and comes back idle without an error (the P1S sometimes restarts its network module then), the app waits 10 s and sends the job once more, as the next attempt. Every start right after such a restart has worked so far; on 2026-12-01 07:27 the job had to be restarted by hand instead.

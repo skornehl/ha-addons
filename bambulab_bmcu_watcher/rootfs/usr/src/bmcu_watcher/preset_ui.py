@@ -12,18 +12,17 @@ import itertools
 import json
 import logging
 import threading
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any
 
 from .cloud_service import STATUSES, CloudPresets
 from .presets import Preset
 from .printer_mqtt import Link
+from .trays import AMS_ID, SLOTS, Tray
 
 _LOGGER = logging.getLogger(__name__)
 
-TRAYS = ["1", "2", "3", "4"]
-AMS_ID = 0
+TRAYS = [str(n) for n in range(1, SLOTS + 1)]
 NONE = "-"
 DEFAULT_COLOR = "FFFFFFFF"
 # Short ids like the slicer's; retry uses 10000-19999.
@@ -31,59 +30,6 @@ SEQUENCE_IDS = range(40_000, 50_000)
 PRESS = "PRESS"
 
 Entity = tuple[str, str, dict[str, Any]]
-
-
-@dataclass(frozen=True)
-class Tray:
-    index: int  # 0-3
-    filament_id: str
-    type: str
-    color: str  # RRGGBBAA
-    temp_min: int | None
-    temp_max: int | None
-
-
-def read_trays(data: Mapping[str, Any]) -> list[Tray]:
-    """Trays of AMS 0 (the BMCU) from the merged printer state."""
-    ams = data.get("ams")
-    units = ams.get("ams") if isinstance(ams, Mapping) else None
-    if not isinstance(units, list):
-        return []
-    unit = next(
-        (u for u in units if isinstance(u, Mapping) and str(u.get("id", "")) == str(AMS_ID)),
-        None,
-    )
-    if unit is None or not isinstance(unit.get("tray"), list):
-        return []
-    trays = []
-    for item in unit["tray"]:
-        if not isinstance(item, Mapping):
-            continue
-        try:
-            index = int(item.get("id", -1))
-        except (TypeError, ValueError):
-            continue
-        if not 0 <= index < len(TRAYS):
-            continue
-        trays.append(
-            Tray(
-                index=index,
-                filament_id=str(item.get("tray_info_idx") or ""),
-                type=str(item.get("tray_type") or ""),
-                color=str(item.get("tray_color") or ""),
-                temp_min=_int(item.get("nozzle_temp_min")),
-                temp_max=_int(item.get("nozzle_temp_max")),
-            )
-        )
-    return sorted(trays, key=lambda t: t.index)
-
-
-def _int(value: Any) -> int | None:
-    try:
-        number = int(float(str(value)))
-    except (TypeError, ValueError):
-        return None
-    return number or None
 
 
 def _hex_color(color: str) -> str | None:

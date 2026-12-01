@@ -58,7 +58,7 @@ def state(publisher, key):
 def test_discovery_uses_own_namespace(tmp_path):
     bridge, _, _ = make(tmp_path)
     messages = bridge.discovery_messages()
-    assert len(messages) == 7
+    assert len(messages) == 8
     ids = []
     for topic, payload in messages:
         assert topic.startswith(f"homeassistant/{topic.split('/')[1]}/bambulab_bmcu_watcher_")
@@ -197,3 +197,41 @@ def test_stop_without_connection_does_not_raise(tmp_path):
     bridge, _, _ = make(tmp_path)
     ha = HaMqtt(MqttService("localhost", 1883, None, None, False), bridge, queue.Queue())
     ha.stop()
+
+
+def test_feed_dropouts_sensor_and_events(tmp_path):
+    bridge, core, publisher = make(tmp_path)
+    bridge.emit("connected", {})
+    bridge.emit("feed_reset", {"job": "Zaunklemme"})
+    warning = {"ams": "A", "slot": 1, "duration_s": 2.1, "dropouts": 1, "job": "Zaunklemme"}
+    bridge.emit("feed_warning", {**warning, "layer": 126})
+    bridge.emit("feed_warning", {**warning, "dropouts": 2, "duration_s": 1.7})
+    assert state(publisher, "feed_dropouts") == "2"
+    attributes = json.loads(state(publisher, "feed_dropouts/attributes"))
+    assert attributes["job"] == "Zaunklemme"
+    assert attributes["last_slot"] == 1
+    assert attributes["last_duration_s"] == 1.7
+    assert attributes["total"] == 2
+    assert attributes["last_dropout"].endswith("+00:00")
+
+    bridge.emit("runout", {"slot": 1, "slot_reports_spool": True, "job": "Zaunklemme"})
+    attributes = json.loads(state(publisher, "feed_dropouts/attributes"))
+    assert attributes["runout_slot"] == 1
+    assert attributes["runout_slot_reports_spool"] is True
+
+    bridge.emit("feed_reset", {"job": "Deckel"})
+    assert state(publisher, "feed_dropouts") == "0"
+    assert json.loads(state(publisher, "feed_dropouts/attributes")) == {"job": "Deckel", "total": 2}
+
+    types = [t for t, _ in core.events]
+    assert types == [
+        "bambulab_bmcu_watcher_feed_warning",
+        "bambulab_bmcu_watcher_feed_warning",
+        "bambulab_bmcu_watcher_runout",
+    ]
+    assert core.events[0][1]["serial"] == SERIAL
+    assert core.services == []
+
+    again, _, _ = make(tmp_path)
+    assert again.state["feed_dropouts_total"] == 2
+    assert again.state["retries_total"] == 0

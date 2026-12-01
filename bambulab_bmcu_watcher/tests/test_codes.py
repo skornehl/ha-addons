@@ -50,3 +50,36 @@ def test_descriptions():
     assert "AMS 1" in codes.describe_hms("0501040000010044")
     assert "verification" in codes.describe_hms(codes.HMS_MQTT_VERIFY_FAILED)
     assert codes.describe_hms("0300120000020001") == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("0700200000030001", "AMS A slot 1 ran out of filament; the printer uses up what is left"),
+        ("0700200000020004", "AMS A slot 1 filament may be broken or stuck in the tool head"),
+        ("0701230000020001", "AMS B slot 4 ran out of filament; insert new filament"),
+        ("0700210000030002", "AMS A slot 2 ran out of filament; switched to a slot"),
+    ],
+)
+def test_slot_hms_descriptions(code, expected):
+    assert codes.describe_hms(code).startswith(expected)
+
+
+def test_parse_slot_hms():
+    assert codes.parse_slot_hms("0700200000030001") == codes.SlotHms(0, 0, "00030001")
+    assert codes.parse_slot_hms("0703220000020004") == codes.SlotHms(3, 2, "00020004")
+    assert codes.parse_slot_hms("0700240000020001") is None  # slot 5 does not exist
+    assert codes.parse_slot_hms("0500040000010044") is None
+    assert codes.parse_slot_hms("07002000000300") is None
+    assert codes.parse_slot_hms("07002000000300XY") is None
+    assert codes.describe_hms("0700200000099999") == "unknown"
+
+
+def test_ams_print_error_descriptions():
+    text = codes.describe_print_error(0x07008003)
+    assert text.startswith("AMS A: failed to pull the filament out of the extruder")
+    assert codes.describe_print_error(0x07018004).startswith(
+        "AMS B: failed to pull the filament back"
+    )
+    assert codes.describe_print_error(0x07008099) == "unknown"
+    assert codes.describe_print_error(0x03008003) == "unknown"

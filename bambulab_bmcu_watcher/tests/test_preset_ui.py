@@ -6,9 +6,10 @@ import pytest
 
 from bmcu_watcher.events import EntityCommand, ModeCommand
 from bmcu_watcher.ha_bridge import HaBridge, route
-from bmcu_watcher.preset_ui import NONE, PresetUi, Tray, read_trays
+from bmcu_watcher.preset_ui import NONE, PresetUi
 from bmcu_watcher.presets import Catalog, parse
 from bmcu_watcher.store import Store
+from bmcu_watcher.trays import Tray, read_trays
 from conftest import FakeLink
 
 P1S = "Bambu Lab P1S 0.4 nozzle"

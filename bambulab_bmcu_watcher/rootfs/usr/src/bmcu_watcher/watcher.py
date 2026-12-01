@@ -19,6 +19,7 @@ from .config import Config
 from .diagnostics import Diagnostics
 from .dispatch import SOURCE_ANSWER, SOURCE_REQUEST, Dispatch
 from .events import NullReporter, Reporter
+from .feed import FeedMonitor
 from .printer_mqtt import (
     Connected,
     ConnectFailed,
@@ -79,6 +80,7 @@ class Watcher:
         self._diag = diagnostics
         self._probe = probe
         self._clock = clock
+        self.feed = FeedMonitor(diagnostics, reporter=self._reporter, clock=clock)
         self._seq = itertools.count(1)
 
         self.state = PrinterState()
@@ -328,6 +330,11 @@ class Watcher:
             self._compare(prev, snap)
         if self._retry is not None:
             self._retry.on_snapshot(snap)
+        try:
+            self.feed.on_report(self.state.data, snap, prev)
+        except Exception:
+            # The jam warning must never get in the way of the retry.
+            _LOGGER.exception("Checking the AMS slots failed")
 
     def _log_baseline(self, snap: Snapshot) -> None:
         _LOGGER.info(
