@@ -25,8 +25,10 @@ configuration:
     name: Maximum resends
     description: How often one job is sent again before the app gives up.
   retry_countdown_seconds:
-    name: Countdown before a resend
-    description: Seconds between "printer ready" and the resend.
+    name: Wait before a resend
+    description: >-
+      Seconds between the BMCU error and the resend (60 to 300, default 90). Faster
+      resends fail and can make the printer restart its network module.
   ready_timeout_seconds:
     name: Wait for the printer
     description: Seconds the app waits for the printer to clear the error before it gives up.

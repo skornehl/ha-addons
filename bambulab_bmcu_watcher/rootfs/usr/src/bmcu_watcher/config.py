@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
+
+# Seconds between a BMCU start error and the resend. Field data from a P1S
+# (01.10.00.00) with a BMCU, 2026-11-30 to 12-02: of 11 starts 5-7 s after a
+# 0500-409D, 1 printed, 3 got the error again and 7 made the printer restart its
+# network module. Of 8 starts 75-262 s after the error, 4 printed and none
+# restarted anything.
+DEFAULT_WAIT_SECONDS = 90
+MIN_WAIT_SECONDS = 60
+MAX_WAIT_SECONDS = 300
 
 OPTIONS_PATH = Path("/data/options.json")
 
@@ -49,8 +61,8 @@ class Config:
     suppress_hms_codes: frozenset[str] = frozenset(DEFAULT_SUPPRESS_HMS_CODES)
     log_level: str = "info"
     mode: str = "observe"
-    max_retries: int = 3
-    retry_countdown_seconds: int = 3
+    max_retries: int = 5
+    retry_countdown_seconds: int = DEFAULT_WAIT_SECONDS
     ready_timeout_seconds: int = 20
     ha_mqtt_discovery: bool = True
     notify_service: str | None = None
@@ -117,8 +129,20 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     mode = str(options.get("mode") or "observe").lower()
     if mode not in MODES:
         problems.append(f"mode must be one of {', '.join(MODES)}")
-    max_retries = _parse_int(options, "max_retries", 3, (1, 10), problems)
-    countdown = _parse_int(options, "retry_countdown_seconds", 3, (1, 60), problems)
+    max_retries = _parse_int(options, "max_retries", 5, (1, 10), problems)
+    countdown = _parse_int(
+        options, "retry_countdown_seconds", DEFAULT_WAIT_SECONDS, (1, MAX_WAIT_SECONDS), problems
+    )
+    if countdown < MIN_WAIT_SECONDS:
+        # Up to 0.7.x this counted from "printer ready" and defaulted to 3 s.
+        _LOGGER.warning(
+            "retry_countdown_seconds %d is shorter than %d s; fast resends fail and can make "
+            "the printer restart its network module, using %d s",
+            countdown,
+            MIN_WAIT_SECONDS,
+            DEFAULT_WAIT_SECONDS,
+        )
+        countdown = DEFAULT_WAIT_SECONDS
     ready_timeout = _parse_int(options, "ready_timeout_seconds", 20, (5, 120), problems)
 
     discovery = options.get("ha_mqtt_discovery", True)
