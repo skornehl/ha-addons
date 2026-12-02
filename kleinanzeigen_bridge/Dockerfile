@@ -2,10 +2,10 @@
 # Pinned by digest (upstream only publishes moving `latest`/`preview` tags):
 # the bridge parses the bot's CLI output, so a silent bot update on rebuild
 # could break it without any version change here. This digest is the
-# multi-arch index of `latest` as of 2026-11-26 (release of 2026-11-15); bump
+# multi-arch index of `latest` as of 2026-12-02 (release of 2026-12-01); bump
 # it deliberately. Upstream deletes older images, so a digest can disappear:
 # the CI workflow checks daily that this one still resolves for both arches.
-FROM ghcr.io/second-hand-friends/kleinanzeigen-bot@sha256:d9ad04b88be10e64b8cabc1b065247bdccdc2697df4734e4bbe3c7dc24eae6ad
+FROM ghcr.io/second-hand-friends/kleinanzeigen-bot@sha256:36965fba070a100f86231fe0139a7212a0274b8a2f96b924df144a8098490ada
 
 # Supervisor passes the add-on version from config.yaml as BUILD_VERSION.
 ARG BUILD_VERSION
