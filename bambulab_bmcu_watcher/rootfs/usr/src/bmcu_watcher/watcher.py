@@ -43,12 +43,19 @@ VERSION_RETRY_INTERVAL = 60.0
 VERSION_MAX_REQUESTS = 5
 PRUNE_INTERVAL = 3600.0
 DISPATCH_RELEVANT_SECONDS = 600.0
+# Printer log lines about the AMS ([AMS] tag): log each distinct line at most
+# once per this many seconds, and at most this many lines per minute.
+PRINTER_LOG_REPEAT_SECONDS = 60.0
+PRINTER_LOG_PER_MINUTE = 20
 
 # Commands from other clients and printer answers worth an INFO line.
 NOTABLE_COMMANDS = frozenset(
     {
         "project_file",
         "ams_filament_setting",
+        "ams_control",
+        "print_option",
+        "extrusion_cali_sel",
         "clean_print_error",
         "ignore",
         "uiop",
@@ -102,11 +109,22 @@ class Watcher:
         self._last_version_request: float | None = None
         self._last_prune: float | None = None
         self._connect_failures = 0
+        self._log_seen: dict[str, float] = {}
+        self._log_times: list[float] = []
+
+    def set_reporter(self, reporter: Reporter) -> None:
+        """Replace the reporter (it may need the watcher itself, so it comes later)."""
+        self._reporter = reporter
+        self.feed.set_reporter(reporter)
 
     @property
     def last_snapshot(self) -> Snapshot | None:
         """The printer state once it is known (after the first report with a state)."""
         return self._prev if self._baseline_logged else None
+
+    def printer_data(self) -> dict[str, Any]:
+        """The merged print section of all reports so far."""
+        return self.state.data
 
     # events -------------------------------------------------------------------
 
@@ -312,6 +330,31 @@ class Watcher:
         system = payload.get("system")
         if isinstance(system, Mapping) and isinstance(system.get("command"), str):
             self._on_response(system["command"], system)
+
+        mc_print = payload.get("mc_print")
+        if isinstance(mc_print, Mapping) and mc_print.get("command") == "push_info":
+            self._on_printer_log(str(mc_print.get("param", "")))
+
+    def _on_printer_log(self, line: str) -> None:
+        """Log lines the printer pushes; the AMS ones help with feeding problems."""
+        line = line.strip()
+        # [AMS][TASK] lines carry temperature and humidity, which the BMCU fakes.
+        if not line or "[AMS]" not in line or line.startswith("[AMS][TASK]"):
+            _LOGGER.debug("Printer log: %s", line)
+            return
+        now = self._clock()
+        self._log_times = [t for t in self._log_times if now - t < 60.0]
+        last = self._log_seen.get(line)
+        if last is not None and now - last < PRINTER_LOG_REPEAT_SECONDS:
+            return
+        if len(self._log_times) >= PRINTER_LOG_PER_MINUTE:
+            return
+        self._log_seen[line] = now
+        if len(self._log_seen) > 200:
+            self._log_seen = {k: v for k, v in self._log_seen.items() if now - v < 600.0}
+        self._log_times.append(now)
+        _LOGGER.info("Printer log: %s", line)
+        self._diag.event("printer_log", line=line)
 
     def _on_push_status(self, section: Mapping[str, Any]) -> None:
         if self._pushall_pending and ("gcode_state" in section or len(section) >= 20):

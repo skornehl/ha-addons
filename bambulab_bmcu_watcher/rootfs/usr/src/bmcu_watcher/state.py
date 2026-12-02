@@ -76,6 +76,22 @@ class PrinterState:
         )
 
 
+# home_flag bits (as OrcaSlicer reads them)
+FLAG_AMS_BACKUP = 10  # AMS filament backup ("auto refill") is on
+FLAG_TANGLE_SUPPORTED = 19
+FLAG_TANGLE_ON = 20
+
+
+def home_flag(data: Mapping[str, Any]) -> int | None:
+    """The printer's feature/settings bit field, or None before it was reported."""
+    value = to_int(data.get("home_flag"))
+    return None if value is None else value & 0xFFFFFFFF
+
+
+def flag(value: int, bit: int) -> bool:
+    return bool((value >> bit) & 1)
+
+
 def _text(value: Any) -> str | None:
     if value is None:
         return None

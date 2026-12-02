@@ -14,14 +14,17 @@ from typing import Any
 
 from . import __version__, config
 from .cloud_service import CloudPresets, CloudResult, CloudWorker
+from .controls import Controls
 from .diagnostics import Diagnostics
-from .events import EntityCommand, ModeCommand
+from .events import EntityCommand, ModeCommand, TeeReporter
 from .ha_bridge import MODES, HaBridge, HaMqtt
+from .load_retry import LoadRetry
 from .preset_ui import PresetUi
 from .printer_mqtt import Message, PrinterClient
 from .redact import RedactingFormatter, Redactor, mask_serial
 from .request_probe import RequestTopicProbe
 from .retry import Phase, RetryEngine, RetrySettings
+from .slot_stats import SlotStats
 from .state import READY_STATES
 from .store import Store
 from .supervisor import BackgroundCaller, SupervisorApi
@@ -149,10 +152,25 @@ def main() -> int:  # noqa: PLR0915 - wiring
         reporter=bridge,
         enabled=mode == "retry",
     )
-    if mode == "retry":
-        _log_retry_on(cfg.max_retries)
-    watcher = Watcher(
-        cfg, client, diagnostics, RequestTopicProbe(store), retry=retry, reporter=bridge
+    watcher = Watcher(cfg, client, diagnostics, RequestTopicProbe(store), retry=retry)
+    stats = SlotStats(bridge.base, store, watcher)
+    watcher.set_reporter(TeeReporter(bridge, stats))
+
+    def command_blocker() -> str | None:
+        if not watcher.connected:
+            return "the printer is not connected"
+        if retry.developer_mode_required:
+            return "developer mode is off on the printer"
+        if retry.phase is not Phase.IDLE:
+            return "a retry is in progress"
+        return None
+
+    load_retry = LoadRetry(
+        client,
+        diagnostics,
+        can_send=command_blocker,
+        on_sent=retry.command_sent,
+        reporter=bridge,
     )
 
     def apply_mode(new_mode: str) -> None:
@@ -164,7 +182,7 @@ def main() -> int:  # noqa: PLR0915 - wiring
         bridge.emit("mode", {"mode": new_mode})
         diagnostics.event("mode", mode=new_mode)
         if new_mode == "retry":
-            _log_retry_on(cfg.max_retries)
+            _log_retry_on(retry.max_retries)
         else:
             _LOGGER.info("Mode observe: the app only watches")
 
@@ -188,7 +206,24 @@ def main() -> int:  # noqa: PLR0915 - wiring
     cloud_worker: CloudWorker | None = None
     cloud: CloudPresets | None = None
     ui: PresetUi | None = None
+    controls: Controls | None = None
     if ha_mqtt is not None:
+        controls = Controls(
+            bridge.base,
+            retry,
+            load_retry,
+            watcher,
+            link=client,
+            store=store,
+            options={
+                "max_retries": cfg.max_retries,
+                "retry_countdown": cfg.retry_countdown_seconds,
+            },
+            publish=lambda discovery: bridge.refresh(discovery=discovery),
+        )
+        bridge.add_provider(controls)
+        bridge.add_provider(stats)
+        stats.publish = bridge.refresh
         cloud_worker = CloudWorker(events)
         cloud = CloudPresets(
             cfg.bambu_email,
@@ -205,6 +240,9 @@ def main() -> int:  # noqa: PLR0915 - wiring
             trays=lambda: read_trays(watcher.state.data),
             write_blocker=write_blocker,
             publish=bridge.refresh,
+            printer_data=watcher.printer_data,
+            request_blocker=command_blocker,
+            store=store,
         )
         cloud.on_change = ui.on_catalog_changed
         bridge.add_provider(ui)
@@ -213,6 +251,8 @@ def main() -> int:  # noqa: PLR0915 - wiring
         cloud.start()
     elif cfg.bambu_email:
         _LOGGER.info("Bambu Cloud presets need the Home Assistant MQTT broker; not logging in")
+    if mode == "retry":
+        _log_retry_on(retry.max_retries)
 
     client.start()
     try:
@@ -225,7 +265,8 @@ def main() -> int:  # noqa: PLR0915 - wiring
                 if isinstance(event, ModeCommand):
                     apply_mode(event.mode)
                 elif isinstance(event, EntityCommand):
-                    if ui is None or not ui.handle(event.key, event.value):
+                    handled = controls is not None and controls.handle(event.key, event.value)
+                    if not handled and (ui is None or not ui.handle(event.key, event.value)):
                         _LOGGER.debug("Ignoring a command for %s", event.key)
                 elif isinstance(event, CloudResult):
                     if cloud is not None:
@@ -233,8 +274,14 @@ def main() -> int:  # noqa: PLR0915 - wiring
                 elif event is not None:
                     watcher.handle(event)
                     if ui is not None and isinstance(event, Message):
+                        if isinstance(event.payload, dict) and not event.own:
+                            ui.on_message(event.payload)
                         ui.on_printer_update()
                 watcher.tick()
+                load_retry.tick(watcher.last_snapshot)
+                stats.tick()
+                if controls is not None:
+                    controls.refresh()
                 if cloud is not None:
                     cloud.tick()
             except Exception:

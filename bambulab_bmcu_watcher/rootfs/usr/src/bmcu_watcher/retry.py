@@ -21,7 +21,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
@@ -52,6 +52,8 @@ RECONNECT_WAIT_SECONDS = 90.0
 AFTER_RESTART_SECONDS = 10.0
 # A job that has been printing this long started fine and is never resent.
 STARTED_AFTER_SECONDS = 60.0
+# "Send again" from Home Assistant works for a job seen at most this long ago.
+MANUAL_MAX_AGE_SECONDS = 12 * 3600.0
 
 
 class Phase(StrEnum):
@@ -121,6 +123,90 @@ class RetryEngine:
         self._connected = True
         self._lost_after_resend = False
         self._verify_until = 0.0
+        # Why the remembered job may not be sent again by hand: it printed, or
+        # the printer started another job since.
+        self._manual_block = ""
+
+    # settings from Home Assistant -------------------------------------------------
+
+    @property
+    def max_retries(self) -> int:
+        return self._settings.max_retries
+
+    @property
+    def countdown_seconds(self) -> float:
+        return self._settings.countdown_seconds
+
+    def set_max_retries(self, value: int) -> None:
+        self._settings = replace(self._settings, max_retries=value)
+
+    def set_countdown(self, seconds: float) -> None:
+        self._settings = replace(self._settings, countdown_seconds=seconds)
+
+    def command_sent(self) -> None:
+        """Another part of the app sent a command: watch for the developer mode HMS."""
+        self._last_command_at = self._clock()
+
+    # commands from Home Assistant -----------------------------------------------------
+
+    def manual_blocker(self, snap: Snapshot | None, connected: bool) -> str | None:
+        """Why "send again" cannot run now, or None."""
+        dispatch = self.dispatch
+        if self.developer_mode_required:
+            return "developer mode is off on the printer"
+        if self.phase in ACTIVE_PHASES:
+            return "a retry is in progress"
+        if dispatch is None:
+            return "no print job was seen since the app started"
+        if self._manual_block:
+            return self._manual_block
+        if not dispatch.resendable:
+            return f"the job uses a {dispatch.scheme} URL, only local files are sent again"
+        if self._clock() - dispatch.seen_at > MANUAL_MAX_AGE_SECONDS:
+            return "the job is older than 12 hours"
+        if not connected:
+            return "the printer is not connected"
+        if snap is None:
+            return "the printer state is not known yet"
+        if snap.gcode_state not in READY_STATES:
+            return f"the printer is {snap.gcode_state or 'busy'}"
+        return None
+
+    def resend_now(self, snap: Snapshot | None, connected: bool) -> str | None:
+        """Send the remembered job again ("send again" button); returns why not."""
+        reason = self.manual_blocker(snap, connected)
+        dispatch = self.dispatch
+        if reason is not None or dispatch is None or snap is None:
+            _LOGGER.warning("Not sending the job again: %s", reason)
+            return reason
+        self.attempts = 0
+        self._consumed = False
+        self._seen_active = False
+        self._running_since = None
+        self._handled_because = ""
+        self.phase = Phase.WAIT_READY
+        self._deadline = self._clock() + self._settings.ready_timeout_seconds
+        if snap.print_error:
+            self._queue_acknowledge(snap)
+        _LOGGER.warning("Sending '%s' again, requested in Home Assistant", dispatch.name)
+        self._diag.event("manual_resend", job=dispatch.name, print_error=snap.print_error)
+        self._reporter.emit(
+            "retry",
+            {
+                "job": dispatch.name,
+                "attempt": 1,
+                "max_retries": self._settings.max_retries,
+                "code": "manual",
+            },
+        )
+        return None
+
+    def abort(self) -> str | None:
+        """Stop the running retry cycle ("stop retry" button); returns why not."""
+        if self.phase not in ACTIVE_PHASES:
+            return "no retry is running"
+        self._finish("aborted", "stopped in Home Assistant")
+        return None
 
     # inputs from the watcher ---------------------------------------------------
 
@@ -145,6 +231,7 @@ class RetryEngine:
         self.dispatch = dispatch
         self.attempts = 0
         self._consumed = False
+        self._manual_block = ""
         self._running_since = None
         self._seen_active = False
         self._last_send_at = dispatch.seen_at
@@ -207,6 +294,7 @@ class RetryEngine:
 
     def on_snapshot(self, snap: Snapshot) -> None:
         if self.phase is Phase.IDLE:
+            self._track_manual(snap)
             self._track_job(snap)
             return
         if snap.print_error == codes.PRINT_ERROR_TASK_CANCELLED:
@@ -382,6 +470,23 @@ class RetryEngine:
         else:
             self._running_since = None
 
+    def _track_manual(self, snap: Snapshot) -> None:
+        """Block "send again" once the job printed or another job started.
+
+        Unlike _track_job this also runs after a retry cycle ended, so a print
+        started on the touchscreen later still blocks sending the old job.
+        """
+        dispatch = self.dispatch
+        if dispatch is None or self._manual_block:
+            return
+        if snap.gcode_state not in ("PREPARE", "RUNNING"):
+            return
+        name = dispatch.body.get("subtask_name")
+        if snap.subtask_name and name and snap.subtask_name != name:
+            self._manual_block = f"the printer started another job ('{snap.subtask_name}')"
+        elif snap.gcode_state == "RUNNING":
+            self._manual_block = "the job was printed"
+
     def _retire(self, reason: str) -> None:
         self._consumed = True
         self._handled_because = reason
@@ -495,6 +600,7 @@ class RetryEngine:
         self.totals.outcomes.append(outcome)
         if outcome == "success":
             self.totals.successes += 1
+            self._manual_block = "the job was printed"
             _LOGGER.info(
                 "Retry succeeded for '%s' after %d resend(s): %s", name, self.attempts, reason
             )

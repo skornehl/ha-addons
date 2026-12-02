@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+- Retry controls in Home Assistant: numbers for max retries and the wait before a resend (they override the app options until those change), a "Send last job again" button with a "Last job" sensor that says whether and why not, and a "Stop retry" button.
+- Filament load retries (off by default): after a failed filament load (`07xx_8005`, `_8006`, `_8010`) during a print the app presses "Retry" for you, up to the set number of times per print. Events `bambulab_bmcu_watcher_load_retry` and `_load_retry_exhausted`.
+- Switches for the printer's AMS filament backup and filament tangle detection (the latter only when the printer supports it).
+- K profiles: when the printer keeps them, a select offers its profiles for the chosen preset, "Write preset to tray" selects it, and the app selects it again when the tray falls back to the default.
+- Print time, prints and feed dropouts per slot as sensors.
+- The printer's own log lines about the AMS are logged when it sends them.
+
 ## 0.6.1
 
 - Renamed to **Bambu Lab BMCU Helper**; the Home Assistant device is now "BMCU Helper (serial)". Slug, entity IDs (`*.bmcu_watcher_*`), events (`bambulab_bmcu_watcher_*`), MQTT topics and the folder keep the old name, so nothing has to be set up again and automations keep working.
