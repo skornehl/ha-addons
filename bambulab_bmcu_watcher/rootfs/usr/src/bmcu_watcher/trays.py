@@ -19,6 +19,7 @@ class Tray:
     temp_min: int | None
     temp_max: int | None
     state: int | None = None
+    cali_idx: int | None = None  # chosen K (flow dynamics) profile, -1 = default
 
     @property
     def empty(self) -> bool:
@@ -59,6 +60,7 @@ def read_trays(data: Mapping[str, Any]) -> list[Tray]:
                 temp_min=_int(item.get("nozzle_temp_min")),
                 temp_max=_int(item.get("nozzle_temp_max")),
                 state=_state(item.get("state")),
+                cali_idx=_state(item.get("cali_idx")),
             )
         )
     return sorted(trays, key=lambda t: t.index)

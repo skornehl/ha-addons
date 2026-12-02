@@ -307,3 +307,35 @@ def test_unexpected_hms_logs_ams_state(rig, caplog):
         "HMS 0700_0200_0002_0001: unknown; AMS state: tray_now 2, tray_tar 3, tray_pre 2, "
         "ams_status 768, gcode_state RUNNING, layer 12" in caplog.text
     )
+
+
+def test_printer_log_lines_about_the_ams_are_logged(rig, caplog):
+    caplog.set_level(logging.INFO)
+    rig.connect()
+
+    def log(line):
+        rig.watcher.handle(
+            Message(REPORT, {"mc_print": {"command": "push_info", "param": line}}, 50)
+        )
+
+    log("[AMS] filament feed timeout ch0\n")
+    log("[AMS] filament feed timeout ch0\n")  # repeated within a minute: once
+    log("[AMS][TASK]ams0 temp:22.0;humidity:20%;humidity_idx:5")  # faked by the BMCU
+    log("[LINK] GcodeLine (8) l=15 from 0600 ok: M106 P2 S255")
+    assert caplog.text.count("Printer log: [AMS] filament feed timeout ch0") == 1
+    assert "humidity" not in caplog.text
+    assert "GcodeLine" not in caplog.text
+    rig.advance(61)
+    log("[AMS] filament feed timeout ch0")
+    assert caplog.text.count("Printer log: [AMS] filament feed timeout ch0") == 2
+    assert any(r["kind"] == "printer_log" for r in rig.diag_records())
+
+
+def test_printer_log_is_rate_limited(rig, caplog):
+    caplog.set_level(logging.INFO)
+    rig.connect()
+    for n in range(40):
+        rig.watcher.handle(
+            Message(REPORT, {"mc_print": {"command": "push_info", "param": f"[AMS] line {n}"}}, 9)
+        )
+    assert caplog.text.count("Printer log:") == 20

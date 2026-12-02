@@ -49,6 +49,7 @@ _AMS_PRINT_ERRORS = {
         "or the spool stuck"
     ),
     0x8007: "extruding the filament failed; the extruder may be clogged",
+    0x8010: "the assist motor is overloaded; the filament may be tangled or the spool stuck",
 }
 
 

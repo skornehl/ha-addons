@@ -2,7 +2,7 @@
 
 Kinds: connected, disconnected, request_topic, dispatch, error, retry, resend,
 success, exhausted, aborted, developer_mode_required, mode, cloud_login, feed_reset,
-feed_warning, runout.
+feed_warning, runout, load_retry, load_retry_exhausted.
 """
 
 from __future__ import annotations
@@ -19,6 +19,17 @@ class Reporter(Protocol):
 class NullReporter:
     def emit(self, kind: str, data: Mapping[str, Any]) -> None:
         return None
+
+
+class TeeReporter:
+    """Hands every event to several reporters."""
+
+    def __init__(self, *reporters: Reporter) -> None:
+        self._reporters = reporters
+
+    def emit(self, kind: str, data: Mapping[str, Any]) -> None:
+        for reporter in self._reporters:
+            reporter.emit(kind, data)
 
 
 @dataclass(frozen=True)

@@ -99,6 +99,48 @@ actions:
 
 Without the Mosquitto app everything else works; there are just no entities.
 
+## Retry and AMS controls
+
+These entities belong to the same device and need the Mosquitto app:
+
+| Entity | Meaning |
+| --- | --- |
+| `number.bmcu_watcher_max_retries` | How often one job is sent again (1 to 10). Overrides `max_retries` until that option changes. |
+| `number.bmcu_watcher_retry_countdown` | Seconds between "printer ready" and the resend (1 to 60). Overrides `retry_countdown_seconds` the same way. |
+| `button.bmcu_watcher_resend_job` | Send the last job again by hand, also after the retry gave up or in `observe` mode. |
+| `button.bmcu_watcher_abort_retry` | Stop a running retry. |
+| `sensor.bmcu_watcher_last_job` | The job "Send last job again" would send. Attributes: `can_send_again`, `why_not`, `seen`, `file` and `last_result` (what the last button did). |
+| `number.bmcu_watcher_load_retries` | Filament load retries (0 to 5, default 0 = off), see below. |
+| `switch.bmcu_watcher_ams_backup` | AMS filament backup: when a slot runs out, the printer continues with the same filament from another slot. Appears once the printer reported its settings. |
+| `switch.bmcu_watcher_tangle_detect` | The printer's filament tangle detection. Only appears when the printer says it supports it. |
+| `sensor.bmcu_watcher_slot_1_print_time` … `_slot_4_` | Hours each slot fed a running print, with `prints` and `dropouts` as attributes. Kept across restarts. |
+
+**Send last job again** uses the same rules as the automatic retry: the
+printer is idle (not printing, preparing or paused), no retry runs, developer
+mode is on, the job came over the LAN and is sent from the SD card. It never
+sends a job that already printed or one that another job followed; the sensor
+says why in `why_not`. A pending BMCU error is acknowledged first. In `retry`
+mode a BMCU error after this resend is retried as usual.
+
+**Filament load retries**: when the AMS cannot load filament (`07xx_8005`
+filament not fed out, `_8006` not fed into the extruder, `_8010` assist motor
+overloaded) during a print, the printer stops and offers "Retry". With load
+retries above 0 the app presses it for you 5 s after the error appears, at
+most that many times per print, and fires `bambulab_bmcu_watcher_load_retry`
+(and `_load_retry_exhausted` when it gives up). This works in both modes. It
+is off by default: pushing again against a real jam can grind the filament.
+
+The switches send `print_option` to the printer and show what the printer
+reports back. Everything here needs developer mode.
+
+**Not offered on purpose**: the BMCU reports a fixed temperature of 22 °C and
+20 % humidity (it has no sensor), cannot dry filament and has no RFID reader,
+and reports no remaining filament. Loading and unloading a slot, re-reading
+RFID and the AMS sensors are already part of the Bambu Lab integration.
+
+The app also logs the printer's own log lines about the AMS (`Printer log:
+[AMS] …`), when the printer sends them, at most 20 a minute.
+
 ## Jams at the BMCU
 
 With a BMCU a jammed filament can look like an empty spool to the printer. The
@@ -176,7 +218,14 @@ when the cloud cannot be reached.
 | `sensor.bmcu_watcher_tray_1_filament` … `_tray_4_filament` | Preset name of the tray, `Unknown (<id>)` for an id that is not one of your presets, `not set` for an empty tray |
 
 Only presets for the P1S with 0.4 mm nozzle appear in the selects; the tray
-sensors know the names of all your presets. Choosing a tray shows its current
+sensors know the names of all your presets.
+
+On printers that keep K (flow dynamics) profiles, a select
+`select.bmcu_watcher_preset_k_profile` lists the printer's profiles for the
+chosen preset (`Default` = no profile). Writing also selects that profile for
+the tray. When the tray later reports the default profile again for the same
+filament, for example after a printer restart, the app selects the written
+profile once more while the printer is idle. Choosing a tray shows its current
 preset. Writing sends `ams_filament_setting` with the preset's id, type and
 nozzle temperatures and keeps the tray's colour. It needs developer mode and is
 refused while the printer prints, prepares or pauses and while a retry runs.
