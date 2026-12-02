@@ -122,4 +122,4 @@ def rig(tmp_path: Path) -> Rig:
 
 @pytest.fixture
 def retry_rig(tmp_path: Path) -> Rig:
-    return Rig(tmp_path, RetrySettings(max_retries=3))
+    return Rig(tmp_path, RetrySettings(max_retries=3, countdown_seconds=3))

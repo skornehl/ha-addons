@@ -3,7 +3,8 @@
 The cycle follows OrcaStudio's BMCU auto retry (see docs/HANDOVER.md §7):
 
     IDLE --BMCU error--> WAIT_READY (clean_print_error, close dialog, ignore)
-    WAIT_READY --printer idle, no error--> COUNTDOWN --> resend --> VERIFY
+    WAIT_READY --printer idle, no error--> COUNTDOWN (until the wait after the
+        error is over) --> resend --> VERIFY
     VERIFY --RUNNING--> success
     VERIFY --BMCU error again--> next attempt, until max_retries
 
@@ -26,6 +27,7 @@ from enum import StrEnum
 from typing import Any
 
 from . import codes
+from .config import DEFAULT_WAIT_SECONDS
 from .diagnostics import Diagnostics
 from .dispatch import SD_CARD_PREFIX, Dispatch
 from .events import NullReporter, Reporter
@@ -47,9 +49,8 @@ RECONNECT_GRACE_SECONDS = 15.0
 # needed about a minute when its network module restarted.
 RECONNECT_WAIT_SECONDS = 90.0
 # The P1S sometimes restarts its network module right after a resend and then
-# stays idle; every start right after such a restart worked so far. Wait this
-# long after it is back before the next attempt.
-AFTER_RESTART_SECONDS = 10.0
+# stays idle. Wait at least this long after it is back before the next attempt.
+AFTER_RESTART_SECONDS = 30.0
 # A job that has been printing this long started fine and is never resent.
 STARTED_AFTER_SECONDS = 60.0
 # "Send again" from Home Assistant works for a job seen at most this long ago.
@@ -68,8 +69,9 @@ ACTIVE_PHASES = frozenset({Phase.WAIT_READY, Phase.COUNTDOWN, Phase.VERIFY})
 
 @dataclass(frozen=True)
 class RetrySettings:
-    max_retries: int = 3
-    countdown_seconds: float = 3.0
+    max_retries: int = 5
+    # Seconds between the BMCU error and the resend.
+    countdown_seconds: float = float(DEFAULT_WAIT_SECONDS)
     ready_timeout_seconds: float = 20.0
     verify_timeout_seconds: float = 60.0
     command_spacing_seconds: float = 1.5
@@ -123,6 +125,8 @@ class RetryEngine:
         self._connected = True
         self._lost_after_resend = False
         self._verify_until = 0.0
+        # When the printer last reported a BMCU start error (clock time).
+        self._error_at: float | None = None
         # Why the remembered job may not be sent again by hand: it printed, or
         # the printer started another job since.
         self._manual_block = ""
@@ -243,6 +247,8 @@ class RetryEngine:
             self._finish("aborted", f"the printer rejected the resend ({body.get('reason', '-')})")
 
     def on_bmcu_error(self, snap: Snapshot) -> None:
+        # Also in observe mode: "send again" waits for the same time after it.
+        self._error_at = self._clock()
         if not self.enabled:
             return
         if self.developer_mode_required:
@@ -355,9 +361,11 @@ class RetryEngine:
         if self.phase is Phase.WAIT_READY:
             if not self._queue and self._ready(snap):
                 self.phase = Phase.COUNTDOWN
-                self._deadline = now + self._settings.countdown_seconds
+                self._deadline = self._after_error(now)
                 _LOGGER.info(
-                    "Printer is ready, resending in %.0f s", self._settings.countdown_seconds
+                    "Printer is ready, resending in %.0f s (%.0f s after the BMCU error)",
+                    self._deadline - now,
+                    self._settings.countdown_seconds,
                 )
             elif now >= self._deadline:
                 self._finish(
@@ -400,7 +408,7 @@ class RetryEngine:
             return
         self._lost_after_resend = False
         self.phase = Phase.COUNTDOWN
-        self._deadline = now + max(AFTER_RESTART_SECONDS, self._settings.countdown_seconds)
+        self._deadline = max(now + AFTER_RESTART_SECONDS, self._after_error(now))
         _LOGGER.warning(
             "The printer dropped the connection after the resend and is idle again; "
             "sending '%s' once more in %.0f s (attempt %d of %d)",
@@ -494,6 +502,12 @@ class RetryEngine:
         _LOGGER.info(
             "Not resending '%s' any more: %s", self.dispatch.name if self.dispatch else "?", reason
         )
+
+    def _after_error(self, now: float) -> float:
+        """The earliest time for a resend: the configured wait after the last BMCU error."""
+        if self._error_at is None:
+            return now
+        return max(now, self._error_at + self._settings.countdown_seconds)
 
     @staticmethod
     def _ready(snap: Snapshot) -> bool:

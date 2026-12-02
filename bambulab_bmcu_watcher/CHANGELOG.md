@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- The app now waits 90 s after a BMCU start error before it sends the job again, instead of 3 s after the printer is ready. Field data from a P1S (2026-11-30 to 12-02): of 11 resends 5–7 s after a `0500_409D`, 1 printed, 3 got the error again and 7 made the printer restart its network module. Of 8 starts 75–262 s after the error, 4 printed and none restarted anything.
+- `retry_countdown_seconds` now counts from the error: default 90, 60 to 300 in Home Assistant. A value below 60 s (such as the old default 3) is raised to 90 s with a warning in the log.
+- `max_retries` defaults to 5 on new installations, since each start only has about a 50 % chance. A value set in Home Assistant is kept.
+- After the printer restarted its network module the app waits 30 s instead of 10 s before the next attempt.
+- "Send last job again" sends right away once 90 s have passed since the last BMCU error.
+
 ## 0.7.0
 
 - Retry controls in Home Assistant: numbers for max retries and the wait before a resend (they override the app options until those change), a "Send last job again" button with a "Last job" sensor that says whether and why not, and a "Stop retry" button.

@@ -75,12 +75,29 @@ def test_retry_options():
     assert config.from_mapping(VALID).mode == "observe"
 
 
+def test_wait_before_a_resend_defaults_to_90_seconds():
+    cfg = config.from_mapping(VALID)
+    assert (cfg.retry_countdown_seconds, cfg.max_retries) == (90, 5)
+    assert (
+        config.from_mapping({**VALID, "retry_countdown_seconds": 120}).retry_countdown_seconds
+        == 120
+    )
+
+
+def test_old_short_countdown_is_raised(caplog):
+    """0.7.x defaulted to 3 s; resends that fast crashed the P1S network module."""
+    cfg = config.from_mapping({**VALID, "retry_countdown_seconds": 3})
+    assert cfg.retry_countdown_seconds == 90
+    assert "retry_countdown_seconds 3 is shorter than 60 s" in caplog.text
+
+
 @pytest.mark.parametrize(
     ("override", "message"),
     [
         ({"mode": "notify"}, "mode must be one of observe, retry"),
         ({"max_retries": 11}, "max_retries must be a whole number from 1 to 10"),
         ({"retry_countdown_seconds": True}, "retry_countdown_seconds"),
+        ({"retry_countdown_seconds": 301}, "retry_countdown_seconds must be a whole number from 1"),
         ({"ready_timeout_seconds": "20"}, "ready_timeout_seconds"),
     ],
 )

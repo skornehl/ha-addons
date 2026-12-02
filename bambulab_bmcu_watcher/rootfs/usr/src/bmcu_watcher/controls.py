@@ -21,6 +21,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from .config import DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, MIN_WAIT_SECONDS
 from .load_retry import MAX_TRIES, LoadRetry
 from .printer_mqtt import Link
 from .retry import RetryEngine
@@ -40,7 +41,7 @@ SETTINGS_KEY = "settings"
 PRESS = "PRESS"
 SEQUENCE_IDS = range(60_000, 70_000)
 MAX_RETRIES_RANGE = (1, 10)
-COUNTDOWN_RANGE = (1, 60)
+COUNTDOWN_RANGE = (MIN_WAIT_SECONDS, MAX_WAIT_SECONDS)
 
 Entity = tuple[str, str, dict[str, Any]]
 
@@ -80,8 +81,8 @@ class Controls:
         self._store = store
         # App options (or defaults) the values from Home Assistant are tied to.
         self._options = {
-            "max_retries": 3,
-            "retry_countdown": 3,
+            "max_retries": 5,
+            "retry_countdown": DEFAULT_WAIT_SECONDS,
             "load_retries": 0,
             **(options or {}),
         }
