@@ -133,13 +133,29 @@ def test_exhausted_after_max_retries(ready, caplog):
     assert len(resends(rig)) == 3
 
 
-def test_resend_only_after_countdown_and_spacing(ready):
+def test_resend_only_after_the_wait_from_the_error(ready):
     rig = ready
     slicer_sends_job(rig)
     printer_rejects_start(rig)
-    rig.run(3)  # acknowledge commands go out 1.5 s apart, then the 3 s countdown starts
+    rig.run(2)  # acknowledge commands go out 1.5 s apart; the 3 s count from the error
     assert resends(rig) == []
-    rig.run(4)
+    rig.run(2)
+    assert len(resends(rig)) == 1
+
+
+def test_default_wait_keeps_resends_away_from_the_error(tmp_path, caplog):
+    """Field data 2026-12-02: resends 5-7 s after a 409D crashed the P1S network module."""
+    caplog.set_level(logging.INFO)
+    rig = Rig(tmp_path, RetrySettings())
+    rig.connect(request_granted=False)
+    rig.report(gcode_state="FAILED", print_error=0, hms=[])
+    printer_clears_when_acknowledged(rig)
+    slicer_sends_job(rig)
+    printer_rejects_start(rig)
+    rig.run(85)
+    assert resends(rig) == []
+    assert "Printer is ready, resending in" in caplog.text
+    rig.run(7)
     assert len(resends(rig)) == 1
 
 
@@ -438,7 +454,9 @@ def test_events_reach_the_reporter(tmp_path):
 
     rig = Rig(tmp_path)
     reporter = RecordingReporter()
-    rig.retry = RetryEngine(RetrySettings(), rig.link, rig.diag, clock=rig.clock, reporter=reporter)
+    rig.retry = RetryEngine(
+        RetrySettings(countdown_seconds=3), rig.link, rig.diag, clock=rig.clock, reporter=reporter
+    )
     rig.watcher._retry = rig.retry
     rig.watcher._reporter = reporter
     rig.connect(request_granted=False)
@@ -530,7 +548,7 @@ def test_print_running_after_reconnect_counts_as_success(ready, caplog):
     caplog.set_level(logging.INFO)
     rig = ready
     resend_then_lose_connection(rig)
-    assert "Lost the connection 48 s after the resend" in caplog.text
+    assert "Lost the connection 50 s after the resend" in caplog.text
     rig.run(6)
     rig.connect(request_granted=None)
     rig.report(gcode_state="RUNNING", print_error=0)
@@ -552,9 +570,9 @@ def test_printer_idle_after_a_restart_gets_the_job_once_more(ready, caplog):
             break
     assert rig.retry.phase is Phase.COUNTDOWN
     assert len(resends(rig)) == 1
-    assert "sending 'stiftlehre' once more in 10 s (attempt 2 of 3)" in caplog.text
-    rig.run(9.5)
-    assert len(resends(rig)) == 1  # waits 10 s after deciding
+    assert "sending 'stiftlehre' once more in 30 s (attempt 2 of 3)" in caplog.text
+    rig.run(29.5)
+    assert len(resends(rig)) == 1  # waits 30 s after deciding
     rig.run(1)
     assert len(resends(rig)) == 2
     assert rig.retry.attempts == 2
@@ -566,7 +584,7 @@ def test_printer_idle_after_a_restart_gets_the_job_once_more(ready, caplog):
 
 def test_restart_on_the_last_attempt_gives_up(tmp_path, caplog):
     caplog.set_level(logging.INFO)
-    rig = Rig(tmp_path, RetrySettings(max_retries=1))
+    rig = Rig(tmp_path, RetrySettings(max_retries=1, countdown_seconds=3))
     rig.connect(request_granted=False)
     rig.report(gcode_state="FAILED", print_error=0, hms=[])
     printer_clears_when_acknowledged(rig)

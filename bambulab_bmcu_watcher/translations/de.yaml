@@ -25,8 +25,10 @@ configuration:
     name: Maximale Wiederholungen
     description: Wie oft ein Auftrag erneut gesendet wird, bevor die App aufgibt.
   retry_countdown_seconds:
-    name: Countdown vor dem Neusenden
-    description: Sekunden zwischen „Drucker bereit“ und dem erneuten Senden.
+    name: Wartezeit vor dem Neusenden
+    description: >-
+      Sekunden zwischen dem BMCU-Fehler und dem erneuten Senden (60 bis 300, Standard 90).
+      Schnelleres Senden scheitert und kann das Netzwerkmodul des Druckers neu starten.
   ready_timeout_seconds:
     name: Warten auf den Drucker
     description: Sekunden, die die App wartet, bis der Drucker den Fehler gelöscht hat.

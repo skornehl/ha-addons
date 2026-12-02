@@ -46,7 +46,7 @@ class ControlsRig:
         self.retry = RetryEngine(RetrySettings(), self.link, Diag(), clock=self.clock)
         self.load = LoadRetry(self.link, Diag(), can_send=lambda: None, clock=self.clock)
         self.published = []
-        self.options = options or {"max_retries": 3, "retry_countdown": 3}
+        self.options = options or {"max_retries": 3, "retry_countdown": 90}
         self.controls = self.make()
 
     def make(self):
@@ -126,11 +126,11 @@ def test_switch_needs_a_connection_and_developer_mode(rig):
 
 def test_numbers_change_the_settings_and_are_kept(rig, tmp_path):
     rig.controls.handle("max_retries", "5")
-    rig.controls.handle("retry_countdown", "12.0")
+    rig.controls.handle("retry_countdown", "120.0")
     rig.controls.handle("load_retries", "2")
     rig.controls.handle("max_retries", "99")  # clamped
     assert rig.retry.max_retries == 10
-    assert rig.retry.countdown_seconds == 12
+    assert rig.retry.countdown_seconds == 120
     assert rig.load.max_tries == 2
     states = rig.states()
     assert states[f"{BASE}/max_retries"] == "10"
@@ -138,12 +138,36 @@ def test_numbers_change_the_settings_and_are_kept(rig, tmp_path):
 
     again = ControlsRig(tmp_path)
     assert again.retry.max_retries == 10
+    assert again.retry.countdown_seconds == 120
     assert again.load.max_tries == 2
+
+
+def test_wait_before_a_resend_stays_at_least_a_minute(rig):
+    """Resends a few seconds after the error made a P1S restart its network module."""
+    rig.controls.handle("retry_countdown", "5")
+    assert rig.retry.countdown_seconds == 60
+    rig.controls.handle("retry_countdown", "900")
+    assert rig.retry.countdown_seconds == 300
+
+
+def test_old_short_countdown_gives_way_to_the_new_option(tmp_path):
+    """A value set in 0.7.x belongs to the old 3 s option and does not survive the update."""
+    old = ControlsRig(tmp_path, options={"max_retries": 3, "retry_countdown": 3})
+    old.store.set(
+        SETTINGS_KEY,
+        {
+            "retry_countdown": {"value": 4, "option": 3},
+            "max_retries": {"value": 5, "option": 3},
+        },
+    )
+    updated = ControlsRig(tmp_path, options={"max_retries": 3, "retry_countdown": 90})
+    assert updated.retry.countdown_seconds == 90
+    assert updated.retry.max_retries == 5
 
 
 def test_changed_option_wins_over_the_stored_value(rig, tmp_path):
     rig.controls.handle("max_retries", "5")
-    again = ControlsRig(tmp_path, options={"max_retries": 4, "retry_countdown": 3})
+    again = ControlsRig(tmp_path, options={"max_retries": 4, "retry_countdown": 90})
     assert again.retry.max_retries == 4
     assert again.store.get(SETTINGS_KEY)["max_retries"]["value"] == 5  # until changed again
 

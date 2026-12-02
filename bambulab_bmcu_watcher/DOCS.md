@@ -11,8 +11,10 @@ in retry mode, sends the job again for you.
 - **observe** (default): the app only reads. It logs print jobs, printer state
   changes, print errors and HMS codes, and explains each BMCU start error.
 - **retry**: on a BMCU start error the app acknowledges the error, waits until
-  the printer is idle, counts down and sends the same job again, up to
-  `max_retries` times. This needs **developer mode** on the printer (Settings,
+  the printer is idle and 90 s have passed since the error, and sends the same
+  job again, up to `max_retries` times. A resend a few seconds after the error
+  almost never prints and often makes a P1S restart its network module; after
+  a minute or more about every second start works. This needs **developer mode** on the printer (Settings,
   LAN only, Developer Mode), because the printer ignores unsigned commands
   otherwise. Bambu Handy and cloud printing do not work in developer mode.
 
@@ -27,7 +29,7 @@ What retry mode never does:
   If the connection drops after the resend, the app waits for the printer to
   come back. Is it idle again without an error (the P1S sometimes restarts
   its network module after a resend), the app sends the job once more as the
-  next attempt, 10 seconds later.
+  next attempt, at least 30 seconds later.
 
 If the printer answers a command with "MQTT command verification failed",
 developer mode is off: the app stops sending commands until it restarts.
@@ -106,7 +108,7 @@ These entities belong to the same device and need the Mosquitto app:
 | Entity | Meaning |
 | --- | --- |
 | `number.bmcu_watcher_max_retries` | How often one job is sent again (1 to 10). Overrides `max_retries` until that option changes. |
-| `number.bmcu_watcher_retry_countdown` | Seconds between "printer ready" and the resend (1 to 60). Overrides `retry_countdown_seconds` the same way. |
+| `number.bmcu_watcher_retry_countdown` | Seconds between the BMCU error and the resend (60 to 300). Overrides `retry_countdown_seconds` the same way. |
 | `button.bmcu_watcher_resend_job` | Send the last job again by hand, also after the retry gave up or in `observe` mode. |
 | `button.bmcu_watcher_abort_retry` | Stop a running retry. |
 | `sensor.bmcu_watcher_last_job` | The job "Send last job again" would send. Attributes: `can_send_again`, `why_not`, `seen`, `file` and `last_result` (what the last button did). |
@@ -269,8 +271,8 @@ If the printer reports a different code than `050X_409D`, the line starts with
 | `printer_serial` | Serial number of the printer. |
 | `access_code` | LAN access code from the printer display (Settings, WLAN). It is stored by the Supervisor and never written to the log. |
 | `mode` | `observe` (default) or `retry`. |
-| `max_retries` | How often one job is sent again before the app gives up (1 to 10, default 3). |
-| `retry_countdown_seconds` | Seconds between "printer ready" and the resend (default 3). |
+| `max_retries` | How often one job is sent again before the app gives up (1 to 10, default 5). |
+| `retry_countdown_seconds` | Seconds between the BMCU error and the resend (default 90; values below 60 are raised to 90). |
 | `ready_timeout_seconds` | Seconds the app waits for the printer to clear the error (default 20). |
 | `error_codes` | print_error values that mean "rejected because of the BMCU". Defaults: `0500409D` to `0503409D` (AMS unit 0 to 3). |
 | `suppress_hms_codes` | HMS warnings a BMCU always causes (`050X_0400_0001_0044`, "AMS firmware does not match"). They are logged as expected. |
