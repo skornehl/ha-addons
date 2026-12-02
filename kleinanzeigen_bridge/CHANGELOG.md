@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.5
+
+- Fixes the installation on amd64: upstream deleted the amd64 image of the
+  pinned kleinanzeigen-bot base image. Now pinned to the multi-arch image of
+  the kleinanzeigen-bot release of 2026-12-01 (amd64 and aarch64).
+- With that release the bot deletes the original ad after a republish only
+  once the new copy is confirmed active. While the copy is still under
+  review, both ads stay online and the original has to be deleted by hand.
+
 ## 0.1.4
 
 - Fixes the installation: the pinned kleinanzeigen-bot base image was deleted
