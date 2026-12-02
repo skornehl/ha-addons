@@ -31,7 +31,18 @@ _LOGGER = logging.getLogger(__name__)
 
 EVENT_PREFIX = "bambulab_bmcu_watcher_"
 FIRED_EVENTS = frozenset(
-    {"error", "retry", "success", "exhausted", "aborted", "cloud_login", "feed_warning", "runout"}
+    {
+        "error",
+        "retry",
+        "success",
+        "exhausted",
+        "aborted",
+        "cloud_login",
+        "feed_warning",
+        "runout",
+        "load_retry",
+        "load_retry_exhausted",
+    }
 )
 NOTIFY_EVENTS = frozenset({"exhausted", "developer_mode_required"})
 STATUS_OPTIONS = ["disconnected", "watching", "retrying", "exhausted", "developer_mode_required"]

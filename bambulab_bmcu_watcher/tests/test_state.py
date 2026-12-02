@@ -35,3 +35,13 @@ def test_state_keeps_fields_missing_from_deltas():
     snap = state.merge({"gcode_state": "RUNNING", "hms": [{"attr": 1, "code": 2}]})
     assert snap.busy
     assert snap.hms == ("0000000100000002",)
+
+
+def test_home_flag_bits():
+    from bmcu_watcher.state import FLAG_AMS_BACKUP, flag, home_flag
+
+    assert home_flag({}) is None
+    assert home_flag({"home_flag": "1024"}) == 1024
+    assert home_flag({"home_flag": -1}) == 0xFFFFFFFF
+    assert flag(1024, FLAG_AMS_BACKUP) is True
+    assert flag(0, FLAG_AMS_BACKUP) is False

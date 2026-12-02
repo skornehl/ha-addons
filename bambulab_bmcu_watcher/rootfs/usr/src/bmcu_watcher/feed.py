@@ -50,6 +50,9 @@ class FeedMonitor:
         self._runouts: set[tuple[int, int, str]] = set()
         self.dropouts = 0
 
+    def set_reporter(self, reporter: Reporter) -> None:
+        self._reporter = reporter
+
     def on_report(
         self, data: Mapping[str, Any], snap: Snapshot, prev: Snapshot | None = None
     ) -> None:

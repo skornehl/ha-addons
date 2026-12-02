@@ -4,6 +4,13 @@ Choosing works as a chain of selects: tray -> vendor -> product line -> variety.
 Each list fills once the one above is chosen; a list with a single entry
 chooses itself. "Write preset to tray" sends ams_filament_setting for the chosen
 tray and keeps the tray's colour.
+
+On printers with K (flow dynamics) profiles (cali_version >= 0) a fifth select
+offers the printer's profiles for the chosen filament; writing also selects
+that profile (extrusion_cali_sel, "Default" = -1). When a tray later reports
+the default profile again for the same filament (e.g. after a printer
+restart), the app selects the written profile once more while the printer is
+idle.
 """
 
 from __future__ import annotations
@@ -12,12 +19,16 @@ import itertools
 import json
 import logging
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
+from . import codes
 from .cloud_service import STATUSES, CloudPresets
 from .presets import Preset
 from .printer_mqtt import Link
+from .store import Store
 from .trays import AMS_ID, SLOTS, Tray
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,6 +39,25 @@ DEFAULT_COLOR = "FFFFFFFF"
 # Short ids like the slicer's; retry uses 10000-19999.
 SEQUENCE_IDS = range(40_000, 50_000)
 PRESS = "PRESS"
+K_DEFAULT = "Default"
+K_STORE_KEY = "k_profiles"
+K_REQUEST_SECONDS = 300.0
+K_RESTORE_SECONDS = 600.0
+DEFAULT_NOZZLE = "0.4"
+
+
+@dataclass(frozen=True)
+class KProfile:
+    name: str
+    cali_idx: int
+    k_value: float | None
+    filament_id: str
+
+    @property
+    def label(self) -> str:
+        k = f" (K {self.k_value:.3f})" if self.k_value is not None else ""
+        return f"{self.name}{k} #{self.cali_idx}"
+
 
 Entity = tuple[str, str, dict[str, Any]]
 
@@ -48,6 +78,10 @@ class PresetUi:
         trays: Callable[[], list[Tray]],
         write_blocker: Callable[[], str | None],
         publish: Callable[[bool], None] = lambda _discovery: None,
+        printer_data: Callable[[], Mapping[str, Any]] = dict,
+        request_blocker: Callable[[], str | None] = lambda: None,
+        store: Store | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._base = base
         self._cloud = cloud
@@ -55,6 +89,15 @@ class PresetUi:
         self._trays = trays
         self._write_blocker = write_blocker
         self._publish = publish
+        self._printer_data = printer_data
+        self._request_blocker = request_blocker
+        self._store = store
+        self._clock = clock
+        self.k_profile = K_DEFAULT
+        self._k_profiles: dict[str, list[KProfile]] = {}
+        self._k_requested: dict[str, float] = {}
+        self._k_restored: dict[int, float] = {}
+        self._k_supported_view = False
         self._lock = threading.RLock()
         self._seq = itertools.cycle(SEQUENCE_IDS)
         self.tray = TRAYS[0]
@@ -97,8 +140,18 @@ class PresetUi:
                 discovery = True
             elif key == "preset_variety":
                 self.variety = value if value in catalog.varieties(self.vendor, self.line) else NONE
+                # The K profile list follows the chosen preset.
+                discovery = self._k_supported()
+                self.k_profile = K_DEFAULT
+                self._request_profiles()
+            elif key == "preset_k_profile":
+                labels = [p.label for p in self._profiles_for_selected()]
+                self.k_profile = value if value in labels else K_DEFAULT
             else:
                 return False
+            if key in ("preset_tray", "preset_vendor", "preset_line"):
+                self.k_profile = K_DEFAULT
+                self._request_profiles()
         self._publish(discovery)
         return True
 
@@ -119,11 +172,133 @@ class PresetUi:
 
     def on_printer_update(self) -> None:
         """Publish the tray sensors when a tray changed."""
+        supported = self._k_supported()
+        if supported != self._k_supported_view:
+            self._k_supported_view = supported
+            self._publish(True)
         view = tuple(self._trays())
         if view == self._tray_view:
             return
         self._tray_view = view
+        self._restore_k_profiles()
         self._publish(False)
+
+    def on_message(self, payload: Mapping[str, Any]) -> None:
+        """Pick up the printer's answer with the K profiles."""
+        section = payload.get("print")
+        if not isinstance(section, Mapping) or section.get("command") != "extrusion_cali_get":
+            return
+        items = section.get("filaments")
+        if not isinstance(items, list):
+            return
+        found: dict[str, list[KProfile]] = {}
+        for item in items:
+            profile = _k_profile(item)
+            if profile is not None:
+                found.setdefault(profile.filament_id, []).append(profile)
+        requested = section.get("filament_id")
+        with self._lock:
+            if isinstance(requested, str) and requested:
+                self._k_profiles[requested] = found.get(requested, [])
+            for filament_id, profiles in found.items():
+                self._k_profiles[filament_id] = profiles
+            labels = [p.label for p in self._profiles_for_selected()]
+            if self.k_profile not in labels:
+                self.k_profile = K_DEFAULT
+        _LOGGER.info(
+            "The printer has %d K profile(s) for %s",
+            sum(len(v) for v in found.values()),
+            requested or "all filaments",
+        )
+        self._publish(True)
+
+    # K profiles -----------------------------------------------------------------------
+
+    def _k_supported(self) -> bool:
+        version = codes.to_int(self._printer_data().get("cali_version"))
+        return version is not None and version >= 0
+
+    def _nozzle(self) -> str:
+        value = self._printer_data().get("nozzle_diameter")
+        return str(value) if value else DEFAULT_NOZZLE
+
+    def _profiles_for_selected(self) -> list[KProfile]:
+        preset = self.selected()
+        if preset is None:
+            return []
+        return self._k_profiles.get(preset.filament_id, [])
+
+    def _chosen_profile(self) -> KProfile | None:
+        return next((p for p in self._profiles_for_selected() if p.label == self.k_profile), None)
+
+    def _request_profiles(self) -> None:
+        preset = self.selected()
+        if preset is None or not self._k_supported():
+            return
+        now = self._clock()
+        last = self._k_requested.get(preset.filament_id)
+        if last is not None and now - last < K_REQUEST_SECONDS:
+            return
+        if self._request_blocker() is not None:
+            return
+        payload = {
+            "print": {
+                "sequence_id": str(next(self._seq)),
+                "command": "extrusion_cali_get",
+                "filament_id": preset.filament_id,
+                "nozzle_diameter": self._nozzle(),
+            }
+        }
+        if self._link.publish(payload):
+            self._k_requested[preset.filament_id] = now
+
+    def _select_k(self, tray: Tray, filament_id: str, cali_idx: int) -> bool:
+        payload = {
+            "print": {
+                "sequence_id": str(next(self._seq)),
+                "command": "extrusion_cali_sel",
+                "ams_id": AMS_ID,
+                "tray_id": tray.index,
+                "slot_id": tray.index,
+                "cali_idx": cali_idx,
+                "filament_id": filament_id,
+                "nozzle_diameter": self._nozzle(),
+            }
+        }
+        return self._link.publish(payload)
+
+    def _remember_k(self, slot: int, filament_id: str, cali_idx: int) -> None:
+        if self._store is None:
+            return
+        saved = dict(self._store.get(K_STORE_KEY) or {})
+        saved[str(slot)] = {"filament_id": filament_id, "cali_idx": cali_idx}
+        self._store.set(K_STORE_KEY, saved)
+
+    def _restore_k_profiles(self) -> None:
+        """Select a written K profile again when a tray fell back to the default."""
+        if self._store is None or not self._k_supported():
+            return
+        saved = self._store.get(K_STORE_KEY) or {}
+        now = self._clock()
+        for tray in self._trays():
+            entry = saved.get(str(tray.index + 1)) or {}
+            cali_idx = entry.get("cali_idx")
+            if not isinstance(cali_idx, int) or cali_idx < 0 or tray.cali_idx != -1:
+                continue
+            if entry.get("filament_id") != tray.filament_id:
+                continue
+            last = self._k_restored.get(tray.index)
+            if last is not None and now - last < K_RESTORE_SECONDS:
+                continue
+            if self._write_blocker() is not None:
+                return
+            self._k_restored[tray.index] = now
+            if self._select_k(tray, tray.filament_id, cali_idx):
+                _LOGGER.info(
+                    "Tray %d fell back to the default K profile; selecting #%d again",
+                    tray.index + 1,
+                    cali_idx,
+                )
 
     # selection helpers ------------------------------------------------------------------
 
@@ -198,6 +373,16 @@ class PresetUi:
             payload["print"]["nozzle_temp_max"],
             tray_no,
         )
+        if not self._k_supported():
+            return
+        profile = self._chosen_profile()
+        cali_idx = profile.cali_idx if profile is not None else -1
+        filament_id = profile.filament_id if profile is not None else preset.filament_id
+        if self._select_k(tray, filament_id, cali_idx):
+            self._remember_k(tray_no, filament_id, cali_idx)
+            name = profile.name if profile is not None else "default"
+            self.write_status += f", K profile {name}"
+            _LOGGER.info("Selected K profile %s (#%d) for tray %d", name, cali_idx, tray_no)
 
     # entities ---------------------------------------------------------------------
 
@@ -256,6 +441,20 @@ class PresetUi:
             _select(
                 base, "preset_variety", "Preset variety", [NONE, *varieties], "mdi:palette-outline"
             ),
+        ]
+        if self._k_supported():
+            with self._lock:
+                labels = [p.label for p in self._profiles_for_selected()]
+            entities.append(
+                _select(
+                    base,
+                    "preset_k_profile",
+                    "Preset K profile",
+                    [K_DEFAULT, *labels],
+                    "mdi:chart-bell-curve-cumulative",
+                )
+            )
+        entities += [
             (
                 "sensor",
                 "selected_preset",
@@ -323,6 +522,7 @@ class PresetUi:
                 (f"{base}/preset_vendor", self.vendor),
                 (f"{base}/preset_line", self.line),
                 (f"{base}/preset_variety", self.variety),
+                (f"{base}/preset_k_profile", self.k_profile),
                 (f"{base}/selected_preset", preset.name if preset else "none"),
                 (f"{base}/selected_preset/attributes", json.dumps(selected_attrs)),
             ]
@@ -350,6 +550,21 @@ class PresetUi:
             return (f"Unknown ({tray.filament_id})", attrs)
         attrs |= {"vendor": preset.vendor, "preset": preset.full_name}
         return (preset.name, attrs)
+
+
+def _k_profile(item: Any) -> KProfile | None:
+    if not isinstance(item, Mapping):
+        return None
+    cali_idx = codes.to_int(item.get("cali_idx"))
+    filament_id = item.get("filament_id")
+    if cali_idx is None or not isinstance(filament_id, str) or not filament_id:
+        return None
+    raw = item.get("k_value")
+    try:
+        k_value = float(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        k_value = None
+    return KProfile(str(item.get("name") or "K profile"), cali_idx, k_value, filament_id)
 
 
 def _select(base: str, key: str, name: str, options: list[str], icon: str) -> Entity:

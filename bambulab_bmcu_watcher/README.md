@@ -13,9 +13,10 @@ without touching printer or BMCU firmware.
 > **Status:** experimental. By default the app only observes. With
 > `mode: retry` (needs developer mode on the printer) it acknowledges the BMCU
 > start error and sends the job again. It adds a BMCU Helper device with
-> status, counters and a mode select to Home Assistant, and warns when the
-> slot in use briefly reports "empty" during a print, an early sign of a jam.
-> See the Documentation tab.
+> status, counters, retry controls (max retries, send again, stop) and AMS
+> switches to Home Assistant, can retry failed filament loads, and warns when
+> the slot in use briefly reports "empty" during a print, an early sign of a
+> jam. See the Documentation tab.
 
 ## Tested with
 
