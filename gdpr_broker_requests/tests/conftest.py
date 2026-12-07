@@ -22,15 +22,36 @@ ADDRESS = "Musterstraße 1, 12345 Musterstadt"
 OLD_ADDRESS = "Altweg 2, 54321 Altstadt"
 BIRTH = "1970-01-01"
 
-BASE_OPTIONS: dict[str, Any] = {
-    "mode": "send",
+# A second, represented person (a minor); invented like the first.
+CHILD_NAME = "Erika Mustermann"
+CHILD_ADDRESS = ADDRESS
+CHILD_BIRTH = "2015-05-05"
+
+ME: dict[str, Any] = {
+    "id": "max",
     "full_name": NAME,
-    "email": EMAIL,
     "address": ADDRESS,
     "previous_addresses": [OLD_ADDRESS],
     "birth_date": BIRTH,
+    "representation": "self",
     "address_brokers": True,
     "credit_agencies": True,
+}
+CHILD: dict[str, Any] = {
+    "id": "kind1",
+    "full_name": CHILD_NAME,
+    "address": CHILD_ADDRESS,
+    "previous_addresses": [],
+    "birth_date": CHILD_BIRTH,
+    "representation": "guardian",
+    "address_brokers": True,
+    "credit_agencies": False,
+}
+
+BASE_OPTIONS: dict[str, Any] = {
+    "mode": "send",
+    "email": EMAIL,
+    "persons": [ME],
     "exclude_brokers": [],
     "custom_brokers": [],
     "smtp_host": "smtp.example.org",
@@ -54,6 +75,11 @@ BASE_OPTIONS: dict[str, Any] = {
 
 def options(**overrides: Any) -> dict[str, Any]:
     return {**BASE_OPTIONS, **overrides}
+
+
+def person_options(**person: Any) -> dict[str, Any]:
+    """Options with the first person changed."""
+    return options(persons=[{**ME, **person}])
 
 
 class Clock:

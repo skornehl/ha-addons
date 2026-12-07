@@ -33,6 +33,7 @@ _LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
 _DATE_FORMAT = "%H:%M:%S"
 TICK_SECONDS = 60
 PUBLISH_EVERY = timedelta(minutes=15)
+META_SENSOR_PERSONS = "sensor_persons"  # person ids with MQTT sensors (to remove old ones)
 
 
 def setup_logging(level: str = "info") -> None:
@@ -133,15 +134,25 @@ def run(cfg: Config) -> int:
         caller.start()
     tracker_ref: list[Tracker] = []
 
-    def summary() -> Summary:
-        return tracker_ref[0].summary()
+    def summary(person: str | None = None) -> Summary:
+        return tracker_ref[0].summary(person)
 
+    adopted = store.adopt(cfg.persons[0].key)
+    if adopted:
+        _LOGGER.info(
+            "%d requests from before persons now belong to %s", adopted, cfg.persons[0].key
+        )
+    persons = [p.key for p in cfg.persons]
+    before = [k for k in (store.get_meta(META_SENSOR_PERSONS) or "").split(",") if k]
+    store.set_meta(META_SENSOR_PERSONS, ",".join(persons))
     bridge = HaBridge(
         summary,
         cfg.mode,
         core=supervisor if supervisor.available else None,
         caller=caller,
         notify_service=cfg.notify_service,
+        persons=persons,
+        retired=[k for k in before if k not in persons],
     )
     reader = ImapReader(cfg.imap) if cfg.imap is not None else None
     wake = threading.Event()
@@ -204,8 +215,9 @@ def run(cfg: Config) -> int:
 
     due = tracker.due()
     _LOGGER.info(
-        "config ok: mode %s, %d brokers (%d by e-mail), %d requests due, snapshot %s",
+        "config ok: mode %s, persons %s, %d brokers (%d by e-mail), %d requests due, snapshot %s",
         cfg.mode,
+        ", ".join(persons),
         len(tracker.brokers),
         len(tracker.email_brokers()),
         len(due),
@@ -256,7 +268,10 @@ def preview(
     )
     for index, planned in enumerate(due, start=1):
         letter = tracker.preview(planned)
-        out(f"===== {index}/{len(due)}: {planned.broker.name} ({planned.broker.slug}) =====")
+        out(
+            f"===== {index}/{len(due)}: {planned.broker.name} ({planned.broker.slug}) "
+            f"for {planned.person.key} ====="
+        )
         out(f"To: {letter.to}")
         out(f"Subject: {letter.subject}")
         if letter.missing:
@@ -274,7 +289,7 @@ def preview(
         admonition = letters.admonition_letter(
             snapshot.templates,
             first.broker,
-            cfg.identity,
+            first.person,
             kind=first.kind,
             reference=reference,
             sent=sent,
@@ -286,7 +301,7 @@ def preview(
         complaint = letters.complaint_draft(
             snapshot.templates,
             first.broker,
-            cfg.identity,
+            first.person,
             kind=first.kind,
             reference=reference,
             sent=sent,

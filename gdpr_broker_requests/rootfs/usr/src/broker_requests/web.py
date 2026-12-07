@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from . import __version__, letters
+from .config import Config
 from .directory import Snapshot
 from .store import STATUSES, Request
 from .tracker import ADMONITION_DAYS, Planned, Tracker
@@ -133,11 +134,15 @@ def _letter_block(letter: letters.Letter, open_: bool = False) -> str:
     )
 
 
-def render_index(app: App, base: str) -> str:
+def render_index(app: App, base: str, person: str | None = None) -> str:
+    """The overview; ``person`` (an id) shows only that person's requests."""
     tracker = app.tracker
     cfg = tracker.cfg
     snap = app.snapshot()
-    summary = tracker.summary()
+    if person is not None and cfg.person(person) is None:
+        person = None
+    many = len(cfg.persons) > 1
+    summary = tracker.summary(person)
     parts = ["<h1>GDPR Broker Requests</h1>"]
     parts.append(
         "<p class=muted>Requests to data brokers under the GDPR, by e-mail. Broker list: "
@@ -154,6 +159,8 @@ def render_index(app: App, base: str) -> str:
         )
     for warning in (*app.warnings, *tracker.send_problems()):
         parts.append(f'<div class="card banner">{_e(warning)}</div>')
+    if many:
+        parts.append(_person_filter(cfg, base, person))
 
     parts.append("<div class=counts>")
     for label, value in (
@@ -171,12 +178,15 @@ def render_index(app: App, base: str) -> str:
         )
     parts.append("</div>")
 
-    due = tracker.due()
+    def mine(planned: Planned) -> bool:
+        return person is None or planned.person.key == person
+
+    due = [p for p in tracker.due() if mine(p)]
     if due:
         title = "Mails a send would write" if cfg.dry_run else "Due, sent at the next run"
         parts.append(f"<h2>{_e(title)} ({len(due)})</h2>")
-        parts.append(_due_list(tracker, due))
-    held = tracker.held_due()
+        parts.append(_due_list(tracker, due, many))
+    held = [p for p in tracker.held_due() if mine(p)]
     if held:
         parts.append(f"<h2>New, held until you release them ({len(held)})</h2>")
         parts.append(
@@ -191,17 +201,26 @@ def render_index(app: App, base: str) -> str:
                 "release",
                 "Send these at the next run",
                 confirm=f"Send {len(held)} mails to the new brokers?",
-                slugs=",".join(sorted({p.broker.slug for p in held})),
+                keys=",".join(sorted({p.hold_key for p in held})),
             )
         )
-        parts.append(_due_list(tracker, held))
+        parts.append(_due_list(tracker, held, many))
 
-    requests = tracker.store.all()
+    requests = [r for r in tracker.store.all() if person is None or r.person_id == person]
     parts.append(f"<h2>Requests ({len(requests)})</h2>")
     if requests:
-        parts.append(_request_table(requests, base))
+        parts.append(_request_table(requests, base, many))
     else:
         parts.append("<p class=muted>No request sent yet.</p>")
+
+    for someone in cfg.persons:
+        if someone.representation == "attorney" and person in (None, someone.key):
+            parts.append(
+                f"<h2>Power of attorney · {_e(someone.key)}</h2><div class=card><p class=muted>"
+                "Companies may ask for it before they answer. Print it, let the person sign it "
+                "and send a scan when asked.</p><details><summary>Vollmacht</summary><pre>"
+                f"{_e(letters.power_of_attorney(someone))}</pre></details></div>"
+            )
 
     letter_only = tracker.letter_only()
     if letter_only:
@@ -225,26 +244,44 @@ def render_index(app: App, base: str) -> str:
     return _page("GDPR Broker Requests", "".join(parts))
 
 
-def _due_list(tracker: Tracker, due: list[Planned]) -> str:
+def _person_filter(cfg: Config, base: str, person: str | None) -> str:
+    """Links to show one person (by id) or everybody."""
+    links = [("", "All")] + [(p.key, p.key) for p in cfg.persons]
+    out = []
+    for key, label in links:
+        if (key or None) == person:
+            out.append(f"<b>{_e(label)}</b>")
+        else:
+            query = f"?person={urllib.parse.quote(key)}" if key else ""
+            out.append(f'<a href="{_e(base)}/{_e(query)}">{_e(label)}</a>')
+    return "<p class=persons>Person: " + " · ".join(out) + "</p>"
+
+
+def _due_list(tracker: Tracker, due: list[Planned], many: bool = False) -> str:
     out = []
     for planned in due:
         letter = tracker.preview(planned)
         cycle = f" (cycle {planned.cycle})" if planned.cycle > 1 else ""
+        who = f" · {_e(planned.person.key)}" if many else ""
         out.append(
             f"<div class=card><b>{_e(planned.broker.name)}</b> · "
-            f"{_e(KIND_LABELS[planned.kind])}{_e(cycle)}{_letter_block(letter)}</div>"
+            f"{_e(KIND_LABELS[planned.kind])}{_e(cycle)}{who}{_letter_block(letter)}</div>"
         )
     return "".join(out)
 
 
-def _request_table(requests: list[Request], base: str) -> str:
+def _request_table(requests: list[Request], base: str, many: bool = False) -> str:
     rows = [
-        "<table><tr><th>Broker</th><th>Request</th><th>Status</th><th>Sent</th>"
+        "<table><tr>"
+        + ("<th>Person</th>" if many else "")
+        + "<th>Broker</th><th>Request</th><th>Status</th><th>Sent</th>"
         "<th>Deadline</th><th>Reference</th><th>Note</th></tr>"
     ]
     for r in requests:
         rows.append(
-            f"<tr><td>{_e(r.broker_name)}</td><td>{_e(KIND_LABELS.get(r.kind, r.kind))}"
+            "<tr>"
+            + (f"<td>{_e(r.person_id)}</td>" if many else "")
+            + f"<td>{_e(r.broker_name)}</td><td>{_e(KIND_LABELS.get(r.kind, r.kind))}"
             f"{' · cycle ' + str(r.cycle) if r.cycle > 1 else ''}</td>"
             f"<td>{_status_badge(r)}</td><td>{_e(r.sent_date.strftime('%d.%m.%Y'))}</td>"
             f"<td>{_e(r.deadline_date.strftime('%d.%m.%Y'))}</td>"
@@ -280,6 +317,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         parts.append(f'<div class="card flash">{_e(message)}</div>')
     parts.append(
         f"<h1>{_e(request.broker_name)}</h1><p>{_e(KIND_LABELS.get(request.kind, request.kind))}"
+        f" · person {_e(request.person_id)}"
         f" · {_status_badge(request)} · reference <code>{_e(request.reference)}</code> · "
         f"to {_e(request.recipient)}</p>"
         f"<p>Sent {_e(request.sent_date.strftime('%d.%m.%Y'))}, deadline "
@@ -303,7 +341,13 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         "<button>Save</button></form></div>"
     )
 
-    if request.status == "overdue" and request.admonition_text:
+    removed = tracker.cfg.person(request.person_id) is None
+    if removed:
+        parts.append(
+            '<div class="card banner">This person is no longer in the app options: no '
+            "reminders, admonitions or drafts for this request.</div>"
+        )
+    if request.status == "overdue" and request.admonition_text and not removed:
         parts.append("<h2>Admonition</h2><div class=card>")
         if request.admonition_sent_at:
             deadline = request.admonition_deadline_date
@@ -377,7 +421,7 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         )
         return ""
     if action == "release":
-        names = tracker.release(s for s in form.get("slugs", "").split(",") if s)
+        names = tracker.release(k for k in form.get("keys", "").split(",") if k)
         app.add_flash(
             "Released: " + ", ".join(names) + ". They are sent at the next run."
             if names
@@ -427,6 +471,7 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
                 return
             query = urllib.parse.parse_qs(parsed.query)
             reference = (query.get("ref") or [""])[0]
+            person = (query.get("person") or [""])[0] or None
             try:
                 with app.tracker.lock:
                     if reference:
@@ -435,7 +480,7 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
                             self.send_error(HTTPStatus.NOT_FOUND)
                             return
                     else:
-                        page = render_index(app, self._base())
+                        page = render_index(app, self._base(), person)
             except Exception:
                 _LOGGER.exception("Status page failed")
                 self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR)

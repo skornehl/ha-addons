@@ -179,8 +179,8 @@ def test_held_brokers_and_send_problems_on_the_page(rig: Rig, snapshot: Snapshot
     assert "New, held until you release them (2)" in page
     assert "privacy@newco.example" in page
     assert "Send these at the next run" in page
-    assert '<input type=hidden name="slugs" value="newco">' in page
-    web.handle_action(app, {"action": "release", "slugs": "newco"})
+    assert '<input type=hidden name="keys" value="max/newco">' in page
+    web.handle_action(app, {"action": "release", "keys": "max/newco"})
     assert app.flash[-1] == "Released: NewCo. They are sent at the next run."
     rig.tracker.send_due()
     page = web.render_index(app, "")

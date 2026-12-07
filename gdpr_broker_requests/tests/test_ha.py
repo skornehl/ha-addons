@@ -35,7 +35,7 @@ class FakePublisher:
         self.published[topic] = payload
 
 
-def summary() -> Summary:
+def summary(_person: str | None = None) -> Summary:
     return Summary(
         open=3,
         overdue=1,
@@ -81,7 +81,7 @@ def test_states_published() -> None:
 
 
 def test_no_deadline_is_none() -> None:
-    bridge = HaBridge(Summary, "send", core=None, caller=None)
+    bridge = HaBridge(lambda _p: Summary(), "send", core=None, caller=None)
     states = dict(bridge.state_messages())
     assert states["gdpr_broker_requests/next_deadline"] == "None"
 

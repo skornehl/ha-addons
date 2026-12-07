@@ -41,6 +41,24 @@ NO_FINAL_ANSWER = (
     "von einem Monat nach Art. 12 Abs. 3 S. 1 DSGVO überschritten."
 )
 PREVIOUS_ADDRESSES_LABEL = "Frühere Adressen"
+# For a person someone else writes for: after "Guten Tag," and under the signature.
+REPRESENTATION_TEXT = {
+    "guardian": (
+        "ich schreibe Ihnen als gesetzlicher Vertreter von {name}. Die folgende Anfrage "
+        "stelle ich im Namen von {name}; „ich“, „mich“ und „meine Daten“ meinen im Folgenden "
+        "{name}. Einen Nachweis der Vertretung reiche ich auf Anfrage nach."
+    ),
+    "attorney": (
+        "ich schreibe Ihnen mit Vollmacht von {name}. Die folgende Anfrage stelle ich im "
+        "Namen von {name}; „ich“, „mich“ und „meine Daten“ meinen im Folgenden {name}. Die "
+        "Vollmacht reiche ich auf Anfrage nach."
+    ),
+}
+SIGNATURE_ROLE = {
+    "guardian": "gesetzlicher Vertreter von {name}",
+    "attorney": "mit Vollmacht für {name}",
+}
+GREETING = "Guten Tag,\n\n"
 
 REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 REFERENCE_RE = re.compile(r"\b20\d\d-[A-HJ-NP-Z2-9]{8}\b")
@@ -56,8 +74,8 @@ class Letter:
     missing: tuple[str, ...] = ()
 
 
-def plan(broker: Broker) -> tuple[str, ...]:
-    """Requests for one broker.
+def plan(broker: Broker, packs: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    """Requests for one broker (for a person who wants ``packs``; None: all).
 
     Address traders get an erasure request and an objection to direct marketing.
     Credit agencies get an access request only: valid credit entries cannot be
@@ -65,11 +83,12 @@ def plan(broker: Broker) -> tuple[str, ...]:
     """
     if broker.source == "custom":
         return broker.requests
+    member = [p for p in broker.packs if packs is None or p in packs]
     kinds: list[str] = []
-    if PACK_CREDIT_AGENCIES in broker.packs:
+    if PACK_CREDIT_AGENCIES in member:
         kinds.append("access")
-    if PACK_ADDRESS_BROKERS in broker.packs:
-        if PACK_CREDIT_AGENCIES not in broker.packs:
+    if PACK_ADDRESS_BROKERS in member:
+        if PACK_CREDIT_AGENCIES not in member:
             kinds.append("erasure")
         kinds.append("objection")
     return tuple(kinds)
@@ -121,8 +140,50 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
     return "\n".join(lines) + ("\n" if lines else ""), tuple(missing)
 
 
+def signature(identity: Identity) -> str:
+    """The name under the letter; for a represented person, who signs and for whom."""
+    if not identity.represented:
+        return identity.name
+    role = SIGNATURE_ROLE[identity.representation].format(name=identity.name)
+    return f"{identity.representative}\n({role})"
+
+
+def represent(text: str, identity: Identity) -> str:
+    """Say right after the greeting who writes in whose name."""
+    if not identity.represented:
+        return text
+    paragraph = REPRESENTATION_TEXT[identity.representation].format(name=identity.name)
+    head, greeting, rest = text.partition(GREETING)
+    if not greeting:
+        return f"{paragraph[:1].upper()}{paragraph[1:]}\n\n{text}"
+    return f"{head}{greeting}{paragraph}\n\n{rest[:1].upper()}{rest[1:]}"
+
+
+def power_of_attorney(identity: Identity) -> str:
+    """A Vollmacht for a represented adult, to print and sign (companies may ask for it)."""
+    born = f"geboren am {german_date(identity.birth_date)}\n" if identity.birth_date else ""
+    return (
+        "Vollmacht\n\n"
+        f"Hiermit bevollmächtige ich\n\n{identity.name}\n{identity.address}\n{born}\n"
+        f"{identity.representative or '______________________'}\n"
+        "Anschrift: ______________________________\n\n"
+        "mich gegenüber Unternehmen und Behörden in Angelegenheiten nach der "
+        "Datenschutz-Grundverordnung (DSGVO) zu vertreten. Das umfasst insbesondere, in meinem "
+        "Namen Auskunft (Art. 15 DSGVO), Löschung (Art. 17 DSGVO) und den Widerspruch gegen "
+        "Werbung (Art. 21 DSGVO) zu verlangen, Antworten und Auskünfte entgegenzunehmen, "
+        "Mahnungen zu schreiben und Beschwerden bei einer Aufsichtsbehörde (Art. 77 DSGVO) "
+        "einzureichen.\n\n"
+        "Die Vollmacht gilt bis auf Widerruf.\n\n\n"
+        "______________________________\n(Ort, Datum)\n\n\n"
+        f"______________________________\n{identity.name}\n"
+    )
+
+
 def _frame(reference: str, today: date, text: str, identity: Identity) -> str:
-    return f"Mein Zeichen: {reference}\nDatum: {german_date(today)}\n\n{text}{identity.name}\n"
+    return (
+        f"Mein Zeichen: {reference}\nDatum: {german_date(today)}\n\n"
+        f"{represent(text, identity)}{signature(identity)}\n"
+    )
 
 
 def request_letter(
@@ -238,7 +299,9 @@ def to_message(
         raise ValueError("letter has no recipient")
     domain = from_address.rsplit("@", 1)[-1]
     message = EmailMessage()
-    message["From"] = formataddr((identity.name, from_address))
+    message["From"] = formataddr((identity.sender, from_address))
+    if identity.reply_to and identity.reply_to.lower() != from_address.lower():
+        message["Reply-To"] = identity.reply_to
     message["To"] = letter.to
     message["Subject"] = letter.subject
     message["Date"] = format_datetime(now)

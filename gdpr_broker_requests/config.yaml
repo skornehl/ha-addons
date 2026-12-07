@@ -1,8 +1,8 @@
 # https://developers.home-assistant.io/docs/apps/configuration
 name: "GDPR Data Broker Requests"
-version: "0.1.1"
+version: "0.2.0"
 slug: gdpr_broker_requests
-description: "Sends GDPR erasure, objection and access requests to German data brokers by e-mail and tracks the answers."
+description: "Sends GDPR erasure, objection and access requests to German data brokers by e-mail, for several persons, and tracks answers."
 url: "https://github.com/skornehl/ha-addons/tree/main/gdpr_broker_requests"
 arch:
   - aarch64
@@ -17,13 +17,9 @@ services:
   - mqtt:want
 options:
   mode: dry_run
-  full_name: ""
   email: ""
-  address: ""
-  previous_addresses: []
-  birth_date: ""
-  address_brokers: true
-  credit_agencies: true
+  sender_name: ""
+  persons: []
   exclude_brokers: []
   custom_brokers: []
   smtp_host: ""
@@ -44,14 +40,19 @@ options:
   log_level: info
 schema:
   mode: "list(dry_run|send)"
-  full_name: "str?"
   email: "str?"
-  address: "str?"
-  previous_addresses:
-    - str
-  birth_date: "match(^(\\d{4}-\\d{2}-\\d{2}|\\d{2}\\.\\d{2}\\.\\d{4})?$)?"
-  address_brokers: bool
-  credit_agencies: bool
+  sender_name: "str?"
+  persons:
+    - id: "match(^[a-z0-9][a-z0-9_]{0,23}$)"
+      full_name: str
+      address: str
+      previous_addresses:
+        - "str?"
+      birth_date: "match(^(\\d{4}-\\d{2}-\\d{2}|\\d{2}\\.\\d{2}\\.\\d{4})?$)?"
+      reply_to: "str?"
+      representation: "list(self|guardian|attorney)?"
+      address_brokers: "bool?"
+      credit_agencies: "bool?"
   exclude_brokers:
     - str
   custom_brokers:

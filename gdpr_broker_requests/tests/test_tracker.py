@@ -750,11 +750,11 @@ def test_release_frees_only_what_the_page_showed(snapshot, cfg, clock) -> None: 
     rig.tracker.send_due()
     first = broker("newco", "privacy@newco.example", name="NewCo", packs=("address-brokers",))
     rig.tracker.set_brokers([*rig.tracker.brokers.values(), first], hold_new=True)
-    shown = {p.broker.slug for p in rig.tracker.held_due()}
+    shown = {p.hold_key for p in rig.tracker.held_due()}
     later = broker("late", "privacy@late.example", name="Late", packs=("address-brokers",))
     rig.tracker.set_brokers([*rig.tracker.brokers.values(), later], hold_new=True)
     assert rig.tracker.release(shown) == ["NewCo"]
-    assert rig.tracker.held() == {"late"}
+    assert rig.tracker.held() == {"max/late"}
 
 
 def test_a_renamed_broker_is_not_held_and_not_mailed_again(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
@@ -861,7 +861,7 @@ def test_dead_addresses_first_do_not_stop_sending_for_good(snapshot, cfg, clock)
     rig.clock.advance(minutes=5)
     assert rig.tracker.send_due() == 6  # the others go first now
     assert rig.tracker._server_block is None
-    blocked = {slug for slug, _ in rig.tracker._blocked}
+    blocked = {slug for _, slug, _ in rig.tracker._blocked}
     assert blocked == {"dead0", "dead1", "dead2"}
     assert rig.tracker._suspects == set()
     rig.clock.advance(minutes=5)
@@ -881,7 +881,7 @@ def test_refusals_after_a_recent_mail_are_the_recipients(snapshot, cfg, clock) -
     rig.clock.advance(hours=1)
     assert rig.tracker.send_due() == 0
     assert rig.tracker._server_block is None  # the server took mail an hour ago
-    assert {slug for slug, _ in rig.tracker._blocked} == {"dead0", "dead1", "dead2"}
+    assert {slug for _, slug, _ in rig.tracker._blocked} == {"dead0", "dead1", "dead2"}
 
 
 def test_refusals_before_a_server_failure_are_not_blamed(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]

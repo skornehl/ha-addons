@@ -4,35 +4,25 @@ configuration:
     description: >-
       dry_run only shows the mails on the app's page. send sends them, matches replies
       and watches the deadlines. Switch to send only after you read the dry run.
-  full_name:
-    name: Full name
-    description: Your name as brokers would have it. Stays in the app; never logged.
   email:
-    name: E-mail address
-    description: Your address. Brokers answer to it; it is also the sender unless from_address is set.
-  address:
-    name: Current address
-    description: One line, e.g. "Musterstraße 1, 12345 Musterstadt".
-  previous_addresses:
-    name: Previous addresses
+    name: Mailbox
     description: >-
-      Older addresses, one per entry. They go to address traders and to the companies
-      whose record asks for them, so data under an old address is found too.
-  birth_date:
-    name: Birth date
+      The mailbox requests are sent from and replies arrive in (shared by all persons).
+      Also the sender unless from_address is set.
+  sender_name:
+    name: Who writes for others
     description: >-
-      1970-01-31 or 31.01.1970. Only sent to companies whose record asks for it
-      (Regis24, infoscore, Besurance HIS). Optional.
-  address_brokers:
-    name: Address traders
+      Your name, signed under letters for persons with representation guardian or
+      attorney. Empty: the first person with representation self.
+  persons:
+    name: Persons
     description: >-
-      Datenanfragen.de pack "address-brokers" (Acxiom, AZ Direct, Deutsche Post Direkt and
-      others): erasure (Art. 17) and objection to direct marketing (Art. 21(2)).
-  credit_agencies:
-    name: Credit agencies
-    description: >-
-      Datenanfragen.de pack "credit-agencies" (SCHUFA, infoscore, CRIF and others): access
-      (Art. 15) only, because valid credit entries cannot be erased.
+      One entry per person. id: a short name you choose (a-z, 0-9, _), shown in logs,
+      events and sensor names instead of the real name. full_name, address,
+      previous_addresses, birth_date (1970-01-31 or 31.01.1970, optional). reply_to:
+      optional own address for replies (not read by the app). representation: self,
+      guardian (a parent for a minor) or attorney (with a power of attorney).
+      address_brokers and credit_agencies: which packs apply (default both).
   exclude_brokers:
     name: Skip brokers
     description: Slugs to leave out, e.g. schufa. The app's page lists the slugs.

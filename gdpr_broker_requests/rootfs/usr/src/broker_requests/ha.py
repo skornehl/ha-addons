@@ -1,9 +1,11 @@
 """Home Assistant side: MQTT discovery sensors, events and notifications.
 
 Sensors live on the HA broker (Mosquitto app) under the device "GDPR Broker
-Requests". Without a broker the app still fires events and creates
-notifications through the Supervisor. Events and sensors carry broker names,
-request kinds and references, never personal data.
+Requests": totals, and per person (by the person's chosen id) open, overdue,
+action needed and done. Without a broker the app still fires events and
+creates notifications through the Supervisor. Events, topics and entity IDs
+carry person ids, broker names, request kinds and references, never names or
+other personal data.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import queue
 import threading
 import urllib.request
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -35,6 +37,12 @@ EVENT_PREFIX = SLUG + "_"
 BASE_TOPIC = SLUG
 DISCOVERY_PREFIX = "homeassistant"
 NOTIFICATION_PREFIX = SLUG + "_"
+COUNTERS = (
+    ("open", "Open requests", "mdi:email-fast-outline"),
+    ("overdue", "Overdue requests", "mdi:email-alert-outline"),
+    ("action_needed", "Requests needing action", "mdi:account-alert-outline"),
+    ("done", "Done requests", "mdi:email-check-outline"),
+)
 
 
 @dataclass(frozen=True)
@@ -148,15 +156,19 @@ class HaBridge:
 
     def __init__(
         self,
-        summary: Callable[[], Summary],
+        summary: Callable[[str | None], Summary],
         mode: str,
         *,
         core: CoreApi | None,
         caller: Caller | None,
         notify_service: str | None = None,
+        persons: Sequence[str] = (),
+        retired: Sequence[str] = (),
     ) -> None:
         self._summary = summary
         self._mode = mode
+        self._persons = tuple(persons)
+        self._retired = tuple(retired)  # persons removed from the options: sensors go
         self._core = core
         self._caller = caller
         self._notify_service = notify_service
@@ -218,12 +230,6 @@ class HaBridge:
                 "support_url": "https://github.com/skornehl/ha-addons/tree/main/gdpr_broker_requests",
             },
         }
-        counters = [
-            ("open", "Open requests", "mdi:email-fast-outline"),
-            ("overdue", "Overdue requests", "mdi:email-alert-outline"),
-            ("action_needed", "Requests needing action", "mdi:account-alert-outline"),
-            ("done", "Done requests", "mdi:email-check-outline"),
-        ]
         entities: list[tuple[str, str, dict[str, Any]]] = [
             (
                 "sensor",
@@ -236,8 +242,23 @@ class HaBridge:
                     "icon": icon,
                 },
             )
-            for key, name, icon in counters
+            for key, name, icon in COUNTERS
         ]
+        for person in self._persons:
+            entities.extend(
+                (
+                    "sensor",
+                    f"{person}_{key}",
+                    {
+                        "name": f"{name} {person}",
+                        "state_topic": f"{BASE_TOPIC}/{person}/{key}",
+                        "json_attributes_topic": f"{BASE_TOPIC}/{person}/{key}/attributes",
+                        "state_class": "measurement",
+                        "icon": icon,
+                    },
+                )
+                for key, name, icon in COUNTERS
+            )
         entities.append(
             (
                 "sensor",
@@ -276,29 +297,21 @@ class HaBridge:
             messages.append((f"{DISCOVERY_PREFIX}/{component}/{uid}/{key}/config", payload))
         return messages
 
-    def state_messages(self) -> list[tuple[str, str]]:
-        summary = self._summary()
-        by_status = summary.by_status
-        open_names = [
-            name
-            for status in ("sent", "reply_received", "action_needed", "overdue")
-            for name in by_status.get(status, [])
-        ]
+    def retired_messages(self) -> list[str]:
+        """Discovery topics of removed persons: an empty retained payload deletes them."""
         return [
-            (f"{BASE_TOPIC}/open", str(summary.open)),
-            (f"{BASE_TOPIC}/open/attributes", json.dumps({"requests": sorted(open_names)})),
-            (f"{BASE_TOPIC}/overdue", str(summary.overdue)),
-            (
-                f"{BASE_TOPIC}/overdue/attributes",
-                json.dumps({"requests": by_status.get("overdue", [])}),
-            ),
-            (f"{BASE_TOPIC}/action_needed", str(summary.action_needed)),
-            (
-                f"{BASE_TOPIC}/action_needed/attributes",
-                json.dumps({"requests": by_status.get("action_needed", [])}),
-            ),
-            (f"{BASE_TOPIC}/done", str(summary.done)),
-            (f"{BASE_TOPIC}/done/attributes", json.dumps({"requests": by_status.get("done", [])})),
+            f"{DISCOVERY_PREFIX}/sensor/{SLUG}/{person}_{key}/config"
+            for person in self._retired
+            for key, _name, _icon in COUNTERS
+        ]
+
+    def state_messages(self) -> list[tuple[str, str]]:
+        summary = self._summary(None)
+        messages = _counter_messages(BASE_TOPIC, summary)
+        for person in self._persons:
+            messages.extend(_counter_messages(f"{BASE_TOPIC}/{person}", self._summary(person)))
+        return [
+            *messages,
             (
                 f"{BASE_TOPIC}/next_deadline",
                 summary.next_deadline.isoformat() if summary.next_deadline else "None",
@@ -314,6 +327,8 @@ class HaBridge:
         publisher = self._publisher
         if publisher is None:
             return
+        for topic in self.retired_messages():
+            publisher.publish(topic, "", retain=True)
         for topic, payload in self.discovery_messages():
             publisher.publish(topic, json.dumps(payload), retain=True)
 
@@ -384,6 +399,28 @@ class HaMqtt:
         payload = bytes(message.payload).decode(errors="replace").strip()
         if message.topic == f"{DISCOVERY_PREFIX}/status" and payload == "online":
             self._announce()  # Home Assistant restarted
+
+
+def _counter_messages(base: str, summary: Summary) -> list[tuple[str, str]]:
+    by_status = summary.by_status
+    open_names = [
+        name
+        for status in ("sent", "reply_received", "action_needed", "overdue")
+        for name in by_status.get(status, [])
+    ]
+    return [
+        (f"{base}/open", str(summary.open)),
+        (f"{base}/open/attributes", json.dumps({"requests": sorted(open_names)})),
+        (f"{base}/overdue", str(summary.overdue)),
+        (f"{base}/overdue/attributes", json.dumps({"requests": by_status.get("overdue", [])})),
+        (f"{base}/action_needed", str(summary.action_needed)),
+        (
+            f"{base}/action_needed/attributes",
+            json.dumps({"requests": by_status.get("action_needed", [])}),
+        ),
+        (f"{base}/done", str(summary.done)),
+        (f"{base}/done/attributes", json.dumps({"requests": by_status.get("done", [])})),
+    ]
 
 
 def _plain(data: Mapping[str, Any]) -> dict[str, Any]:

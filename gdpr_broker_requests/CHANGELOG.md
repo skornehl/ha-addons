@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Several persons: a `persons` list in the options, each with a short id, name, addresses, birth date, an optional own reply address and the packs that apply. Requests, deadlines, reminders and status run per person and company.
+- Writing for someone else: `representation` guardian (minor) or attorney. The letters say "im Namen von …" and are signed by `sender_name`; DOCS has a power of attorney template and the page shows a filled one.
+- Sensors per person (open, overdue, action needed, done) next to the totals; the status page filters by person.
+- Logs, events, notifications, MQTT topics and entity IDs carry the person's id, never a name.
+- Breaking: `full_name`, `address`, `previous_addresses`, `birth_date`, `address_brokers` and `credit_agencies` moved into `persons`. Add yourself as the first person; requests sent before belong to them.
+
 ## 0.1.1
 
 - Tests against a real mail server (GreenMail) in CI: sending over SSL and STARTTLS, reply matching, bounces, large mails, and the image in send mode. No change to the app.
