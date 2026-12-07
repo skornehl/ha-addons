@@ -34,6 +34,7 @@ _LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
 _DATE_FORMAT = "%H:%M:%S"
 TICK_SECONDS = 60
 PUBLISH_EVERY = timedelta(minutes=15)
+STOP_WAIT_SECONDS = 5
 META_SENSOR_PERSONS = "sensor_persons"  # person ids with MQTT sensors (to remove old ones)
 
 
@@ -251,7 +252,7 @@ def run(cfg: Config) -> int:
         update_directory=update_directory,
         wake=wake.set,
         warnings=tuple(warnings),
-        problems=lambda: [p] if todos is not None and (p := todos.todos.problem) else [],
+        problems=todos.problems if todos is not None else list,
     )
     server = serve(app)
 
@@ -294,6 +295,7 @@ def run(cfg: Config) -> int:
         mqtt_link.stop()
     if caller is not None:
         caller.stop()
+        caller.join(STOP_WAIT_SECONDS)  # a to-do list run still uses the store
     store.close()
     return 0
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import urllib.parse
 from collections.abc import Callable, Iterator
 from datetime import date, timedelta
@@ -16,7 +17,7 @@ import pytest
 from broker_requests import __main__ as app_main
 from broker_requests import config, replies, todo, web
 from broker_requests.directory import Snapshot
-from broker_requests.ha import HaBridge
+from broker_requests.ha import BackgroundCaller, HaBridge
 from broker_requests.store import Store
 from broker_requests.todo import Step, TodoApi, TodoList, TodoSync
 from broker_requests.tracker import Summary, Tracker
@@ -35,9 +36,14 @@ class FakeHomeAssistant:
         self.features: dict[str, int] = {ENTITY: ALL_FEATURES}
         self.unavailable: set[str] = set()
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
-        self.fail: dict[str, list[int]] = {}  # service or "states" -> statuses to answer once each
+        # service or "states" -> per call: an error status to answer, or None for a normal answer
+        self.fail: dict[str, list[int | None]] = {}
+        self.fail_after: dict[str, list[int]] = {}  # done, but answered with this status
         self.no_items: set[str] = set()  # get_items answers without these lists
+        self.hide_new = 0  # new items show in get_items only after this many calls
+        self.rewrite: Callable[[str], str] | None = None  # the list changes the item text
         self.down = False
+        self._hidden: dict[str, int] = {}
         self._next_uid = 0
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self._thread = threading.Thread(
@@ -98,8 +104,8 @@ class FakeHomeAssistant:
 
     def _route(self, method: str, path: str, query: str, body: dict[str, Any]) -> tuple[int, Any]:
         if method == "GET" and path.startswith("/core/api/states/"):
-            if self._failing("states"):
-                return 500, {"message": "boom"}
+            if failed := self._failing("states"):
+                return failed, {"message": "boom"}
             entity = path.rsplit("/", 1)[1]
             if entity not in self.lists:
                 return 404, {"message": "Entity not found."}
@@ -113,8 +119,8 @@ class FakeHomeAssistant:
         if method != "POST" or not path.startswith(prefix):
             return 404, {"message": "Not found"}
         service = path[len(prefix) :]
-        if self._failing(service):
-            return 500, {"message": "boom"}
+        if failed := self._failing(service):
+            return failed, {"message": "boom"}
         wants_response = "return_response" in urllib.parse.parse_qs(query, keep_blank_values=True)
         if (service == "get_items") != wants_response:
             return 400, {"message": "return_response does not fit this action"}
@@ -122,17 +128,24 @@ class FakeHomeAssistant:
         items = self.lists.get(entity)
         if items is None:
             return 400, {"message": f"Referenced entities {entity} are missing"}
-        if service == "add_item":
-            return self._add(entity, items, body)
-        if service == "update_item":
-            return self._update(items, body)
+        if service in ("add_item", "update_item"):
+            if service == "add_item":
+                status, payload = self._add(entity, items, body)
+            else:
+                status, payload = self._update(items, body)
+            after = self.fail_after.get(service)
+            if status == 200 and after:
+                return after.pop(0), {"message": "Bad gateway"}
+            return status, payload
         if service == "get_items":
             statuses = body.get("status") or ["needs_action", "completed"]
-            response = (
-                {}
-                if entity in self.no_items
-                else {entity: {"items": [dict(i) for i in items if i["status"] in statuses]}}
-            )
+            shown = []
+            for item in items:
+                if self._hidden.get(item["uid"], 0) > 0:
+                    self._hidden[item["uid"]] -= 1
+                elif item["status"] in statuses:
+                    shown.append(dict(item))
+            response = {} if entity in self.no_items else {entity: {"items": shown}}
             return 200, {"changed_states": [], "service_response": response}
         return 400, {"message": f"unknown action {service}"}
 
@@ -143,7 +156,10 @@ class FakeHomeAssistant:
             if field in body and not self.features[entity] & flag:
                 return 400, {"message": f"Entity does not support setting field: {field}"}
         self._next_uid += 1
-        item = {"summary": body["item"], "uid": f"uid-{self._next_uid}", "status": "needs_action"}
+        text = self.rewrite(body["item"]) if self.rewrite else body["item"]
+        item = {"summary": text, "uid": f"uid-{self._next_uid}", "status": "needs_action"}
+        if self.hide_new:
+            self._hidden[item["uid"]] = self.hide_new
         if "description" in body:
             item["description"] = body["description"]
         if "due_date" in body:
@@ -158,12 +174,9 @@ class FakeHomeAssistant:
                 return 200, []
         return 400, {"message": f"Unable to find to-do list item: {body['item']}"}
 
-    def _failing(self, name: str) -> bool:
+    def _failing(self, name: str) -> int | None:
         statuses = self.fail.get(name)
-        if statuses:
-            statuses.pop(0)
-            return True
-        return False
+        return statuses.pop(0) if statuses else None
 
     @staticmethod
     def _send(handler: BaseHTTPRequestHandler, status: int, payload: Any) -> None:
@@ -344,7 +357,7 @@ def test_list_created_later(ha: FakeHomeAssistant, store: Store) -> None:
     todos = todo_list(ha, store, "todo.later")
     assert todos.check() is not None
     todos.sync([step()])
-    assert ha.services() == []
+    assert "add_item" not in ha.services()
     ha.add_list("todo.later")
     todos.sync([step()])
     assert len(ha.items("todo.later")) == 1
@@ -352,7 +365,7 @@ def test_list_created_later(ha: FakeHomeAssistant, store: Store) -> None:
 
 
 def test_refused_add_is_tried_again(ha: FakeHomeAssistant, store: Store) -> None:
-    ha.fail["add_item"] = [500]
+    ha.fail["add_item"] = [400]
     todos = todo_list(ha, store)
     todos.sync([step()])
     assert ha.items() == []
@@ -363,11 +376,37 @@ def test_refused_add_is_tried_again(ha: FakeHomeAssistant, store: Store) -> None
     assert todos.problem is None
 
 
+def test_server_error_after_the_add_adds_nothing_twice(ha: FakeHomeAssistant, store: Store) -> None:
+    """Home Assistant restarting during the call: the item is there, the answer a 502."""
+    ha.fail_after["add_item"] = [502]
+    todos = todo_list(ha, store)
+    todos.sync([step()])
+    assert todos.problem is not None
+    todos.sync([step()])
+    todos.sync([step()])
+    assert len(ha.items()) == 1
+    assert ha.services().count("add_item") == 1
+    assert todos.problem is None
+
+
+def test_server_error_without_the_add_is_tried_again_later(
+    ha: FakeHomeAssistant, store: Store
+) -> None:
+    ha.fail["add_item"] = [500]
+    todos = todo_list(ha, store)
+    for _ in range(todo.ADD_MISSES):
+        todos.sync([step()])
+        assert ha.items() == []
+    todos.sync([step()])
+    assert len(ha.items()) == 1
+    assert ha.services().count("add_item") == 2
+
+
 def test_item_added_but_uid_not_read(ha: FakeHomeAssistant, store: Store) -> None:
     """The app stopped (or the answer got lost) between add_item and get_items."""
     todos = todo_list(ha, store)
     todos.check()
-    ha.fail["get_items"] = [500]
+    ha.fail["get_items"] = [None, 500]  # the list before the add, then the one after
     todos.sync([step()])
     stored = json.loads(store.get_meta(todo.META_ITEMS) or "{}")
     assert stored["2026-ABCDEFGH/reply"]["state"] == todo.ADDING
@@ -398,8 +437,95 @@ def test_add_never_arrived_is_tried_again(ha: FakeHomeAssistant, store: Store) -
             }
         ),
     )
-    todo_list(ha, store).sync([step()])
+    todos = todo_list(ha, store)
+    for _ in range(todo.ADD_MISSES - 1):
+        todos.sync([step()])
+    assert ha.items() == []  # it may still show up
+    todos.sync([step()])
     assert len(ha.items()) == 1
+
+
+def test_a_list_that_shows_new_items_late(ha: FakeHomeAssistant, store: Store) -> None:
+    ha.hide_new = 2
+    todos = todo_list(ha, store)
+    todos.sync([step()])
+    todos.sync([step()])
+    todos.sync([step()])
+    assert len(ha.items()) == 1
+    stored = json.loads(store.get_meta(todo.META_ITEMS) or "{}")
+    assert stored["2026-ABCDEFGH/reply"]["uid"] == "uid-1"
+
+
+def test_a_list_that_changes_the_text(ha: FakeHomeAssistant, store: Store) -> None:
+    ha.rewrite = str.upper
+    ha.items().append({"summary": "MINE", "uid": "mine", "status": "needs_action"})
+    todos = todo_list(ha, store)
+    todos.sync([step()])
+    todos.sync([step()])
+    todos.sync([step()])
+    assert [i["uid"] for i in ha.items()] == ["mine", "uid-1"]
+    todos.sync([])
+    assert [(i["uid"], i["status"]) for i in ha.items()] == [
+        ("mine", "needs_action"),
+        ("uid-1", "completed"),
+    ]
+
+
+def test_an_item_that_cannot_be_ticked_off_blocks_nothing(
+    ha: FakeHomeAssistant, store: Store
+) -> None:
+    todos = todo_list(ha, store)
+    todos.sync([step("2026-AAAAAAAA")])
+    ha.fail["update_item"] = [400]
+    todos.sync([step("2026-BBBBBBBB")])
+    assert [i["status"] for i in ha.items()] == ["needs_action", "needs_action"]
+    stored = json.loads(store.get_meta(todo.META_ITEMS) or "{}")
+    assert list(stored) == ["2026-BBBBBBBB/reply"]
+    assert todos.problem is None
+
+
+def test_starting_home_assistant_loses_nothing(ha: FakeHomeAssistant, store: Store) -> None:
+    ha.add_list("todo.old")
+    todo_list(ha, store, "todo.old").sync([step()])
+    before = store.get_meta(todo.META_ITEMS)
+    del ha.lists["todo.old"]  # not loaded yet
+    ha.no_items.add(ENTITY)
+    todos = todo_list(ha, store)
+    todos.sync([step()])
+    assert store.get_meta(todo.META_ITEMS) == before
+    assert todos.problem is not None
+
+
+def test_an_unavailable_old_list_is_asked_once_per_run(ha: FakeHomeAssistant, store: Store) -> None:
+    ha.add_list("todo.old")
+    todo_list(ha, store, "todo.old").sync([step("2026-AAAAAAAA"), step("2026-BBBBBBBB")])
+    ha.no_items.add("todo.old")
+    todos = todo_list(ha, store)
+    ha.calls.clear()
+    todos.sync([step("2026-AAAAAAAA"), step("2026-BBBBBBBB"), step("2026-CCCCCCCC")])
+    old = [b for m, path, b in ha.calls if b.get("entity_id") == "todo.old" or "todo.old" in path]
+    assert len(old) == 2  # one get_items, one state
+    assert len(ha.items()) == 1  # the new step still goes on the list in use
+    assert todos.problem is None
+
+
+def test_warning_goes_without_steps(ha: FakeHomeAssistant, store: Store) -> None:
+    todos = todo_list(ha, store, "todo.later")
+    assert todos.check() is not None
+    ha.add_list("todo.later")
+    todos.sync([])
+    assert todos.problem is None
+
+
+def test_stored_entry_without_state_is_skipped(ha: FakeHomeAssistant, store: Store) -> None:
+    store.set_meta(
+        todo.META_ITEMS,
+        json.dumps({"x": {"entity": ENTITY, "summary": "a", "uid": "u"}}),
+    )
+    todos = todo_list(ha, store)
+    todos.sync([step()])
+    assert len(ha.items()) == 1
+    assert todos.problem is None
 
 
 def test_home_assistant_down_changes_nothing(ha: FakeHomeAssistant, store: Store) -> None:
@@ -651,11 +777,17 @@ def test_todo_sync_folds_runs_together(store: Store, ha: FakeHomeAssistant) -> N
 
 def test_dry_run_checks_the_list_but_adds_nothing(store: Store, ha: FakeHomeAssistant) -> None:
     caller = InlineCaller()
-    sync = TodoSync(todo_list(ha, store), lambda: [step()], caller, active=False)
+    sync = TodoSync(todo_list(ha, store, "todo.later"), lambda: [step()], caller, active=False)
     sync.start()
+    assert sync.problems() == ["The to-do list todo.later does not exist in Home Assistant."]
+    ha.add_list("todo.later")
+    sync.wake()  # checks again while there is a problem
+    assert sync.problems() == []
+    calls = len(ha.calls)
     sync.wake()
-    assert caller.labels == ["to-do list check"]
-    assert ha.items() == []
+    assert len(ha.calls) == calls
+    assert ha.items("todo.later") == []
+    assert "add_item" not in ha.services()
 
 
 def test_bridge_tells_listeners_about_changes() -> None:
@@ -690,16 +822,62 @@ def test_main_sets_up_the_list(
     dry = config.from_mapping(options(mode="dry_run", todo_entity=ENTITY))
     dry_sync = app_main.todo_sync(dry, two.store, two.tracker, caller)
     assert dry_sync is not None
-    dry_sync.wake()
-    assert caller.labels == []
+    dry_sync.wake()  # no problem known: no call
+    assert caller.labels == ["to-do list"]
 
 
-def test_page_shows_the_list_problem(two: Rig, snapshot: Snapshot) -> None:
+def test_page_shows_the_list_problem(two: Rig, snapshot: Snapshot, ha: FakeHomeAssistant) -> None:
+    sync = TodoSync(
+        todo_list(ha, two.store, "todo.later"), lambda: [], InlineCaller(), active=False
+    )
     app = web.App(
         tracker=two.tracker,
         snapshot=lambda: snapshot,
         update_directory=list,
-        problems=lambda: [f"The to-do list {ENTITY} does not exist in Home Assistant."],
+        problems=sync.problems,
     )
-    page = web.render_index(app, "")
-    assert f"The to-do list {ENTITY} does not exist" in page
+    assert "todo.later" not in web.render_index(app, "")
+    sync.start()
+    assert "The to-do list todo.later does not exist" in web.render_index(app, "")
+    ha.add_list("todo.later")
+    sync.wake()
+    assert "todo.later" not in web.render_index(app, "")
+
+
+def test_background_caller_runs_a_wake_during_a_run(store: Store, ha: FakeHomeAssistant) -> None:
+    running, release = threading.Event(), threading.Event()
+    runs: list[int] = []
+
+    def steps() -> list[Step]:
+        runs.append(1)
+        if len(runs) == 1:
+            running.set()
+            release.wait(5)
+        return []
+
+    caller = BackgroundCaller()
+    caller.start()
+    sync = TodoSync(todo_list(ha, store), steps, caller)
+    sync.wake()
+    assert running.wait(5)
+    sync.wake()  # during the run: one more after it
+    sync.wake()
+    release.set()
+    caller.stop()
+    caller.join(5)
+    assert runs == [1, 1]
+
+
+def test_stop_waits_for_the_running_call() -> None:
+    done: list[int] = []
+    caller = BackgroundCaller()
+    caller.start()
+
+    def slow() -> None:
+        time.sleep(0.2)
+        done.append(1)
+
+    caller.submit("slow", slow)
+    caller.stop()
+    caller.join(5)
+    assert done == [1]

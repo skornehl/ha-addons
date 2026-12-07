@@ -117,6 +117,10 @@ class BackgroundCaller:
     def stop(self) -> None:
         self._queue.put(None)
 
+    def join(self, timeout: float) -> None:
+        """Wait for the calls still queued (before the store closes)."""
+        self._thread.join(timeout)
+
     def submit(self, label: str, call: Callable[[], None]) -> None:
         def wrapped() -> None:
             try:

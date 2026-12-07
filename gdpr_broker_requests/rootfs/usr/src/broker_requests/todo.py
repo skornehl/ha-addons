@@ -15,6 +15,7 @@ The calls go through the Supervisor's Core API proxy (``homeassistant_api``).
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import re
@@ -36,6 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 ENTITY_PATTERN = re.compile(r"^todo\.[a-z0-9_]+$")
 META_ITEMS = "todo_items"
 MAX_SUMMARY = 255
+ADD_MISSES = 3  # runs an added item may stay out of sight before it is added again
 DASH = "\u2013"  # en dash between company and step
 
 # TodoListEntityFeature (homeassistant/components/todo/const.py)
@@ -70,6 +72,10 @@ ADDING = "adding"  # add_item was called, the item's uid is not known yet
 OPEN = "open"  # on the list, not ticked off
 TICKED = "ticked"  # you ticked it off while the step is still open
 DELETED = "deleted"  # you deleted it while the step is still open
+STATES = (ADDING, OPEN, TICKED, DELETED)
+
+# Home Assistant away, restarting or answering garbage: nothing changes, next run again.
+ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 
 class CoreApi(Protocol):
@@ -148,15 +154,16 @@ def tracker_steps(tracker: Tracker) -> list[Step]:
     Nothing for a paused company (its items are ticked off and come back when
     you resume it) and nothing for a person no longer in the options.
     """
+    # No tracker.lock: the store reads are atomic, and a send holds the lock for a
+    # while, which would hold up the events behind this run.
     cfg = tracker.cfg
-    with tracker.lock:
-        today = tracker.today()
-        requests = [
-            r
-            for r in tracker.store.open()
-            if cfg.person(r.person_id) is not None and not tracker.request_paused(r)
-        ]
-        due_by_post = tracker.post_due()  # without paused companies
+    today = tracker.today()
+    requests = [
+        r
+        for r in tracker.store.open()
+        if cfg.person(r.person_id) is not None and not tracker.request_paused(r)
+    ]
+    due_by_post = tracker.post_due()  # without paused companies
     return [*request_steps(requests, today), *letter_steps(due_by_post)]
 
 
@@ -266,16 +273,13 @@ class TodoList:
     def check(self) -> str | None:
         """Whether the list exists and takes new items. Returns the problem, if any."""
         with self._lock:
-            problem = None
+            self._features = None
             try:
-                state = self._api.state(self.entity_id)
-            except (OSError, ValueError) as err:
-                state = None
+                problem = self._state_problem(self._api.state(self.entity_id))
+            except ERRORS as err:
                 problem = f"Home Assistant did not answer about {self.entity_id}: {err}"
-            if problem is None:
-                problem = self._state_problem(state)
             self._check_problem = problem
-            self._log(problem)
+            self._log(self.problem)
             return problem
 
     def _state_problem(self, state: Mapping[str, Any] | None) -> str | None:
@@ -301,16 +305,19 @@ class TodoList:
         """
         wanted = {step.key: step for step in steps}
         with self._lock:
+            if self._check_problem:
+                self.check()  # the list may be back (Home Assistant restarted, list created)
             records = self._load()
             if not wanted and not records:
                 return
-            if self._check_problem:
-                self.check()  # the list may be back (Home Assistant restarted, list created)
             lists = _Lists(self._api)
             try:
+                # First the list in use: if Home Assistant cannot show it (starting,
+                # restarting), nothing must look deleted or gone.
+                lists.items(self.entity_id)
                 self._settle(records, wanted, lists)
                 self._add(records, wanted, lists)
-            except (OSError, ValueError) as err:
+            except ERRORS as err:
                 self._sync_problem = f"The to-do list could not be updated: {err}"
                 self._log(self.problem)
                 return
@@ -325,21 +332,27 @@ class TodoList:
         """Bring each known item up to date; tick off those of resolved steps."""
         for key in list(records):
             record = records[key]
+            entity = record["entity"]
             try:
-                items = lists.items(record["entity"])
-            except (OSError, ValueError):
-                if record["entity"] == self.entity_id:
+                items = lists.items(entity)
+            except ERRORS:
+                if entity == self.entity_id:
                     raise
                 # An item on the list you used before: let it go once that list is gone.
-                if self._api.state(record["entity"]) is None:
+                if lists.gone(entity):
                     del records[key]
                 continue
             if record["state"] == ADDING:
                 item = _adopt(record, items, records)
-                if item is None:  # it never got there: added again below if still wanted
-                    del records[key]
+                if item is None:
+                    misses = int(record.get("misses") or 0) + 1
+                    if key not in wanted or misses >= ADD_MISSES:
+                        del records[key]  # it never got there: added again below if wanted
+                    else:
+                        record["misses"] = misses  # a list may show it a little later
                     continue
                 record["uid"] = item.uid
+                record.pop("misses", None)
             else:
                 item = _find(record, items)
             if key in wanted:
@@ -351,17 +364,27 @@ class TodoList:
                     record["state"] = OPEN
                 continue
             if item is not None and item.status == NEEDS_ACTION:
-                self._api.call_service(
-                    "todo",
-                    "update_item",
-                    {
-                        "entity_id": record["entity"],
-                        "item": item.uid or item.summary,
-                        "status": COMPLETED,
-                    },
-                )
-                _LOGGER.info("Ticked off the to-do item '%s'", record["summary"])
+                self._tick_off(record, item)
             del records[key]
+
+    def _tick_off(self, record: Mapping[str, Any], item: Item) -> None:
+        try:
+            self._api.call_service(
+                "todo",
+                "update_item",
+                {
+                    "entity_id": record["entity"],
+                    "item": item.uid or item.summary,
+                    "status": COMPLETED,
+                },
+            )
+        except urllib.error.HTTPError as err:
+            if not _refused(err):
+                raise
+            # Gone meanwhile, or a list that cannot be changed any more: leave it.
+            _LOGGER.info("Cannot tick off the to-do item '%s': %s", record["summary"], err)
+            return
+        _LOGGER.info("Ticked off the to-do item '%s'", record["summary"])
 
     def _add(
         self, records: dict[str, dict[str, Any]], wanted: Mapping[str, Step], lists: _Lists
@@ -370,6 +393,7 @@ class TodoList:
         if not new or not self._can_add():
             return
         features = self._features or 0
+        before = lists.items(self.entity_id)
         for step in new:
             data: dict[str, Any] = {"entity_id": self.entity_id, "item": step.summary}
             if step.description and features & FEATURE_DESCRIPTION:
@@ -387,12 +411,16 @@ class TodoList:
             self._save(records)  # a crash during the call must not add it twice
             try:
                 self._api.call_service("todo", "add_item", data)
-            except urllib.error.HTTPError:
-                del records[step.key]  # Home Assistant refused it: nothing was added
-                raise
+            except urllib.error.HTTPError as err:
+                if _refused(err):
+                    del records[step.key]  # refused: nothing was added
+                    self._features = None  # the list may have changed: check it again
+                raise  # otherwise it may be there: the record stays, the next run looks
             _LOGGER.info("Added the to-do item '%s'", step.summary)
             lists.forget(self.entity_id)
-            item = _adopt(record, lists.items(self.entity_id), records)
+            after = lists.items(self.entity_id)
+            item = _adopt(record, after, records, before=before)
+            before = after
             if item is not None:
                 record["uid"] = item.uid
                 record["state"] = OPEN
@@ -418,7 +446,10 @@ class TodoList:
         return {
             str(key): value
             for key, value in data.items()
-            if isinstance(value, dict) and value.get("entity") and value.get("summary")
+            if isinstance(value, dict)
+            and value.get("entity")
+            and value.get("summary")
+            and value.get("state") in STATES
         }
 
     def _save(self, records: Mapping[str, Mapping[str, Any]]) -> None:
@@ -435,22 +466,43 @@ class TodoList:
 
 
 class _Lists:
-    """``todo.get_items`` per list, fetched once per run."""
+    """``todo.get_items`` per list, fetched (or failed) once per run."""
 
     def __init__(self, api: CoreApi) -> None:
         self._api = api
         self._cache: dict[str, list[Item]] = {}
+        self._failed: dict[str, Exception] = {}
+        self._gone: dict[str, bool] = {}
 
     def items(self, entity_id: str) -> list[Item]:
+        if entity_id in self._failed:
+            raise self._failed[entity_id]
         if entity_id not in self._cache:
-            response = self._api.service_response(
-                "todo", "get_items", {"entity_id": entity_id, "status": [NEEDS_ACTION, COMPLETED]}
-            )
-            self._cache[entity_id] = parse_items(response, entity_id)
+            try:
+                response = self._api.service_response(
+                    "todo",
+                    "get_items",
+                    {"entity_id": entity_id, "status": [NEEDS_ACTION, COMPLETED]},
+                )
+                self._cache[entity_id] = parse_items(response, entity_id)
+            except ERRORS as err:
+                self._failed[entity_id] = err
+                raise
         return self._cache[entity_id]
 
     def forget(self, entity_id: str) -> None:
         self._cache.pop(entity_id, None)
+
+    def gone(self, entity_id: str) -> bool:
+        """Whether Home Assistant no longer knows the list."""
+        if entity_id not in self._gone:
+            self._gone[entity_id] = self._api.state(entity_id) is None
+        return self._gone[entity_id]
+
+
+def _refused(err: urllib.error.HTTPError) -> bool:
+    """Home Assistant answered and said no (a 5xx may still have done it)."""
+    return 400 <= err.code < 500
 
 
 def _find(record: Mapping[str, Any], items: list[Item]) -> Item | None:
@@ -464,20 +516,31 @@ def _find(record: Mapping[str, Any], items: list[Item]) -> Item | None:
 
 
 def _adopt(
-    record: Mapping[str, Any], items: list[Item], records: Mapping[str, Mapping[str, Any]]
+    record: Mapping[str, Any],
+    items: list[Item],
+    records: Mapping[str, Mapping[str, Any]],
+    *,
+    before: list[Item] | None = None,
 ) -> Item | None:
-    """The new item for a step being added: same text, open, not taken by another step."""
+    """The new item for a step being added: open and not taken by another step.
+
+    Right after the add (``before``: the list just before it) that is the one
+    item that is new, whatever text the list gave it. Later, after a restart,
+    it is found by its text.
+    """
     taken = {r.get("uid") for r in records.values() if r is not record and r.get("uid")}
-    candidates = [
-        item
-        for item in items
-        if item.summary == record["summary"]
-        and item.status == NEEDS_ACTION
-        and (item.uid is None or item.uid not in taken)
-    ]
-    described = [item for item in candidates if item.description == record.get("description")]
-    pick = described or candidates
-    return pick[-1] if pick else None  # the newest: lists add at the end
+    free = [i for i in items if i.status == NEEDS_ACTION and (i.uid is None or i.uid not in taken)]
+    if before is not None and all(i.uid for i in items):
+        known = {i.uid for i in before}
+        fresh = [i for i in free if i.uid not in known]
+        same = [i for i in fresh if i.summary == record["summary"]]
+        if not same:
+            return fresh[0] if len(fresh) == 1 else None
+    else:
+        same = [i for i in free if i.summary == record["summary"]]
+    described = [i for i in same if i.description == record.get("description")]
+    pick = described or same
+    return pick[-1] if pick else None
 
 
 class TodoSync:
@@ -506,9 +569,12 @@ class TodoSync:
         self._caller.submit("to-do list check", self._check)
         self.wake()
 
+    def problems(self) -> list[str]:
+        """The warning for the status page, if any."""
+        problem = self.todos.problem
+        return [problem] if problem else []
+
     def wake(self) -> None:
-        if not self._active:
-            return
         with self._lock:
             if self._queued:
                 return
@@ -521,4 +587,7 @@ class TodoSync:
     def _run(self) -> None:
         with self._lock:
             self._queued = False
-        self.todos.sync(self._steps())
+        if self._active:
+            self.todos.sync(self._steps())
+        elif self.todos.problem:
+            self.todos.check()  # dry run: the page warning goes once the list is there
