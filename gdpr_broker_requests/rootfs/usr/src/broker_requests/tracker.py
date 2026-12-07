@@ -1517,7 +1517,6 @@ class Tracker:
         self._reporter.changed()
         return new
 
-
     def set_status(self, reference: str, status: str, note: str | None = None) -> Request:
         if status not in STATUSES:
             raise ValueError(f"unknown status {status}")
