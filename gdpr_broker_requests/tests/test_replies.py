@@ -36,6 +36,22 @@ def mail(text: str = "", **kw) -> IncomingMail:  # type: ignore[no-untyped-def]
         ("Danke für Ihre Nachricht.", "erasure", "reply_received"),
         # ID requests beat "deleted" wording
         ("Nach Prüfung Ihres Ausweises werden Ihre Daten gelöscht.", "erasure", "action_needed"),
+        # a footer or the broker sending by post is not a request to you
+        (
+            "Ihre Daten wurden gelöscht.\n\nDieses Schreiben wurde maschinell erstellt und ist "
+            "ohne Unterschrift gültig.",
+            "erasure",
+            "done",
+        ),
+        ("Die Datenkopie senden wir Ihnen postalisch zu.", "access", "reply_received"),
+        ("Bitte senden Sie uns Ihre Anfrage unterschrieben zurück.", "erasure", "action_needed"),
+        ("Bitte richten Sie Ihre Anfrage auf dem Postweg an uns.", "erasure", "action_needed"),
+        (
+            "Anfragen bearbeiten wir ausschließlich schriftlich per Post.",
+            "erasure",
+            "action_needed",
+        ),
+        ("Wir benötigen Ihre eigenhändige Unterschrift.", "erasure", "action_needed"),
     ],
 )
 def test_classify(text: str, kind: str, status: str) -> None:
@@ -97,6 +113,7 @@ def _request(id_: int, slug: str = "acxiom", reference: str = REF) -> Request:
         status_note=None,
         message_id=f"<{reference}@example.org>",
         sent_at="2026-12-07T09:00:00+00:00",
+        sent_on="2026-12-07",
         deadline="2027-01-07",
         reply_at=None,
         reminded_at=None,

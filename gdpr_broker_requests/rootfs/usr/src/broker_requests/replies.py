@@ -28,14 +28,19 @@ _ACTION_PATTERNS = [
     r"identitätsnachweis",
     r"identität\w* (?:zu )?(?:bestätigen|prüfen|nachweisen|verifizieren)",
     r"legitimation",
-    r"unterschrift",
-    r"unterschrieben",
+    # your signature, not the footer "ohne Unterschrift gültig"
+    r"(?:ihre[rn]?|eigenhändige[rn]?|handschriftliche[rn]?) unterschrift",
+    r"unterschrieben\w* (?:\w+ ){0,3}(?:zurück|an uns|per post)",
+    r"bitte unterschreiben",
     r"formular",
     r"(?:weitere|zusätzliche|ergänzende) (?:angaben|informationen|daten)",
     r"bitte (?:senden|schicken|teilen) sie uns",
     r"benötigen wir (?:noch|zusätzlich|ihr|ihre|eine)",
-    r"auf dem postweg",
-    r"postalisch",
+    # you have to write by post, not "wir senden Ihnen die Auskunft postalisch zu"
+    r"(?:senden|schicken|richten|stellen) sie (?:\w+ ){0,6}"
+    r"(?:postalisch|auf dem postweg|per post|schriftlich)",
+    r"(?:anfragen?|anträge|antrag|ersuchen|anliegen) (?:\w+ ){0,4}(?:nur|ausschließlich) "
+    r"(?:postalisch|auf dem postweg|per post|schriftlich)",
     r"copy of (?:your|an?) (?:id|identity|passport)",
     r"verify your identity",
     r"proof of identity",

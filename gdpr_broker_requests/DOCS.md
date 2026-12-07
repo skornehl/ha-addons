@@ -57,9 +57,21 @@ sensors only carry company names, request types and references.
    nothing, and shows a warning on its page if a login fails.
 4. Start the app and open **GDPR requests** in the sidebar. In dry-run mode the
    page shows every mail it would send, with recipient, subject and text.
-5. When the mails are right, set `mode` to `send` and restart. The app sends
-   all mails, one every 20 seconds, and from then on checks the mailbox every
-   30 minutes.
+5. When the mails are right, set `mode` to `send` and restart. The app first
+   checks the mailbox once (replies, bounces and auto-replies are read from
+   that point on), then sends all mails, one every 20 seconds, and from then
+   on checks the mailbox every 30 minutes. If the IMAP login fails, nothing is
+   sent until it works; the page says so.
+
+If the mail server refuses the login or cannot be reached, the app stops and
+tries again after 5 minutes, then 10, 20 and so on up to every 6 hours, so a
+wrong password does not lock your account. A company address the server
+refuses for good (5xx) is not tried again until a restart or a broker list
+update; you get a notification. The page shows what is paused and why. A mail
+is stored before it goes out, so nothing is sent twice, whatever fails.
+
+Picking `ssl` for SMTP with port 587 left in the form uses 465 (and the other
+way round; IMAP: 993 and 143). Other ports stay as they are.
 
 Leave a company out with `exclude_brokers` (its slug, e.g. `schufa`; the
 slugs are in the preview). Add companies with `custom_brokers`, each with
@@ -102,7 +114,9 @@ complaint draft for the data protection authority. The app never sends the
 complaint.
 
 "Needs ID/action" stops the clock: once you sent what was asked and set the
-status back to "Sent" or "Reply received", a new month starts.
+status back to "Sent" or "Reply received", a new month starts. The same
+happens when you set an overdue request back (the company asked for the
+extension of Art. 12(3)) or reopen a done one: a new month from that day.
 
 ### Re-send cycle
 
@@ -139,6 +153,11 @@ letter-only companies also create a notification in Home Assistant, and with
 of both packs from GitHub and stores them in `/data`; the page lists changed
 e-mail addresses. The letter templates always come from the app itself, so
 their wording only changes with an app update.
+
+In `send` mode, companies that are new in the list are held: the page shows
+their mails, and nothing goes to them until you press **Send these at the
+next run**. A company that only got a new slug but kept its address gets no
+second request.
 
 ## Options
 

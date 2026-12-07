@@ -27,6 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 INGRESS_PROXY = "172.30.32.2"
 PORT = 8099
+MAX_FORM_BYTES = 65536
 STATUS_LABELS = {
     "sent": "Sent",
     "reply_received": "Reply received",
@@ -150,7 +151,7 @@ def render_index(app: App, base: str) -> str:
             "when they are right, set <code>mode</code> to <code>send</code> in the app options."
             "</div>"
         )
-    for warning in app.warnings:
+    for warning in (*app.warnings, *tracker.send_problems()):
         parts.append(f'<div class="card banner">{_e(warning)}</div>')
 
     parts.append("<div class=counts>")
@@ -174,6 +175,23 @@ def render_index(app: App, base: str) -> str:
         title = "Mails a send would write" if cfg.dry_run else "Due, sent at the next run"
         parts.append(f"<h2>{_e(title)} ({len(due)})</h2>")
         parts.append(_due_list(tracker, due))
+    held = tracker.held_due()
+    if held:
+        parts.append(f"<h2>New in the broker list, held ({len(held)})</h2>")
+        parts.append(
+            "<p class=muted>These came with a broker list update. Nothing goes to them until "
+            "you have read the mails and release them.</p>"
+        )
+        parts.append(
+            _action_form(
+                app,
+                base,
+                "release",
+                "Send these at the next run",
+                confirm=f"Send {len(held)} mails to the new brokers?",
+            )
+        )
+        parts.append(_due_list(tracker, held))
 
     requests = tracker.store.all()
     parts.append(f"<h2>Requests ({len(requests)})</h2>")
@@ -198,7 +216,7 @@ def render_index(app: App, base: str) -> str:
         f"{len(tracker.brokers)} brokers, {len(tracker.email_brokers())} by e-mail.</p>"
     )
     parts.append(_action_form(app, base, "update", "Update broker list"))
-    if cfg.imap is not None:
+    if cfg.imap is not None and not cfg.dry_run:
         parts.append(" " + _action_form(app, base, "check", "Check mailbox now"))
     parts.append("</div>")
     return _page("GDPR Broker Requests", "".join(parts))
@@ -346,6 +364,14 @@ def handle_action(app: App, form: dict[str, str]) -> str:
             + ("E-mail changes: " + "; ".join(changes) if changes else "No e-mail changes.")
         )
         return ""
+    if action == "release":
+        names = tracker.release()
+        app.add_flash(
+            "Released: " + ", ".join(names) + ". They are sent at the next run."
+            if names
+            else "Nothing was held."
+        )
+        return ""
     if action == "check":
         app.wake()
         app.add_flash("Mailbox check started; reload in a minute.")
@@ -410,10 +436,17 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
             if urllib.parse.urlsplit(self.path).path != "/action":
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
-            length = min(int(self.headers.get("Content-Length") or 0), 65536)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 <= length <= MAX_FORM_BYTES:
+                self.send_error(HTTPStatus.BAD_REQUEST)
+                return
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             form = {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
-            if not secrets.compare_digest(form.get("token", ""), app.token):
+            token = form.get("token", "").encode("utf-8", errors="replace")
+            if not secrets.compare_digest(token, app.token.encode()):
                 self.send_error(HTTPStatus.FORBIDDEN, "stale form, reload the page")
                 return
             reference = form.get("ref", "")

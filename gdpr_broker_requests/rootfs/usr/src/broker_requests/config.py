@@ -95,6 +95,23 @@ class Config:
     def dry_run(self) -> bool:
         return self.mode != "send"
 
+    def redact(self, text: object) -> str:
+        """``text`` without your name, address or logins (for logs and notifications).
+
+        Server messages often repeat the sender address ("<max@...>: Sender
+        address rejected"); the log must not carry it.
+        """
+        out = str(text)
+        secrets = {self.identity.name, self.identity.email}
+        for server in (self.smtp, self.imap):
+            if server is not None:
+                secrets.add(server.username)
+        if self.smtp is not None:
+            secrets.add(self.smtp.from_address)
+        for secret in sorted((s for s in secrets if s and len(s) >= 3), key=len, reverse=True):
+            out = re.sub(re.escape(secret), "<you>", out, flags=re.IGNORECASE)
+        return out
+
 
 def load(path: Path = OPTIONS_PATH) -> Config:
     try:
@@ -133,10 +150,10 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     sending = mode == "send"
 
     identity = _identity(options, sending, problems, warnings)
-    smtp = _smtp(options, identity, problems)
+    smtp = _smtp(options, identity, problems, warnings)
     if sending and smtp is None:
         problems.append("mode send needs smtp_host, smtp_username and smtp_password")
-    imap = _imap(options, smtp, problems)
+    imap = _imap(options, smtp, problems, warnings)
     if sending and imap is None:
         warnings.append("no IMAP mailbox set: replies are not matched, set the status by hand")
 
@@ -230,7 +247,9 @@ def _identity(
     )
 
 
-def _smtp(options: Mapping[str, Any], identity: Identity, problems: list[str]) -> Smtp | None:
+def _smtp(
+    options: Mapping[str, Any], identity: Identity, problems: list[str], warnings: list[str]
+) -> Smtp | None:
     host = _text(options, "smtp_host")
     if not host:
         return None
@@ -241,6 +260,7 @@ def _smtp(options: Mapping[str, Any], identity: Identity, problems: list[str]) -
         problems.append(f"smtp_security must be one of {', '.join(SMTP_SECURITY)}")
     default_port = 465 if security == "ssl" else 587
     port = _int(options, "smtp_port", default_port, (1, 65535), problems)
+    port = _fit_port("smtp", port, security, {"ssl": 465, "starttls": 587}, warnings)
     username = _text(options, "smtp_username")
     password = str(options.get("smtp_password") or "")
     if not username or not password:
@@ -251,7 +271,9 @@ def _smtp(options: Mapping[str, Any], identity: Identity, problems: list[str]) -
     return Smtp(host, port, security, username, password, from_address)
 
 
-def _imap(options: Mapping[str, Any], smtp: Smtp | None, problems: list[str]) -> Imap | None:
+def _imap(
+    options: Mapping[str, Any], smtp: Smtp | None, problems: list[str], warnings: list[str]
+) -> Imap | None:
     host = _text(options, "imap_host")
     if not host:
         return None
@@ -261,6 +283,7 @@ def _imap(options: Mapping[str, Any], smtp: Smtp | None, problems: list[str]) ->
     if security not in IMAP_SECURITY:
         problems.append(f"imap_security must be one of {', '.join(IMAP_SECURITY)}")
     port = _int(options, "imap_port", 993 if security == "ssl" else 143, (1, 65535), problems)
+    port = _fit_port("imap", port, security, {"ssl": 993, "starttls": 143}, warnings)
     username = _text(options, "imap_username") or (smtp.username if smtp else "")
     password = str(options.get("imap_password") or "") or (smtp.password if smtp else "")
     if not username or not password:
@@ -268,6 +291,21 @@ def _imap(options: Mapping[str, Any], smtp: Smtp | None, problems: list[str]) ->
     folder = _text(options, "imap_folder") or "INBOX"
     sent = _text(options, "imap_sent_folder") or None
     return Imap(host, port, security, username, password, folder, sent)
+
+
+def _fit_port(
+    name: str, port: int, security: str, standard: Mapping[str, int], warnings: list[str]
+) -> int:
+    """Swap the other mode's standard port for this one's (587 with ssl -> 465).
+
+    The options always carry a port, so picking ``ssl`` for SMTP while 587
+    stays in the form would otherwise fail with a TLS handshake error.
+    """
+    wanted = standard.get(security)
+    if wanted is None or port == wanted or port not in standard.values():
+        return port
+    warnings.append(f"{name}_port {port} does not fit {security}; using {wanted}.")
+    return wanted
 
 
 def _custom_brokers(items: list[Any], problems: list[str]) -> tuple[Broker, ...]:

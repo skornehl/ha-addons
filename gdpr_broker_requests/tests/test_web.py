@@ -9,7 +9,7 @@ import pytest
 from broker_requests import config, web
 from broker_requests.directory import Snapshot
 from broker_requests.web import App
-from conftest import NAME, Rig, options
+from conftest import NAME, Rig, broker, options
 
 
 def make_app(rig: Rig, snapshot: Snapshot) -> App:
@@ -149,3 +149,39 @@ def test_only_the_ingress_proxy_may_connect(rig: Rig, snapshot: Snapshot) -> Non
         assert _request(srv.server_address[1], "GET", "/").status == 403
     finally:
         srv.shutdown()
+
+
+def test_malformed_posts_get_an_answer(server) -> None:  # type: ignore[no-untyped-def]
+    _app, port = server
+    for length in ("abc", "-5", "999999"):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest("POST", "/action")
+        conn.putheader("Content-Length", length)
+        conn.endheaders()
+        assert conn.getresponse().status == 400
+    form = {"token": "tökén", "action": "check"}
+    assert _request(port, "POST", "/action", urllib.parse.urlencode(form)).status == 403
+
+
+def test_mailbox_check_only_outside_dry_run(snapshot: Snapshot, rig: Rig, clock) -> None:  # type: ignore[no-untyped-def]
+    assert "Check mailbox now" in web.render_index(make_app(rig, snapshot), "")
+    dry = Rig(snapshot, config.from_mapping(options(mode="dry_run")), clock)
+    assert "Check mailbox now" not in web.render_index(make_app(dry, snapshot), "")
+
+
+def test_held_brokers_and_send_problems_on_the_page(rig: Rig, snapshot: Snapshot) -> None:
+    rig.tracker.send_due()
+    newcomer = broker("newco", "privacy@newco.example", name="NewCo", packs=("address-brokers",))
+    rig.tracker.set_brokers([*rig.tracker.brokers.values(), newcomer], hold_new=True)
+    rig.sender.down = "SMTPAuthenticationError: 535 bad login"
+    app = make_app(rig, snapshot)
+    page = web.render_index(app, "")
+    assert "New in the broker list, held (2)" in page
+    assert "privacy@newco.example" in page
+    assert "Send these at the next run" in page
+    web.handle_action(app, {"action": "release"})
+    assert app.flash[-1] == "Released: NewCo. They are sent at the next run."
+    rig.tracker.send_due()
+    page = web.render_index(app, "")
+    assert "held" not in page
+    assert "Sending paused after 1 failed attempt(s): SMTPAuthenticationError" in page

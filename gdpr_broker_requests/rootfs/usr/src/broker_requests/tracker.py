@@ -19,7 +19,7 @@ from typing import Any, Protocol
 from . import letters, replies
 from .config import Config
 from .directory import Broker
-from .mailbox import IncomingMail, Sender
+from .mailbox import IncomingMail, NotSent, Sender
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,6 +28,13 @@ ADMONITION_DAYS = 14
 META_IMAP_UID = "imap_last_uid"
 META_IMAP_VALIDITY = "imap_uid_validity"
 META_LETTER_NOTICE = "letter_only_notice"
+META_HELD = "held_brokers"
+# After a failed login or connection, sending pauses 5 min, then 10, 20, ... up to 6 h.
+SERVER_BACKOFF = (timedelta(minutes=5), timedelta(hours=6))
+# A recipient the server refused for now (4xx): 30 min, then 1 h, 2 h, ... up to 12 h.
+RECIPIENT_BACKOFF = (timedelta(minutes=30), timedelta(hours=12))
+# A mail that fails to apply is read again this often, then skipped.
+APPLY_ATTEMPTS = 3
 
 
 class Reporter(Protocol):
@@ -70,6 +77,20 @@ class Planned:
 
 
 @dataclass
+class Blocked:
+    """Sending is paused after a failure."""
+
+    failures: int
+    reason: str
+    retry_at: datetime | None  # None: not before a restart or a broker list update
+
+
+def _backoff(failures: int, limits: tuple[timedelta, timedelta]) -> timedelta:
+    first, longest = limits
+    return min(first * 2 ** min(failures - 1, 16), longest)
+
+
+@dataclass
 class Summary:
     open: int = 0
     overdue: int = 0
@@ -92,8 +113,9 @@ class Tracker:
         sent_copy: SentCopy | None = None,
         reporter: Reporter | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], Any] = time.sleep,
         local_today: Callable[[], date] | None = None,
+        stopping: Callable[[], bool] = lambda: False,
     ) -> None:
         self.cfg = cfg
         self.store = store
@@ -105,13 +127,45 @@ class Tracker:
         self._clock = clock
         self._sleep = sleep
         self._today = local_today or (lambda: self._clock().astimezone().date())
+        self._stopping = stopping
         self.lock = threading.RLock()
+        self._server_block: Blocked | None = None
+        self._blocked: dict[tuple[str, str], Blocked] = {}
+        self._apply_failures: dict[int, int] = {}
 
     # planning ---------------------------------------------------------------------
 
-    def set_brokers(self, brokers: list[Broker]) -> None:
+    def set_brokers(self, brokers: list[Broker], *, hold_new: bool = False) -> list[Broker]:
+        """Replace the broker list (after an update). Returns the newly held brokers.
+
+        With ``hold_new`` (send mode), brokers that were not in the list before
+        are held: nothing goes to them until you release them on the page, after
+        reading their mails there.
+        """
         with self.lock:
+            old = set(self.brokers)
             self.brokers = {b.slug: b for b in brokers}
+            # The address may have changed: try refused recipients again.
+            self._blocked = {k: v for k, v in self._blocked.items() if v.retry_at is not None}
+            new = [b for b in brokers if b.slug not in old and b.by_email]
+            if hold_new and new:
+                self._set_held(self.held() | {b.slug for b in new})
+                return new
+        return []
+
+    def held(self) -> set[str]:
+        return {s for s in (self.store.get_meta(META_HELD) or "").split(",") if s}
+
+    def _set_held(self, slugs: set[str]) -> None:
+        self.store.set_meta(META_HELD, ",".join(sorted(slugs)) or None)
+
+    def release(self) -> list[str]:
+        """Let the held brokers be sent to at the next run. Returns their names."""
+        with self.lock:
+            names = sorted(self.brokers[s].name for s in self.held() if s in self.brokers)
+            self._set_held(set())
+        self._reporter.changed()
+        return names
 
     def email_brokers(self) -> list[Broker]:
         return [b for b in self.brokers.values() if b.by_email]
@@ -121,11 +175,20 @@ class Tracker:
 
     def due(self) -> list[Planned]:
         """Requests to send now: never sent, or done and older than the re-send cycle."""
+        held = self.held()
+        return [p for p in self._due() if p.broker.slug not in held]
+
+    def held_due(self) -> list[Planned]:
+        """Due requests to brokers held after a broker list update."""
+        held = self.held()
+        return [p for p in self._due() if p.broker.slug in held]
+
+    def _due(self) -> list[Planned]:
         today = self._today()
         out = []
         for broker in self.email_brokers():
             for kind in letters.plan(broker):
-                latest = self.store.latest(broker.slug, kind)
+                latest = self.store.latest(broker.slug, kind, broker.email)
                 if latest is None:
                     out.append(Planned(broker, kind, 1))
                 elif (
@@ -150,28 +213,137 @@ class Tracker:
     # sending ----------------------------------------------------------------------
 
     def send_due(self, limit: int | None = None) -> int:
-        """Send what is due. Returns the number of mails sent."""
+        """Send what is due. Returns the number of mails sent.
+
+        A failed login or connection stops the batch and pauses sending (5 min,
+        doubling up to 6 h); a refused recipient pauses only that request. With
+        a mailbox set, nothing goes out before its first check.
+        """
         if self.cfg.dry_run or self._sender is None or self.cfg.smtp is None:
             return 0
+        if self.cfg.imap is not None and not self.inbox_started():
+            # The mailbox position is set before the first mail goes out, so bounces
+            # and auto-replies to the first batch are read too.
+            return 0
         self._letter_only_notice()
-        sent = 0
+        sent = attempted = 0
         for planned in self.due()[:limit]:
-            if sent:
+            now = self._clock()
+            if (
+                self._server_block
+                and self._server_block.retry_at
+                and now < self._server_block.retry_at
+            ):
+                break
+            block = self._blocked.get((planned.broker.slug, planned.kind))
+            if block is not None and (block.retry_at is None or now < block.retry_at):
+                continue
+            if attempted:
                 self._sleep(self.cfg.send_pause_seconds)
+            if self._stopping():
+                break
+            attempted += 1
             try:
                 self._send(planned)
-            except Exception as err:  # keep going, retry on the next run
+            except NotSent as err:
+                if err.server:
+                    self._server_failed(err)
+                    break
+                self._recipient_failed(planned, err)
+                continue
+            except Exception as err:  # the store or something unexpected: stop for now
                 _LOGGER.warning(
-                    "Sending the %s request to %s failed: %s",
+                    "Sending the %s request to %s stopped: %s",
                     planned.kind,
                     planned.broker.name,
-                    err,
+                    self.cfg.redact(err),
                 )
-                continue
+                break
+            self._blocked.pop((planned.broker.slug, planned.kind), None)
+            self._server_ok()
             sent += 1
         if sent:
             self._reporter.changed()
         return sent
+
+    def send_problems(self) -> list[str]:
+        """Why sending is paused, for the status page."""
+        out = []
+        if not self.cfg.dry_run and self.cfg.imap is not None and not self.inbox_started():
+            out.append(
+                "Sending waits for the first mailbox check, which sets where reply tracking "
+                "starts. If this stays, check the IMAP options."
+            )
+        if self._server_block is not None:
+            when = self._server_block.retry_at
+            out.append(
+                f"Sending paused after {self._server_block.failures} failed attempt(s): "
+                f"{self._server_block.reason}"
+                + (f" Next try {when.astimezone():%H:%M}." if when else "")
+            )
+        for (slug, kind), block in sorted(self._blocked.items()):
+            name = self.brokers[slug].name if slug in self.brokers else slug
+            later = (
+                f"next try {block.retry_at.astimezone():%d.%m. %H:%M}"
+                if block.retry_at
+                else "not tried again before a restart or a broker list update"
+            )
+            out.append(f"{name} ({kind}) refused: {block.reason} ({later})")
+        return out
+
+    def _server_failed(self, err: NotSent) -> None:
+        failures = (self._server_block.failures if self._server_block else 0) + 1
+        wait = _backoff(failures, SERVER_BACKOFF)
+        reason = self.cfg.redact(err)
+        self._server_block = Blocked(failures, reason, self._clock() + wait)
+        minutes = int(wait.total_seconds() // 60)
+        _LOGGER.warning("Sending failed: %s. Trying again in %d min.", reason, minutes)
+        if failures == 1:
+            self._reporter.notify(
+                "send_failed",
+                "GDPR requests: sending failed",
+                f"The mail server did not take the mails ({reason}). The app tries again in "
+                f"{minutes} minutes, then less often; check the SMTP options.",
+            )
+            self._reporter.changed()
+
+    def _server_ok(self) -> None:
+        if self._server_block is not None:
+            _LOGGER.info("Sending works again")
+            self._server_block = None
+
+    def _recipient_failed(self, planned: Planned, err: NotSent) -> None:
+        key = (planned.broker.slug, planned.kind)
+        failures = (self._blocked[key].failures if key in self._blocked else 0) + 1
+        reason = self.cfg.redact(err)
+        retry_at = None if err.permanent else self._clock() + _backoff(failures, RECIPIENT_BACKOFF)
+        self._blocked[key] = Blocked(failures, reason, retry_at)
+        _LOGGER.warning(
+            "%s refused the %s request: %s (%s)",
+            planned.broker.name,
+            planned.kind,
+            reason,
+            "not tried again before a restart or a broker list update"
+            if retry_at is None
+            else f"trying again at {retry_at.astimezone():%H:%M}",
+        )
+        if err.permanent:
+            self._reporter.notify(
+                f"refused_{planned.broker.slug}",
+                f"GDPR request: {planned.broker.name} refused the mail",
+                f"The mail server refused the {planned.kind} request to {planned.broker.name} "
+                f"({reason}). The address may be outdated: update the broker list or write "
+                "to them another way.",
+            )
+            self._reporter.event(
+                "action_needed",
+                {
+                    "broker": planned.broker.name,
+                    "broker_slug": planned.broker.slug,
+                    "kind": planned.kind,
+                    "reason": "refused",
+                },
+            )
 
     def _send(self, planned: Planned) -> Request:
         if self._sender is None or self.cfg.smtp is None:
@@ -184,7 +356,8 @@ class Tracker:
         letter = self.preview(planned, reference)
         message = letters.to_message(letter, self.cfg.identity, self.cfg.smtp.from_address, now)
         with self.lock:
-            self._sender.send(message)
+            # Stored before it goes out: if anything fails after the server took the
+            # mail (the store, the connection, a restart), it is never sent twice.
             request = self.store.add_request(
                 reference=reference,
                 broker_slug=planned.broker.slug,
@@ -194,10 +367,24 @@ class Tracker:
                 cycle=planned.cycle,
                 message_id=str(message["Message-ID"]),
                 sent_at=now,
+                sent_on=today,
                 deadline=add_months(today, 1),
                 body=letter.body,
                 subject=letter.subject,
             )
+            try:
+                self._sender.send(message)
+            except NotSent:
+                self.store.delete_request(request.id)
+                raise
+            except Exception:
+                self.store.update(
+                    request.id,
+                    now,
+                    status_note="Sending stopped with an error; it may not have gone out. "
+                    "Check the sent folder and set the status by hand.",
+                )
+                raise
         self._copy_to_sent(message)
         _LOGGER.info(
             "Sent the %s request to %s (%s), deadline %s",
@@ -215,7 +402,7 @@ class Tracker:
         try:
             self._sent_copy.append_sent(message)
         except Exception as err:
-            _LOGGER.warning("Could not put a copy into the sent folder: %s", err)
+            _LOGGER.warning("Could not put a copy into the sent folder: %s", self.cfg.redact(err))
 
     def _letter_only_notice(self) -> None:
         names = sorted(b.name for b in self.letter_only())
@@ -254,8 +441,25 @@ class Tracker:
             letter = self.admonition(request)
             now = self._clock()
             message = letters.to_message(letter, self.cfg.identity, self.cfg.smtp.from_address, now)
-            self._sender.send(message)
             today = self._today()
+            # Marked as sent first, like requests: a failure after the server took it
+            # must not offer the button again.
+            self.store.update(
+                request.id,
+                now,
+                admonition_text=letter.body,
+                admonition_sent_at=now.isoformat(timespec="seconds"),
+                admonition_deadline=(today + timedelta(days=ADMONITION_DAYS)).isoformat(),
+            )
+            try:
+                self._sender.send(message)
+            except NotSent as err:
+                self.store.update(
+                    request.id, now, admonition_sent_at=None, admonition_deadline=None
+                )
+                raise ValueError(
+                    f"the mail server did not take it: {self.cfg.redact(err)}"
+                ) from err
             self.store.add_message(
                 request.id,
                 direction="out",
@@ -265,13 +469,6 @@ class Tracker:
                 message_id=str(message["Message-ID"]),
                 body=letter.body,
                 classification="admonition",
-            )
-            self.store.update(
-                request.id,
-                now,
-                admonition_text=letter.body,
-                admonition_sent_at=now.isoformat(timespec="seconds"),
-                admonition_deadline=(today + timedelta(days=ADMONITION_DAYS)).isoformat(),
             )
         self._copy_to_sent(message)
         _LOGGER.info("Sent the admonition to %s (%s)", request.broker_name, reference)
@@ -299,9 +496,10 @@ class Tracker:
         )
 
     def complaint(self, request: Request) -> letters.Letter:
+        deadline = request.admonition_deadline_date
         sent_admonition = (
-            datetime.fromisoformat(request.admonition_sent_at).date()
-            if request.admonition_sent_at
+            deadline - timedelta(days=ADMONITION_DAYS)  # the local day it went out
+            if request.admonition_sent_at and deadline
             else None
         )
         return letters.complaint_draft(
@@ -405,14 +603,42 @@ class Tracker:
                 or bool(self.store.by_message_ids(mail.in_reply_to))
             ),
         )
-        self.store.set_meta(META_IMAP_UID, str(reader.last_uid))
-        self.store.set_meta(META_IMAP_VALIDITY, reader.uid_validity or None)
+        position = reader.last_uid
         matched = 0
         for mail in mails:
-            matched += self.apply_mail(mail)
+            if not mail.message_id:  # so that reading it again cannot count it twice
+                mail.message_id = f"<imap-{reader.uid_validity or 0}-{mail.uid}@gdpr-requests>"
+            try:
+                matched += self.apply_mail(mail)
+            except Exception as err:
+                tries = self._apply_failures.get(mail.uid, 0) + 1
+                self._apply_failures[mail.uid] = tries
+                _LOGGER.debug("Applying mail %d failed", mail.uid, exc_info=True)
+                if tries < APPLY_ATTEMPTS:
+                    _LOGGER.warning(
+                        "Mail %d could not be matched (%s); trying again at the next check",
+                        mail.uid,
+                        type(err).__name__,
+                    )
+                    position = mail.uid - 1
+                    break
+                _LOGGER.warning(
+                    "Mail %d could not be matched %d times (%s); skipped",
+                    mail.uid,
+                    tries,
+                    type(err).__name__,
+                )
+            self._apply_failures.pop(mail.uid, None)
+        # Saved after the mails are applied: a crash in between reads them again.
+        self.store.set_meta(META_IMAP_UID, str(position))
+        self.store.set_meta(META_IMAP_VALIDITY, reader.uid_validity or None)
         if matched:
             self._reporter.changed()
         return matched
+
+    def inbox_started(self) -> bool:
+        """Whether the mailbox position is set (the first check ran)."""
+        return self.store.get_meta(META_IMAP_UID) is not None
 
     def apply_mail(self, mail: IncomingMail) -> int:
         with self.lock:
@@ -496,10 +722,14 @@ class Tracker:
                 values["closed_at"] = None
             if status == "overdue" and not request.admonition_text:
                 values["admonition_text"] = self.admonition(request).body
-            if request.status == "action_needed" and status in WAITING_STATUSES:
-                # Art. 12(6): the month starts again once the broker has what it asked for.
+            if status in WAITING_STATUSES and request.status not in WAITING_STATUSES:
+                # Back to waiting for the broker: a new month from today. After an
+                # action (Art. 12(6): the broker has what it asked for), after an
+                # extension, or when a done request is reopened. Otherwise the next
+                # run would make it overdue again at once.
                 values["deadline"] = add_months(self._today(), 1).isoformat()
                 values["reminded_at"] = None
+                values["overdue_at"] = None
             self.store.update(request.id, now, **values)
         if status != request.status:
             data = {**_event_data(request), "status": status}

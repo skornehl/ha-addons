@@ -56,15 +56,15 @@ def connection_checks(cfg: Config) -> list[str]:
             SmtpSender(cfg.smtp).test()
             _LOGGER.info("SMTP login ok (%s)", cfg.smtp.host)
         except Exception as err:
-            _LOGGER.warning("SMTP login failed: %s", err)
-            problems.append(f"SMTP login failed: {err}")
+            _LOGGER.warning("SMTP login failed: %s", cfg.redact(err))
+            problems.append(f"SMTP login failed: {cfg.redact(err)}")
     if cfg.imap is not None:
         try:
             ImapReader(cfg.imap).test()
             _LOGGER.info("IMAP login ok (%s, folder %s)", cfg.imap.host, cfg.imap.folder)
         except Exception as err:
-            _LOGGER.warning("IMAP login failed: %s", err)
-            problems.append(f"IMAP login failed: {err}")
+            _LOGGER.warning("IMAP login failed: %s", cfg.redact(err))
+            problems.append(f"IMAP login failed: {cfg.redact(err)}")
     return problems
 
 
@@ -92,6 +92,8 @@ def run(cfg: Config) -> int:
         notify_service=cfg.notify_service,
     )
     reader = ImapReader(cfg.imap) if cfg.imap is not None else None
+    wake = threading.Event()
+    stop = threading.Event()
     tracker = Tracker(
         cfg,
         store,
@@ -100,6 +102,8 @@ def run(cfg: Config) -> int:
         sender=SmtpSender(cfg.smtp) if cfg.smtp is not None else None,
         sent_copy=reader,
         reporter=bridge,
+        sleep=stop.wait,  # a stop ends the pause between mails at once
+        stopping=stop.is_set,
     )
     tracker_ref.append(tracker)
 
@@ -111,16 +115,17 @@ def run(cfg: Config) -> int:
             bridge.attach(mqtt_link)
             mqtt_link.start()
 
-    wake = threading.Event()
-    stop = threading.Event()
-
     def update_directory() -> list[str]:
         new = directory.fetch()
         directory.save_update(new)
         old = holder["snapshot"]
         holder["snapshot"] = directory.load()
-        tracker.set_brokers(build_brokers(holder["snapshot"], cfg))
+        held = tracker.set_brokers(build_brokers(holder["snapshot"], cfg), hold_new=not cfg.dry_run)
         changes = directory.email_changes(old, new)
+        if held:
+            changes.append(
+                "held until you release them on this page: " + ", ".join(b.name for b in held)
+            )
         _LOGGER.info("Broker list updated to %s: %s", new.ref[:10], changes or "no e-mail changes")
         bridge.changed()
         return changes
@@ -163,8 +168,6 @@ def run(cfg: Config) -> int:
         now = datetime.now(UTC)
         try:
             tracker.check_deadlines()
-            if not cfg.dry_run:
-                tracker.send_due()
             interval = timedelta(minutes=cfg.check_interval_minutes)
             if (
                 reader is not None
@@ -174,11 +177,14 @@ def run(cfg: Config) -> int:
                 last_check = now
                 matched = tracker.check_inbox(reader)
                 _LOGGER.debug("Mailbox checked, %d replies matched", matched)
+            if not cfg.dry_run:  # after the mailbox check: see Tracker.send_due
+                tracker.send_due()
             if now - last_publish >= PUBLISH_EVERY:
                 last_publish = now
                 bridge.publish_states()
-        except Exception:
-            _LOGGER.exception("Run failed; trying again in %d s", TICK_SECONDS)
+        except Exception as err:
+            _LOGGER.warning("Run failed (%s); trying again in %d s", cfg.redact(err), TICK_SECONDS)
+            _LOGGER.debug("Run failed", exc_info=True)
         wake.clear()
         wake.wait(TICK_SECONDS)
 

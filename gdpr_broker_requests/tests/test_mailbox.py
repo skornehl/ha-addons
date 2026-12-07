@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import smtplib
 from email.message import EmailMessage
 from typing import Any, ClassVar
 
@@ -171,11 +172,15 @@ def test_append_sent_and_test() -> None:
 class FakeSmtp:
     instances: ClassVar[list[FakeSmtp]] = []
 
+    fail: ClassVar[dict[str, Exception]] = {}
+
     def __init__(self, host: str, port: int, timeout: float = 0, **kw: Any) -> None:
         self.host, self.port = host, port
         self.calls: list[str] = []
         self.sent: list[tuple[EmailMessage, str]] = []
         FakeSmtp.instances.append(self)
+        if "connect" in self.fail:
+            raise self.fail["connect"]
 
     def __enter__(self) -> FakeSmtp:
         return self
@@ -188,12 +193,21 @@ class FakeSmtp:
 
     def login(self, user: str, password: str) -> None:
         self.calls.append(f"login {user}")
+        if "login" in self.fail:
+            raise self.fail["login"]
 
     def noop(self) -> None:
         self.calls.append("noop")
 
     def send_message(self, message: EmailMessage, from_addr: str) -> None:
+        if "send" in self.fail:
+            raise self.fail["send"]
         self.sent.append((message, from_addr))
+
+    def quit(self) -> None:
+        self.calls.append("quit")
+        if "quit" in self.fail:
+            raise self.fail["quit"]
 
     def close(self) -> None:
         self.calls.append("close")
@@ -202,6 +216,7 @@ class FakeSmtp:
 @pytest.mark.parametrize(("security", "expected"), [("starttls", True), ("none", False)])
 def test_smtp_send(monkeypatch: pytest.MonkeyPatch, security: str, expected: bool) -> None:
     FakeSmtp.instances = []
+    FakeSmtp.fail = {}
     monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
     sender = SmtpSender(Smtp("smtp.example.org", 587, security, "max", "pw", "max@example.org"))
     message = EmailMessage()
@@ -212,3 +227,89 @@ def test_smtp_send(monkeypatch: pytest.MonkeyPatch, security: str, expected: boo
     assert "login max" in first.calls
     assert first.sent == [(message, "max@example.org")]
     assert "noop" in second.calls and second.sent == []
+
+
+SMTP_SETTINGS = Smtp("smtp.example.org", 587, "starttls", "max", "pw", "max@example.org")
+
+
+@pytest.mark.parametrize(
+    ("step", "error", "server", "permanent"),
+    [
+        ("connect", ConnectionRefusedError(111, "Connection refused"), True, False),
+        ("login", smtplib.SMTPAuthenticationError(535, b"5.7.8 bad credentials"), True, False),
+        (
+            "send",
+            smtplib.SMTPRecipientsRefused({"a@b.example": (550, b"5.1.1 user unknown")}),
+            False,
+            True,
+        ),
+        (
+            "send",
+            smtplib.SMTPRecipientsRefused({"a@b.example": (450, b"4.2.0 greylisted")}),
+            False,
+            False,
+        ),
+        ("send", smtplib.SMTPDataError(554, b"5.7.1 rejected as spam"), False, True),
+        ("send", smtplib.SMTPSenderRefused(553, b"not owned", "max@example.org"), True, False),
+        ("send", smtplib.SMTPServerDisconnected("Connection unexpectedly closed"), True, False),
+    ],
+)
+def test_smtp_errors_say_whether_it_went_out(
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+    error: Exception,
+    server: bool,
+    permanent: bool,
+) -> None:
+    FakeSmtp.instances = []
+    FakeSmtp.fail = {step: error}
+    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+    with pytest.raises(mailbox.NotSent) as caught:
+        SmtpSender(SMTP_SETTINGS).send(EmailMessage())
+    assert (caught.value.server, caught.value.permanent) == (server, permanent)
+    assert str(caught.value)
+    FakeSmtp.fail = {}
+
+
+def test_an_error_on_quit_after_sending_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeSmtp.instances = []
+    FakeSmtp.fail = {"quit": smtplib.SMTPResponseException(421, b"closing")}
+    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+    SmtpSender(SMTP_SETTINGS).send(EmailMessage())  # no exception: it went out
+    assert len(FakeSmtp.instances[0].sent) == 1
+    assert FakeSmtp.instances[0].calls[-2:] == ["quit", "close"]
+    FakeSmtp.fail = {}
+
+
+def _nested(depth: int) -> bytes:
+    head = b"From: x@spam.example\r\nSubject: deep\r\nMIME-Version: 1.0\r\n"
+    body = b""
+    for level in range(depth):
+        body += f'Content-Type: multipart/mixed; boundary="b{level}"\r\n\r\n--b{level}\r\n'.encode()
+    return head + body + b"Content-Type: text/plain\r\n\r\nhi\r\n"
+
+
+HOSTILE = {
+    "null charset": (
+        b"From: x@spam.example\r\nSubject: Hallo\r\n"
+        b"Content-Type: text/plain; charset*=utf-8''a%00b\r\n\r\nText\r\n"
+    ),
+    "deep nesting": _nested(1500),
+    "garbage": b"\x00\xff" * 100,
+}
+
+
+@pytest.mark.parametrize("name", HOSTILE)
+def test_hostile_mail_never_raises(name: str) -> None:
+    mail = mailbox.parse(9, HOSTILE[name])
+    assert mail.uid == 9
+
+
+def test_a_bad_mail_does_not_block_the_ones_after_it() -> None:
+    fake = FakeImap({1: PLAIN, 2: HOSTILE["null charset"], 3: _nested(1500), 4: PLAIN})
+    reader = ImapReader(SETTINGS, factory=lambda _s: fake)
+    mails = reader.fetch_new(1, "42")
+    assert [m.uid for m in mails] == [2, 3, 4]
+    assert mails[0].subject == "Hallo"  # the headers survive
+    assert mails[-1].text.strip() == "Ihre Daten wurden gelöscht."
+    assert reader.last_uid == 4

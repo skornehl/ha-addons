@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
 from broker_requests import config
 from broker_requests.directory import Snapshot
 from broker_requests.mailbox import IncomingMail
-from broker_requests.tracker import add_months
-from conftest import ADDRESS, EMAIL, NAME, OLD_ADDRESS, Rig, broker, options
+from broker_requests.tracker import APPLY_ATTEMPTS, add_months
+from conftest import ADDRESS, EMAIL, NAME, OLD_ADDRESS, Clock, Rig, broker, options
 
 
 @pytest.mark.parametrize(
@@ -62,13 +62,103 @@ def test_dry_run_sends_nothing(snapshot: Snapshot, clock) -> None:  # type: igno
     assert dry.store.all() == []
 
 
-def test_failed_send_is_retried_later(snapshot: Snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+def test_temporary_refusal_is_retried_after_a_pause(snapshot: Snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = Rig(snapshot, cfg, clock)
+    rig.sender.fail_for = {"datenschutz@schufa.de"}
+    rig.sender.temporary = True
+    assert rig.tracker.send_due() == 27
+    assert [p.broker.slug for p in rig.tracker.due()] == ["schufa"]
+    assert rig.store.latest("schufa", "access") is None  # nothing recorded
+    rig.sender.fail_for = set()
+    assert rig.tracker.send_due() == 0  # still pausing
+    assert any("SCHUFA" in p for p in rig.tracker.send_problems())
+    rig.clock.advance(minutes=31)
+    assert rig.tracker.send_due() == 1
+    assert rig.tracker.send_problems() == []
+
+
+def test_permanent_refusal_waits_for_a_list_update(snapshot: Snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = Rig(snapshot, cfg, clock)
     rig.sender.fail_for = {"datenschutz@schufa.de"}
     assert rig.tracker.send_due() == 27
-    assert [p.broker.slug for p in rig.tracker.due()] == ["schufa"]
     rig.sender.fail_for = set()
+    rig.clock.advance(days=3)
+    assert rig.tracker.send_due() == 0
+    assert ("refused_schufa", "GDPR request: SCHUFA Holding AG refused the mail") in [
+        n[:2] for n in rig.reporter.notifications
+    ]
+    assert ("action_needed", "refused") in [(k, d.get("reason")) for k, d in rig.reporter.events]
+    rig.tracker.set_brokers(list(rig.tracker.brokers.values()))
     assert rig.tracker.send_due() == 1
+
+
+def test_server_failure_stops_the_batch_and_backs_off(snapshot: Snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = Rig(snapshot, cfg, clock)
+    rig.sender.down = "SMTPAuthenticationError: 535 authentication failed"
+    assert rig.tracker.send_due() == 0
+    assert rig.sender.attempts == 1  # not 28 logins in a row
+    assert rig.tracker.send_due() == 0
+    assert rig.sender.attempts == 1  # paused for 5 minutes
+    rig.clock.advance(minutes=5)
+    rig.tracker.send_due()
+    assert rig.sender.attempts == 2
+    rig.clock.advance(minutes=9)
+    rig.tracker.send_due()
+    assert rig.sender.attempts == 2  # now 10 minutes
+    assert [n[0] for n in rig.reporter.notifications].count("send_failed") == 1
+    assert rig.store.all() == []
+    rig.sender.down = None
+    rig.clock.advance(minutes=1)
+    assert rig.tracker.send_due() == 28
+    assert rig.tracker.send_problems() == []
+    assert rig.slept == [20] * 27  # the pause sits between mails
+
+
+def test_a_failure_after_the_server_took_the_mail_never_resends(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.sender.error = RuntimeError("database or disk is full")
+    assert rig.tracker.send_due() == 0
+    assert len(rig.sender.sent) == 1  # it went out once ...
+    request = rig.store.all()[0]
+    assert request.status == "sent" and "may not have gone out" in (request.status_note or "")
+    rig.sender.error = None
+    for _ in range(3):
+        rig.clock.advance(minutes=1)
+        rig.tracker.send_due()
+    assert len(rig.sender.sent) == 2  # ... and the second request once; no repeats
+    assert len(rig.store.all()) == 2
+
+
+def test_a_store_failure_before_sending_sends_nothing(snapshot, cfg, clock, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+
+    def broken(**_kw):  # type: ignore[no-untyped-def]
+        raise OSError("database or disk is full")
+
+    monkeypatch.setattr(rig.store, "add_request", broken)
+    for _ in range(3):
+        rig.clock.advance(minutes=1)
+        assert rig.tracker.send_due() == 0
+    assert rig.sender.attempts == 0
+
+
+def test_stop_ends_the_batch(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = Rig(snapshot, cfg, clock)
+    stop: list[bool] = []
+    rig.tracker._stopping = lambda: bool(stop)
+    rig.tracker._sleep = lambda _s: stop.append(True)
+    assert rig.tracker.send_due() == 1
+
+
+def test_errors_in_the_log_hide_your_address(snapshot, cfg, clock, caplog) -> None:  # type: ignore[no-untyped-def]
+    caplog.set_level(logging.DEBUG)
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.sender.down = f"553 <{EMAIL}>: Sender address rejected: not owned by user max"
+    rig.tracker.send_due()
+    assert EMAIL not in caplog.text
+    assert "<you>" in caplog.text
+    assert all(EMAIL not in n[2] for n in rig.reporter.notifications)
+    assert all(EMAIL not in p for p in rig.tracker.send_problems())
 
 
 def test_no_personal_data_in_logs(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
@@ -291,6 +381,7 @@ class FakeReader:
 def test_check_inbox_keeps_the_position(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = _one_broker_rig(snapshot, cfg, clock)
     rig.tracker.send_due()
+    rig.store.set_meta("imap_last_uid", None)  # the first check
     reference = rig.store.all()[0].reference
     unrelated = IncomingMail(uid=3, subject="Newsletter", sender="news@shop.example")
     reader = FakeReader([unrelated])
@@ -301,3 +392,162 @@ def test_check_inbox_keeps_the_position(snapshot, cfg, clock) -> None:  # type: 
     assert rig.tracker.check_inbox(reader) == 1
     assert reader.calls[-1] == (3, "42")
     assert reader.looked_at == [False, True]
+
+
+def test_back_to_waiting_by_hand_starts_a_new_month(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    rig.clock.set_day(date(2027, 1, 8))
+    rig.tracker.check_deadlines()
+    assert rig.reporter.kinds().count("overdue") == 2
+    # the broker asked for an extension
+    updated = rig.tracker.set_status(erasure.reference, "reply_received", "Extension to March")
+    assert updated.deadline == "2027-02-08"
+    rig.clock.set_day(date(2027, 1, 9))
+    rig.tracker.check_deadlines()
+    request = rig.store.by_reference(erasure.reference)
+    assert request is not None and request.status == "reply_received"
+    assert request.status_note == "Extension to March"
+    assert rig.reporter.kinds().count("overdue") == 2  # no second overdue
+    # a done request reopened waits a month too
+    rig.tracker.set_status(erasure.reference, "done")
+    reopened = rig.tracker.set_status(erasure.reference, "sent")
+    assert reopened.deadline == "2027-02-09"
+    # sent <-> reply received keeps the deadline
+    assert rig.tracker.set_status(erasure.reference, "reply_received").deadline == "2027-02-09"
+
+
+def test_dates_follow_the_local_day(snapshot, cfg) -> None:  # type: ignore[no-untyped-def]
+    # 00:30 in Berlin on 1 December is still 30 November in UTC.
+    late = Clock(datetime(2026, 11, 30, 23, 30, tzinfo=UTC))
+    rig = Rig(snapshot, cfg, late, brokers=[broker(packs=("address-brokers",))])
+    rig.tracker._today = lambda: date(2026, 12, 1)
+    rig.tracker.send_due()
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    assert erasure.sent_date == date(2026, 12, 1)
+    assert erasure.deadline == "2027-01-01"
+    assert "Datum: 01.12.2026" in rig.sender.sent[0].get_content()
+    assert "01.12.2026" in rig.tracker.admonition(erasure).body
+
+
+def test_new_brokers_after_an_update_are_held(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    newcomer = broker("newco", "privacy@newco.example", name="NewCo", packs=("address-brokers",))
+    held = rig.tracker.set_brokers([*rig.tracker.brokers.values(), newcomer], hold_new=True)
+    assert [b.slug for b in held] == ["newco"]
+    assert rig.tracker.due() == []
+    assert [p.broker.slug for p in rig.tracker.held_due()] == ["newco", "newco"]
+    assert rig.tracker.send_due() == 0
+    assert rig.tracker.release() == ["NewCo"]
+    assert rig.tracker.held_due() == []
+    assert rig.tracker.send_due() == 2
+
+
+def test_a_renamed_broker_gets_no_second_request(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    renamed = broker("acme-adress", packs=("address-brokers",))  # same address, new slug
+    rig.tracker.set_brokers([renamed])
+    assert rig.tracker.due() == []
+
+
+def test_admonition_refused_by_the_server_can_be_sent_again(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    rig.clock.set_day(date(2027, 1, 8))
+    rig.tracker.check_deadlines()
+    rig.sender.down = "SMTPServerDisconnected"
+    with pytest.raises(ValueError, match="did not take it"):
+        rig.tracker.send_admonition(erasure.reference)
+    request = rig.store.by_reference(erasure.reference)
+    assert request is not None and request.admonition_sent_at is None
+    rig.sender.down = None
+    assert rig.tracker.send_admonition(erasure.reference).admonition_sent_at
+
+
+def test_mailbox_position_is_saved_after_the_mails_are_applied(
+    snapshot, cfg, clock, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    reference = rig.store.all()[0].reference
+    reader = FakeReader([])
+    rig.tracker.check_inbox(reader)  # start position 0
+    reader.mails = [
+        _reply(reference, "Eingangsbestätigung", uid=1, message_id=None),
+        _reply(reference, "Ihre Daten wurden gelöscht.", uid=2, message_id="<b@acme.example>"),
+    ]
+    real = rig.tracker.apply_mail
+    calls: list[int] = []
+
+    def flaky(mail: IncomingMail) -> int:
+        calls.append(mail.uid)
+        if mail.uid == 2 and calls.count(2) == 1:
+            raise OSError("disk I/O error")
+        return real(mail)
+
+    monkeypatch.setattr(rig.tracker, "apply_mail", flaky)
+    assert rig.tracker.check_inbox(reader) == 1
+    assert rig.store.get_meta("imap_last_uid") == "1"  # uid 2 is read again
+    assert rig.tracker.check_inbox(reader) == 1
+    assert rig.store.by_reference(reference).status == "done"  # type: ignore[union-attr]
+    assert rig.store.get_meta("imap_last_uid") == "2"
+    # uid 1 had no Message-ID; reading it again does not count it twice
+    rig.store.set_meta("imap_last_uid", "0")
+    assert rig.tracker.check_inbox(reader) == 0
+
+
+def test_a_mail_that_always_fails_is_skipped(snapshot, cfg, clock, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    reference = rig.store.all()[0].reference
+    reader = FakeReader([])
+    rig.tracker.check_inbox(reader)
+    reader.mails = [
+        IncomingMail(uid=1, subject="poison", sender="x@acme.example", message_id="<p@x>"),
+        _reply(reference, "Ihre Daten wurden gelöscht.", uid=2),
+    ]
+    real = rig.tracker.apply_mail
+
+    def poison(mail: IncomingMail) -> int:
+        if mail.uid == 1:
+            raise ValueError("cannot handle this one")
+        return real(mail)
+
+    monkeypatch.setattr(rig.tracker, "apply_mail", poison)
+    for _ in range(APPLY_ATTEMPTS - 1):
+        assert rig.tracker.check_inbox(reader) == 0
+    assert rig.tracker.check_inbox(reader) == 1
+    assert rig.store.by_reference(reference).status == "done"  # type: ignore[union-attr]
+
+
+def test_nothing_goes_out_before_the_first_mailbox_check(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.store.set_meta("imap_last_uid", None)
+    assert rig.tracker.send_due() == 0
+    assert any("first mailbox check" in p for p in rig.tracker.send_problems())
+    reader = FakeReader([IncomingMail(uid=7, subject="old")])
+    rig.tracker.check_inbox(reader)
+    assert rig.tracker.send_due() == 2
+    # a bounce to the first batch comes after the start position and is read
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    reader.mails.append(
+        IncomingMail(
+            uid=8,
+            subject="Undelivered Mail Returned to Sender",
+            sender="mailer-daemon@mx.example.org",
+            text=f"Subject: Antrag (Mein Zeichen: {erasure.reference})",
+            bounce=True,
+        )
+    )
+    assert rig.tracker.check_inbox(reader) == 1
+    assert rig.store.by_reference(erasure.reference).status == "action_needed"  # type: ignore[union-attr]
+
+
+def test_no_mailbox_no_wait(snapshot, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, config.from_mapping(options(imap_host="")), clock)
+    rig.store.set_meta("imap_last_uid", None)
+    assert rig.tracker.send_due() == 2

@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS requests (
     status_note TEXT,
     message_id TEXT,
     sent_at TEXT NOT NULL,
+    sent_on TEXT NOT NULL,
     deadline TEXT NOT NULL,
     reply_at TEXT,
     reminded_at TEXT,
@@ -72,6 +73,7 @@ class Request:
     status_note: str | None
     message_id: str | None
     sent_at: str
+    sent_on: str  # the local date, as in the letter ("Datum:")
     deadline: str
     reply_at: str | None
     reminded_at: str | None
@@ -85,7 +87,7 @@ class Request:
 
     @property
     def sent_date(self) -> date:
-        return datetime.fromisoformat(self.sent_at).date()
+        return date.fromisoformat(self.sent_on)
 
     @property
     def deadline_date(self) -> date:
@@ -145,6 +147,7 @@ class Store:
         cycle: int,
         message_id: str | None,
         sent_at: datetime,
+        sent_on: date,
         deadline: date,
         body: str,
         subject: str,
@@ -153,8 +156,8 @@ class Store:
         with self._lock:
             cursor = self._db.execute(
                 "INSERT INTO requests (reference, broker_slug, broker_name, kind, recipient, cycle,"
-                " status, message_id, sent_at, deadline, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?)",
+                " status, message_id, sent_at, sent_on, deadline, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)",
                 (
                     reference,
                     broker_slug,
@@ -164,6 +167,7 @@ class Store:
                     cycle,
                     message_id,
                     now,
+                    sent_on.isoformat(),
                     deadline.isoformat(),
                     now,
                 ),
@@ -184,6 +188,12 @@ class Store:
             raise RuntimeError("request vanished right after the insert")
         return request
 
+    def delete_request(self, request_id: int) -> None:
+        """Remove a request whose mail did not go out after all."""
+        with self._lock:
+            self._db.execute("DELETE FROM messages WHERE request_id = ?", (request_id,))
+            self._db.execute("DELETE FROM requests WHERE id = ?", (request_id,))
+
     def get(self, request_id: int) -> Request | None:
         return self._one("SELECT * FROM requests WHERE id = ?", (request_id,))
 
@@ -202,11 +212,16 @@ class Store:
             (*ids, *ids),
         )
 
-    def latest(self, broker_slug: str, kind: str) -> Request | None:
+    def latest(self, broker_slug: str, kind: str, recipient: str | None = None) -> Request | None:
+        """The newest request of this kind to the broker, or to the same address.
+
+        The address catches a broker whose slug changed in a broker list update,
+        so it does not get a second request while the first one is open.
+        """
         return self._one(
-            "SELECT * FROM requests WHERE broker_slug = ? AND kind = ? ORDER BY cycle DESC, id DESC"
-            " LIMIT 1",
-            (broker_slug, kind),
+            "SELECT * FROM requests WHERE kind = ? AND (broker_slug = ? OR lower(recipient) = ?)"
+            " ORDER BY sent_at DESC, id DESC LIMIT 1",
+            (kind, broker_slug, (recipient or "").lower() or None),
         )
 
     def all(self) -> list[Request]:

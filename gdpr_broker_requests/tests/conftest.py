@@ -12,6 +12,7 @@ import pytest
 from broker_requests import config, directory
 from broker_requests.config import Config
 from broker_requests.directory import Broker, Snapshot
+from broker_requests.mailbox import NotSent
 from broker_requests.store import Store
 from broker_requests.tracker import Tracker
 
@@ -75,14 +76,27 @@ class Clock:
 
 
 class FakeSender:
+    """Records sent mail. ``fail_for``: refused recipients (5xx unless ``temporary``);
+    ``down``: the server cannot be reached; ``error``: raised after the server took it."""
+
     def __init__(self, fail_for: set[str] | None = None) -> None:
         self.sent: list[EmailMessage] = []
+        self.attempts = 0
         self.fail_for = fail_for or set()
+        self.temporary = False
+        self.down: str | None = None
+        self.error: Exception | None = None
 
     def send(self, message: EmailMessage) -> None:
+        self.attempts += 1
+        if self.down:
+            raise NotSent(self.down, server=True, permanent=False)
         if str(message["To"]) in self.fail_for:
-            raise OSError("550 mailbox unavailable")
+            code = "450" if self.temporary else "550"
+            raise NotSent(f"{code} mailbox unavailable", server=False, permanent=not self.temporary)
         self.sent.append(message)
+        if self.error is not None:
+            raise self.error
 
 
 class FakeReporter:
@@ -140,6 +154,8 @@ class Rig:
             sleep=self.slept.append,
             local_today=clock.today,
         )
+        # as after the first mailbox check (sending waits for it)
+        self.store.set_meta("imap_last_uid", "0")
 
 
 @pytest.fixture

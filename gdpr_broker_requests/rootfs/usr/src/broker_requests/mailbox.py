@@ -59,6 +59,43 @@ class Sender(Protocol):
     def send(self, message: EmailMessage) -> None: ...
 
 
+class NotSent(Exception):
+    """The server did not take the message, so trying again cannot send it twice.
+
+    ``server``: the problem is the connection or the login (stop the batch);
+    otherwise only this recipient or message was refused. ``permanent``: a 5xx
+    answer, trying again later will not help.
+    """
+
+    def __init__(self, reason: str, *, server: bool, permanent: bool) -> None:
+        super().__init__(reason)
+        self.server = server
+        self.permanent = permanent
+
+
+def _code(err: BaseException) -> int:
+    if isinstance(err, smtplib.SMTPRecipientsRefused):
+        codes = [code for code, _msg in err.recipients.values()]
+        return min(codes) if codes else 0
+    return int(getattr(err, "smtp_code", 0) or 0)
+
+
+def _reason(err: BaseException) -> str:
+    if isinstance(err, smtplib.SMTPRecipientsRefused):
+        parts = [f"{code} {_decode(msg)}" for code, msg in err.recipients.values()]
+        return "recipient refused: " + "; ".join(parts)
+    code = _code(err)
+    message = getattr(err, "smtp_error", None)
+    if code and message is not None:
+        return f"{code} {_decode(message)}"
+    return f"{type(err).__name__}: {err}" if str(err) else type(err).__name__
+
+
+def _decode(value: bytes | str) -> str:
+    text = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value)
+    return " ".join(text.split())
+
+
 class SmtpSender:
     def __init__(self, settings: Smtp) -> None:
         self._settings = settings
@@ -86,15 +123,62 @@ class SmtpSender:
             client.noop()
 
     def send(self, message: EmailMessage) -> None:
-        with self._connect() as client:
+        """Send one message; raises NotSent when the server did not take it.
+
+        Once the server accepted the message, errors on the way out (QUIT) are
+        ignored: the message went out and must not be sent again.
+        """
+        try:
+            client = self._connect()
+        except Exception as err:
+            raise NotSent(_reason(err), server=True, permanent=False) from err
+        try:
             client.send_message(message, from_addr=self._settings.from_address)
+        except (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError) as err:
+            raise NotSent(_reason(err), server=False, permanent=_code(err) >= 500) from err
+        except Exception as err:
+            raise NotSent(_reason(err), server=True, permanent=False) from err
+        finally:
+            with contextlib.suppress(Exception):
+                client.quit()
+            with contextlib.suppress(Exception):
+                client.close()
 
 
 # Reading --------------------------------------------------------------------------
 
 
 def parse(uid: int, raw: bytes) -> IncomingMail:
-    """Turn a raw RFC 822 message into the parts the reply matching needs."""
+    """Turn a raw RFC 822 message into the parts the reply matching needs.
+
+    Never raises: a broken or hostile message (bad charset, deep nesting) falls
+    back to its headers, and to an empty mail if even those cannot be read, so
+    one bad message cannot stop the mailbox check.
+    """
+    try:
+        return _parse(uid, raw)
+    except Exception as err:
+        _LOGGER.warning("Mail %d could not be read (%s); using its headers only", uid, _kind(err))
+    try:
+        return _parse(uid, _headers_only(raw))
+    except Exception as err:
+        _LOGGER.warning("Headers of mail %d could not be read either (%s)", uid, _kind(err))
+    return IncomingMail(uid=uid)
+
+
+def _kind(err: BaseException) -> str:
+    return type(err).__name__
+
+
+def _headers_only(raw: bytes) -> bytes:
+    for separator in (b"\r\n\r\n", b"\n\n"):
+        head, found, _body = raw.partition(separator)
+        if found:
+            return head + separator
+    return raw
+
+
+def _parse(uid: int, raw: bytes) -> IncomingMail:
     message = email.message_from_bytes(raw, policy=email.policy.default)
     sender = ""
     addresses = getaddresses([str(message.get("From", ""))])
@@ -147,7 +231,7 @@ def _text(message: Message) -> str:
             continue
         try:
             text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
-        except LookupError:
+        except (LookupError, ValueError):
             text = payload.decode("utf-8", errors="replace")
         (html if ctype == "text/html" else plain).append(text)
     if not plain and html:

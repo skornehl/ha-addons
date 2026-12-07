@@ -113,6 +113,26 @@ def test_ssl_ports_default() -> None:
     assert config.from_mapping(raw).smtp.port == 465  # type: ignore[union-attr]
 
 
+def test_the_other_modes_standard_port_is_swapped() -> None:
+    cfg = config.from_mapping(options(smtp_security="ssl", imap_security="starttls"))
+    assert cfg.smtp is not None and cfg.smtp.port == 465
+    assert cfg.imap is not None and cfg.imap.port == 143
+    assert any("smtp_port 587" in w for w in cfg.warnings)
+    custom = config.from_mapping(options(smtp_security="ssl", smtp_port=2465))
+    assert custom.smtp is not None and custom.smtp.port == 2465
+
+
+def test_redact_hides_your_address_and_logins() -> None:
+    cfg = config.from_mapping(options(smtp_username="max.login@example.org"))
+    text = cfg.redact(
+        f"553 <{EMAIL.upper()}>: rejected for MAX.LOGIN@example.org ({NAME}); "
+        "datenschutz@acme.example unknown"
+    )
+    assert EMAIL.lower() not in text.lower() and "max.login" not in text.lower()
+    assert NAME not in text
+    assert "datenschutz@acme.example" in text  # the broker's address stays
+
+
 def test_load_from_file(tmp_path: Path) -> None:
     path = tmp_path / "options.json"
     path.write_text(json.dumps(options()))
