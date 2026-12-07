@@ -31,8 +31,11 @@ def test_first_send(rig: Rig) -> None:
     # 12 traders by e-mail x 2 (3 of them also credit agencies: access + objection)
     # + 4 pure credit agencies x 1 access
     assert len(due) == 28
+    changes_before = rig.reporter.changes
     assert rig.tracker.send_due() == 28
     assert len(rig.sender.sent) == 28
+    # the counts reach Home Assistant after every mail, not only at the end
+    assert rig.reporter.changes - changes_before == 28
     assert rig.slept == [20] * 27
     requests = rig.store.all()
     assert {r.status for r in requests} == {"sent"}

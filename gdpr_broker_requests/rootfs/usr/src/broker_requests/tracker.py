@@ -497,9 +497,12 @@ class Tracker:
                 self._recipient_failed(*item)
             refused = []
             sent += 1
+            # Publish after every mail: a first run sends ~28 mails 20 s apart, and the
+            # counts in Home Assistant would otherwise stay at 0 for about ten minutes.
+            self._reporter.changed()
         for item in refused:
             self._recipient_failed(*item)
-        if sent:
+        if sent and refused:
             self._reporter.changed()
         return sent
 
