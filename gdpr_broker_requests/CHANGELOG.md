@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.1.0
+
+- First version: GDPR requests by e-mail to the Datenanfragen.de packs "address-brokers" (erasure and objection to direct marketing) and "credit-agencies" (access), plus your own brokers.
+- Bundled Datenanfragen.de snapshot `19bf3b5` (2026-11-29) with the German templates; "Update broker list" fetches newer company records.
+- SMTP sending, IMAP reply matching by reference, keyword guess of the answer (done, needs ID/action, reply).
+- Deadline of one month with a reminder, overdue status with an admonition draft, "Send admonition" button, complaint draft, re-send cycle (default 6 months).
+- MQTT sensors (open, overdue, needing action, done, next deadline, mode), events `gdpr_broker_requests_*`, notifications, status page in the sidebar.
+- `dry_run` mode (default) that only shows the mails.

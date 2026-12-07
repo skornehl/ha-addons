@@ -1,0 +1,247 @@
+"""Which requests go to which broker, and the German letters for them.
+
+Subjects follow Datenanfragen.de; every subject and body carries the
+reference ("Mein Zeichen") that replies are matched by.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date, datetime
+from email.message import EmailMessage
+from email.utils import format_datetime, formataddr, make_msgid
+
+from . import template
+from .config import Identity
+from .directory import PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES, Broker
+
+KIND_TEMPLATES = {
+    "erasure": "erasure-default",
+    "objection": "objection-default",
+    "access": "access-default",
+}
+KIND_ARTICLES = {"erasure": "17", "objection": "21 Abs. 2", "access": "15"}
+KIND_SUBJECTS = {
+    "erasure": "Antrag auf Löschung personenbezogener Daten gemäß Art. 17 DSGVO",
+    "objection": "Werbewiderspruch gemäß Art. 21 Abs. 2 DSGVO",
+    "access": "Anfrage bzgl. Auskunft gemäß Art. 15 DSGVO",
+}
+KIND_LABELS = {"erasure": "Erasure", "objection": "Objection", "access": "Access"}
+ADMONITION_SUBJECT = "Mahnung: Anfrage nach Art. {article} DSGVO"
+COMPLAINT_SUBJECT = "Beschwerde nach Art. 77 DSGVO gegen {recipient}"
+NO_ANSWER = (
+    "Leider erhielt ich bisher keine Antwort von Ihnen. Damit ist die Frist von einem Monat "
+    "nach Art. 12 Abs. 3 S. 1 DSGVO überschritten."
+)
+NO_FINAL_ANSWER = (
+    "Bis heute haben Sie meine Anfrage nicht abschließend beantwortet. Damit ist die Frist "
+    "von einem Monat nach Art. 12 Abs. 3 S. 1 DSGVO überschritten."
+)
+PREVIOUS_ADDRESSES_LABEL = "Frühere Adressen"
+
+REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+REFERENCE_RE = re.compile(r"\b20\d\d-[A-HJ-NP-Z2-9]{8}\b")
+
+
+@dataclass(frozen=True)
+class Letter:
+    kind: str
+    to: str | None
+    subject: str
+    body: str
+    reference: str
+    missing: tuple[str, ...] = ()
+
+
+def plan(broker: Broker) -> tuple[str, ...]:
+    """Requests for one broker.
+
+    Address traders get an erasure request and an objection to direct marketing.
+    Credit agencies get an access request only: valid credit entries cannot be
+    erased. A broker in both packs gets access and the objection.
+    """
+    if broker.source == "custom":
+        return broker.requests
+    kinds: list[str] = []
+    if PACK_CREDIT_AGENCIES in broker.packs:
+        kinds.append("access")
+    if PACK_ADDRESS_BROKERS in broker.packs:
+        if PACK_CREDIT_AGENCIES not in broker.packs:
+            kinds.append("erasure")
+        kinds.append("objection")
+    return tuple(kinds)
+
+
+def new_reference(today: date) -> str:
+    return f"{today.year}-" + "".join(secrets.choice(REFERENCE_ALPHABET) for _ in range(8))
+
+
+def german_date(day: date) -> str:
+    return day.strftime("%d.%m.%Y")
+
+
+def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
+    """The identification block, limited to what the broker's record asks for.
+
+    Previous addresses go to address traders and to companies whose record asks
+    for them; the birth date only to companies whose record asks for it.
+    """
+    lines: list[str] = []
+    missing: list[str] = []
+    had_address = had_previous = False
+    for element in broker.elements:
+        desc = element.desc or element.type
+        if element.type == "name":
+            lines.append(f"{desc}: {identity.name}")
+        elif element.type == "address" and not had_address and not element.optional:
+            lines.append(f"{desc}: {identity.address}")
+            had_address = True
+        elif element.type == "address":
+            if identity.previous_addresses:
+                lines.append(f"{desc}: " + "; ".join(identity.previous_addresses))
+                had_previous = True
+        elif element.type == "birthdate":
+            if identity.birth_date is not None:
+                lines.append(f"{desc}: {german_date(identity.birth_date)}")
+            elif not element.optional:
+                missing.append(desc)
+        elif element.type == "email":
+            lines.append(f"{desc}: {identity.email}")
+        elif not element.optional:
+            missing.append(desc)
+    if (
+        (PACK_ADDRESS_BROKERS in broker.packs or broker.source == "custom")
+        and identity.previous_addresses
+        and not had_previous
+    ):
+        lines.append(f"{PREVIOUS_ADDRESSES_LABEL}: " + "; ".join(identity.previous_addresses))
+    return "\n".join(lines) + ("\n" if lines else ""), tuple(missing)
+
+
+def _frame(reference: str, today: date, text: str, identity: Identity) -> str:
+    return f"Mein Zeichen: {reference}\nDatum: {german_date(today)}\n\n{text}{identity.name}\n"
+
+
+def request_letter(
+    templates: Mapping[str, str],
+    broker: Broker,
+    identity: Identity,
+    *,
+    kind: str,
+    reference: str,
+    today: date,
+) -> Letter:
+    data, missing = id_data(broker, identity)
+    flags = {
+        "erase_all": True,
+        "erase_some": False,
+        "include_objection": False,
+        "data_portability": False,
+        "runs": bool(broker.runs),
+        "has_fields": bool(data),
+    }
+    variables = {"id_data": data, "runs_list": ", ".join(broker.runs)}
+    text = template.render(templates[KIND_TEMPLATES[kind]], flags, variables)
+    return Letter(
+        kind=kind,
+        to=broker.email,
+        subject=f"{KIND_SUBJECTS[kind]} (Mein Zeichen: {reference})",
+        body=_frame(reference, today, text, identity),
+        reference=reference,
+        missing=missing,
+    )
+
+
+def admonition_letter(
+    templates: Mapping[str, str],
+    broker: Broker,
+    identity: Identity,
+    *,
+    kind: str,
+    reference: str,
+    sent: date,
+    replied: bool,
+    today: date,
+) -> Letter:
+    article = KIND_ARTICLES[kind]
+    text = template.render(
+        templates["admonition"],
+        variables={"request_date": german_date(sent), "request_article": article},
+        free_text={"Beschreibung des Problems": NO_FINAL_ANSWER if replied else NO_ANSWER},
+    )
+    return Letter(
+        kind="admonition",
+        to=broker.email,
+        subject=f"{ADMONITION_SUBJECT.format(article=article)} (Mein Zeichen: {reference})",
+        body=_frame(reference, today, text, identity),
+        reference=reference,
+    )
+
+
+def complaint_draft(
+    templates: Mapping[str, str],
+    broker: Broker,
+    identity: Identity,
+    *,
+    kind: str,
+    reference: str,
+    sent: date,
+    admonished: date | None,
+    admonition_deadline: date | None,
+    today: date,
+) -> Letter:
+    """Complaint to a supervisory authority. Only a draft: the app never sends it."""
+    article = KIND_ARTICLES[kind]
+    recipient = broker.name
+    if broker.postal_address:
+        recipient += "\n" + broker.postal_address
+    if broker.email:
+        recipient += f"\nE-Mail: {broker.email}"
+    story = (
+        f"Der Verantwortliche hat meine Anfrage vom {german_date(sent)} (Mein Zeichen: "
+        f"{reference}) nicht innerhalb der Frist nach Art. 12 Abs. 3 DSGVO beantwortet."
+    )
+    if admonished is not None:
+        story += f" Am {german_date(admonished)} habe ich ihn gemahnt"
+        if admonition_deadline is not None:
+            story += f" und eine Frist bis zum {german_date(admonition_deadline)} gesetzt"
+        story += ", ohne dass er meine Anfrage erfüllt hat."
+    story += " Die Anfrage und die weitere Korrespondenz füge ich bei"
+    text = template.render(
+        templates["complaint"],
+        variables={
+            "request_date": german_date(sent),
+            "request_article": article,
+            "request_recipient_address": recipient,
+        },
+        free_text={
+            "Beschreibung der Verstöße": story,
+            "Angabe von Kontaktmöglichkeit": f"per E-Mail unter {identity.email}",
+        },
+    )
+    return Letter(
+        kind="complaint",
+        to=None,
+        subject=COMPLAINT_SUBJECT.format(recipient=broker.name),
+        body=_frame(reference, today, text, identity),
+        reference=reference,
+    )
+
+
+def to_message(
+    letter: Letter, identity: Identity, from_address: str, now: datetime
+) -> EmailMessage:
+    if not letter.to:
+        raise ValueError("letter has no recipient")
+    domain = from_address.rsplit("@", 1)[-1]
+    message = EmailMessage()
+    message["From"] = formataddr((identity.name, from_address))
+    message["To"] = letter.to
+    message["Subject"] = letter.subject
+    message["Date"] = format_datetime(now)
+    message["Message-ID"] = make_msgid(idstring=letter.reference, domain=domain)
+    message.set_content(letter.body, charset="utf-8")
+    return message

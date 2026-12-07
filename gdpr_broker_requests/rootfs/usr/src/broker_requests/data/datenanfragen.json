@@ -1,0 +1,414 @@
+{
+ "companies": {
+  "abis": {
+   "address": "Lyoner Str. 20\n60528 Frankfurt am Main\nDeutschland",
+   "email": "datenschutz@abis-online.de",
+   "name": "ABIS GmbH",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "slug": "abis",
+   "suggested-transport-medium": "email"
+  },
+  "acxiom": {
+   "address": "Speicherstraße 57-59\n60327 Frankfurt am Main\nDeutschland",
+   "email": "datenschutz@acxiom.com",
+   "name": "Acxiom Deutschland GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "slug": "acxiom",
+   "suggested-transport-medium": "email",
+   "web": "http://www.acxiom.de/"
+  },
+  "adpublisher": {
+   "address": "Industriering 3\n9491 Ruggell\nLiechtenstein",
+   "email": "datenschutz@adpublisher.com",
+   "name": "adpublisher AG",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "slug": "adpublisher",
+   "suggested-transport-medium": "email",
+   "web": "https://www.adpublisher.com"
+  },
+  "az-direct": {
+   "address": "Carl-Bertelsmann-Straße 161S\n33311 Gütersloh\nDeutschland",
+   "email": "datenschutz@az-direct.com",
+   "name": "AZ Direct GmbH",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "optional": false,
+     "type": "address"
+    },
+    {
+     "desc": "Voranschriften der letzten zwei Jahre",
+     "optional": true,
+     "type": "address"
+    }
+   ],
+   "slug": "az-direct",
+   "suggested-transport-medium": "email",
+   "web": "https://www.az-direct.com"
+  },
+  "crifbuergel": {
+   "address": "Leopoldstraße 244\n80807 München\nDeutschland",
+   "email": "datenschutz.de@crif.com",
+   "name": "CRIF GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "runs": [
+    "HYBRIGHT",
+    "KYC MORE",
+    "CRIF Bürgel (ehem.)",
+    "Deltavista (ehem.)"
+   ],
+   "slug": "crifbuergel",
+   "suggested-transport-medium": "email",
+   "web": "https://www.crif.de"
+  },
+  "deutsche-post-adress": {
+   "address": "Am Anger 33\n33332 Gütersloh\nDeutschland",
+   "email": "datenschutz@postadress.de",
+   "name": "Deutsche Post Adress GmbH & Co. KG",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "slug": "deutsche-post-adress",
+   "suggested-transport-medium": "email",
+   "web": "https://www.deutschepost.de/de/p/postadress.html"
+  },
+  "deutsche-post-direkt": {
+   "address": "Junkersring 57\n53844 Troisdorf\nDeutschland",
+   "email": "datenschutz@postdirekt.de",
+   "name": "Deutsche Post Direkt GmbH",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "slug": "deutsche-post-direkt",
+   "suggested-transport-medium": "email",
+   "web": "https://service.postdirekt.de/portal/"
+  },
+  "egentic": {
+   "address": "Am Unisys-Park 1\n65843 Sulzbach/Ts\nDeutschland",
+   "email": "info@egentic.com",
+   "name": "eGENTIC GmbH",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "optional": false,
+     "type": "address"
+    }
+   ],
+   "runs": [
+    "PLANET49 GmbH (ehem.)"
+   ],
+   "slug": "egentic",
+   "web": "https://www.egentic.com"
+  },
+  "europro": {
+   "address": "Lindenhof 1 – 3\n61279 Grävenwiesbach\nDeutschland",
+   "email": "datenschutz@europro.de",
+   "name": "EURO-PRO Ges. für Data Processing mbH",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "optional": false,
+     "type": "address"
+    }
+   ],
+   "slug": "europro",
+   "suggested-transport-medium": "email",
+   "web": "https://www.europro.de/"
+  },
+  "ihd-kredit": {
+   "address": "Augustinusstraße 9 d\n50226 Frechen\nDeutschland",
+   "email": "datenschutz@ihd.de",
+   "name": "IHD Gesellschaft für Kredit- und Forderungsmanagement mbH",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "slug": "ihd-kredit",
+   "suggested-transport-medium": "email",
+   "web": "https://www.ihd.de"
+  },
+  "informa-his": {
+   "address": "Daimlerring 4\n65205 Wiesbaden\nDeutschland",
+   "comments": [
+    "Bitten um Angabe der vorherigen Adressen für die letzten fünf Jahre, um vollständigere Auskunft erteilen zu können."
+   ],
+   "email": "datenschutz@besurance-his.de",
+   "name": "Besurance HIS GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    },
+    {
+     "desc": "Geburtsdatum",
+     "type": "birthdate"
+    },
+    {
+     "desc": "Vorherige Adresse(n)",
+     "optional": true,
+     "type": "address"
+    },
+    {
+     "desc": "Fahrzeugidentifikationsnummer (FIN)",
+     "optional": true,
+     "type": "input"
+    },
+    {
+     "desc": "Kfz-Kennzeichen",
+     "optional": true,
+     "type": "input"
+    }
+   ],
+   "runs": [
+    "Hinweis- und Informationssystem der deutschen Versicherungswirtschaft (HIS)"
+   ],
+   "slug": "informa-his",
+   "suggested-transport-medium": "email",
+   "web": "https://besurance-his.de/"
+  },
+  "infoscore": {
+   "address": "Rheinstraße 99\n76532 Baden-Baden\nDeutschland",
+   "email": "ICD-Datenschutz@experian.com",
+   "name": "infoscore Consumer Data GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    },
+    {
+     "desc": "Geburtsdatum",
+     "type": "birthdate"
+    },
+    {
+     "desc": "Vorherige Adresse",
+     "optional": true,
+     "type": "address"
+    }
+   ],
+   "runs": [
+    "Creditreform Boniversum GmbH (ehem.)"
+   ],
+   "slug": "infoscore",
+   "suggested-transport-medium": "email",
+   "web": "https://www.experian.de/"
+  },
+  "quadress": {
+   "address": "Sophie-Opel-Str. 17\n44803 Bochum\nDeutschland",
+   "email": "dsb.quadress@zb-datenschutz.de",
+   "name": "QUADRESS GmbH",
+   "quality": "verified",
+   "slug": "quadress",
+   "suggested-transport-medium": "email",
+   "web": "http://www.quadress.de/"
+  },
+  "regis24": {
+   "address": "Alte Rhinstr. 16\n12681 Berlin\nDeutschland",
+   "email": "datenschutz@regis24.de",
+   "name": "Regis24 GmbH",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "optional": false,
+     "type": "address"
+    },
+    {
+     "desc": "Geburtsdatum",
+     "optional": false,
+     "type": "birthdate"
+    }
+   ],
+   "slug": "regis24",
+   "suggested-transport-medium": "email",
+   "web": "https://www.regis24.de"
+  },
+  "schober": {
+   "address": "Meisenweg 37\n70771 Leinfelden-Echterdingen\nDeutschland",
+   "email": "datenschutz@capaneo.de",
+   "name": "Capaneo GmbH",
+   "quality": "verified",
+   "runs": [
+    "Schober Information Group Deutschland GmbH (ehem.)"
+   ],
+   "slug": "schober",
+   "suggested-transport-medium": "email",
+   "web": "https://capaneo.de"
+  },
+  "schufa": {
+   "address": "Kormoranweg 5\n65201 Wiesbaden\nDeutschland",
+   "comments": [
+    "Frühere Adresse nur angeben, wenn sie sich in den letzten 12 Monaten geändert hat.",
+    "Entgegen der Angaben im Formular der Schufa ist in aller Regel keine Kopie des Personalausweises oder Reisepasses nötig."
+   ],
+   "email": "datenschutz@schufa.de",
+   "name": "SCHUFA Holding AG",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "slug": "schufa",
+   "suggested-transport-medium": "email",
+   "web": "https://www.schufa.de"
+  },
+  "universum-business": {
+   "address": "Hanauer Landstraße 164\n60314 Frankfurt am Main\nDeutschland",
+   "name": "Ikadis Finance GmbH",
+   "quality": "verified",
+   "slug": "universum-business",
+   "suggested-transport-medium": "letter"
+  }
+ },
+ "fetched": "2026-12-07T10:22:17+00:00",
+ "license": "CC0-1.0",
+ "packs": {
+  "address-brokers": [
+   "abis",
+   "acxiom",
+   "adpublisher",
+   "az-direct",
+   "crifbuergel",
+   "deutsche-post-adress",
+   "deutsche-post-direkt",
+   "egentic",
+   "europro",
+   "quadress",
+   "regis24",
+   "schober",
+   "universum-business"
+  ],
+  "credit-agencies": [
+   "crifbuergel",
+   "europro",
+   "ihd-kredit",
+   "informa-his",
+   "infoscore",
+   "regis24",
+   "schufa"
+  ]
+ },
+ "ref": "19bf3b550709a05e4199e3ab8b6cac59449dd7e8",
+ "ref_date": "2026-11-29T17:20:41Z",
+ "source": "https://github.com/datenanfragen/data",
+ "templates": {
+  "access-default": "Guten Tag,\n\nich bitte hiermit um Auskunft gemäß Art. 15 DSGVO. Bitte bestätigen Sie mir, ob Sie mich betreffende personenbezogene Daten verarbeiten (vgl. Art. 4 Nr. 1 und 2 DSGVO).\n\nFalls dem so sein sollte, stellen Sie mir bitte im Sinne des Art. 15 Abs. 3 DSGVO eine Kopie <italic>sämtlicher</italic> personenbezogener Daten, die Sie zu meiner Person verarbeiten, einschließlich eventueller mich betreffender pseudonymisierter Daten im Sinne des Art. 4 Nr. 5 DSGVO, zur Verfügung. Weiterhin bitte ich Sie in diesem Fall im Sinne des Art. 15 Abs. 1 DSGVO um Auskunft über:\n1. die Verarbeitungszwecke;\n2. die Kategorien personenbezogener Daten, die verarbeitet werden;\n3. die Empfänger oder Kategorien von Empfängern, gegenüber denen die personenbezogenen Daten offengelegt worden sind oder noch offengelegt werden;\n4. falls möglich die geplante Dauer, für die die personenbezogenen Daten gespeichert werden, oder, falls dies nicht möglich ist, die Kriterien für die Festlegung dieser Dauer;\n5. wenn die personenbezogenen Daten nicht bei mir erhoben wurden, alle verfügbaren Informationen über die Herkunft der Daten;\n6. falls zutreffend, das Bestehen einer automatisierten Entscheidungsfindung einschließlich Profiling gemäß Art. 22 Abs. 1 und 4 DSGVO und – sofern gegeben – aussagekräftige Informationen über die involvierte Logik sowie die Tragweite und die angestrebten Auswirkungen einer derartigen Verarbeitung für meine Person.\n\nSofern Sie meine personenbezogenen Daten an ein Drittland oder an eine internationale Organisation übermitteln, bitte ich über die geeigneten Garantien gemäß Art. 46 DSGVO im Zusammenhang mit der Übermittlung unterrichtet zu werden.\n[data_portability>\nIch bitte Sie, mir die betreffenden personenbezogenen Daten, die ich Ihnen zur Verfügung gestellt habe, im Sinne des Art. 20 Abs. 1 DSGVO in einem strukturierten, gängigen und maschinenlesbaren Format zu übermitteln.\n]\nMeine Anfrage schließt explizit auch [runs>die folgenden sowie ]sämtliche weiteren Angebote und Unternehmen ein, für die Sie Verantwortlicher im Sinne des Art. 4 Nr. 7 DSGVO sind[runs>: {runs_list}].\n\nDie Auskunft ist nach Art. 12 Abs. 3 DSGVO unverzüglich, in jedem Fall aber innerhalb eines Monats nach Eingang der Anfrage zu erteilen. Sie hat nach Art. 15 Abs. 3 DSGVO kostenlos zu erfolgen.\n[has_fields>\nZur Identifikation meiner Person habe ich folgende Daten beigefügt:\n{id_data}]\nSollten Sie meiner Anfrage nicht innerhalb der genannten Frist nachkommen, behalte ich mir vor rechtliche Schritte gegen Sie einzuleiten und Beschwerde bei der zuständigen Datenschutzaufsichtsbehörde einzureichen.\n\nSchon im Voraus vielen Dank für Ihre Mühe.\n\nMit freundlichen Grüßen\n",
+  "admonition": "Guten Tag,\n\nam {request_date} hatte ich bei Ihnen eine Anfrage nach Art. {request_article} DSGVO gestellt.\n{Beschreibung des Problems, z. B.: Leider erhielt ich bisher keine Antwort von Ihnen. Damit ist die Frist von einem Monat nach Art. 12 Abs. 3 S. 1 DSGVO überschritten.}\n\nIch wende mich daher hiermit erneut an Sie und bitte Sie, meine Anfrage innerhalb von zwei Wochen ab Eintreffen dieser Mahnung zufriedenstellend zu beantworten, andernfalls behalte ich mir vor rechtliche Schritte gegen Sie einzuleiten und Beschwerde bei der zuständigen Datenschutzaufsichtsbehörde einzureichen.\n\nVielen Dank.\n\nMit freundlichen Grüßen\n",
+  "complaint": "Guten Tag,\n\nhiermit möchte ich Beschwerde nach Art. 77 DSGVO einreichen. Am {request_date} hatte ich mich mit einer Anfrage nach Art. {request_article} DSGVO an folgenden Verantwortlichen gewandt:\n{request_recipient_address}\n\n{Beschreibung der Verstöße des Verantwortlichen und der unternommenen Schritte (z. B. Mahnungen, gesetzte Fristen oder weitere Korrespondenz; für solche auch Belege anfügen)}. \n\nDaher wende ich mich nun mit dieser Beschwerde an Sie. Ich möchte Sie bitten das Verfahren zu prüfen und den Verantwortlichen zur Erfüllung der Anfrage zu bewegen.\n\nSollten Sie weitere Informationen von mir benötigen, wenden Sie sich gerne an mich. Sie erreichen mich {Angabe von Kontaktmöglichkeit, z. B. E-Mail-Adresse, Postanschrift, Telefonnummer o. Ä.}. [optional: Ich möchte Sie bitten, diese Informationen Dritten vorzuenthalten, damit meine Anonymität gewahrt bleibt.]\nIch bedanke mich bereits im Voraus für Ihre Unterstützung.\n\nMit freundlichen Grüßen\n",
+  "erasure-default": "Guten Tag,\n\nich stelle hiermit Antrag auf unverzügliche Löschung mich betreffender personenbezogener Daten gemäß Art. 17 Abs. 1 DSGVO.\n\n[erase_all>Bitte löschen Sie sämtliche mich betreffenden personenbezogenen Daten nach der Definition des Art. 4 Nr. 1 DSGVO.][erase_some>Bitte löschen Sie die folgenden mich betreffenden personenbezogenen Daten:\n{erasure_data}]\n\nSollte ich eine Einwilligung zur Verarbeitung meiner Daten erteilt haben, widerrufe ich diese hiermit für den gesamten Prozess der Datenverarbeitung.[include_objection>\nWeiterhin lege ich im Sinne des Art. 21 Abs. 1 DSGVO Widerspruch gegen die Verarbeitung mich betreffender personenbezogener Daten ein, dies gilt auch für Profiling. {objection_reason} Ich fordere Sie auf, die Verarbeitung der mich betreffenden Daten gemäß Art. 18 Abs. 1 lit. d DSGVO einzuschränken, solange noch nicht feststeht, ob Ihre berechtigten Gründe gegenüber meinen überwiegen.]\n\nIch bin der Meinung, dass die Voraussetzungen des Art. 17 Abs. 1 DSGVO gegeben sind. Sie können auch keinen Ausnahmetatbestand nach Art. 17 Abs. 3 DSGVO geltend machen, zumal ich keine Person des öffentlichen Lebens bin.\n\nFalls Sie die betroffenen Daten öffentlich gemacht haben sollten, sind Sie nach Art. 17 Abs. 2 DSGVO dazu verpflichtet, alle angemessenen Maßnahmen zu treffen, um andere Verantwortliche, beispielsweise Suchmaschinenbetreiber, welche die oben aufgeführten personenbezogenen Daten verarbeiten, über meinen Antrag auf Löschung aller Links, Kopien oder Replikationen zu informieren. Dies gilt nicht nur für exakte Kopien der betroffenen Daten, sondern auch für solche, aus denen in den betroffenen Daten enthaltene Informationen entnehmbar sind.\n\nSofern Sie die betroffenen personenbezogenen Daten einem oder mehreren Empfängern im Sinne des Art. 4 Nr. 9 DSGVO offengelegt haben, haben Sie meinen Wunsch auf Löschung der genannten personenbezogenen Daten und sämtlicher Verweise darauf nach Art. 19 DSGVO auch allen solchen Empfängern mitzuteilen. Bitte informieren Sie mich weiterhin über diese Empfänger.\n\nSollten Sie die Löschung ablehnen, haben Sie dies mir gegenüber zu begründen.\n\nMeine Anfrage schließt explizit auch [runs>die folgenden sowie ]sämtliche weiteren Angebote und Unternehmen ein, für die Sie Verantwortlicher im Sinne des Art. 4 Nr. 7 DSGVO sind[runs>: {runs_list}].\n\nNach Art. 12 Abs. 3 DSGVO haben Sie mich unverzüglich, spätestens aber innerhalb eines Monats nach Eingang des Antrags, über die vorgenommenen Löschungen zu informieren.\n[has_fields>\nZur Identifikation meiner Person habe ich folgende Daten beigefügt:\n{id_data}]\nSollten Sie meinem Antrag nicht innerhalb der genannten Frist nachkommen, behalte ich mir vor rechtliche Schritte gegen Sie einzuleiten und Beschwerde bei der zuständigen Datenschutzaufsichtsbehörde einzureichen.\n\nSchon im Voraus vielen Dank für Ihre Mühe.\n\nMit freundlichen Grüßen\n",
+  "objection-default": "Guten Tag,\n\nich lege hiermit Widerspruch gegen die Verarbeitung meiner personenbezogenen Daten für Direktwerbung gemäß Art. 21 Abs. 2 DSGVO ein. Der Widerspruch betrifft auch Profiling, soweit es mit Direktwerbung in Verbindung steht.\n\nSollte ich eine Einwilligung zur Verarbeitung meiner Daten für Direktwerbung (bspw. nach Art. 6 Abs. 1 lit. a oder Art. 9 Abs. 2 DSGVO) erteilt haben, widerrufe ich diese hiermit.\n\nBitte teilen Sie mir im Voraus mit, falls mein Widerspruch eine Löschung meines eventuell bei Ihnen vorhandenen Kontos, eine Kündigung eines eventuell mit Ihnen abgeschlossenen Vertrages oder Ähnliches zur Folge haben sollte. Ich werde dann im Einzelfall entscheiden, ob dies durchgeführt werden soll.\n\nMeine Anfrage schließt explizit auch [runs>die folgenden sowie ]sämtliche weiteren Angebote und Unternehmen ein, für die Sie Verantwortlicher im Sinne des Art. 4 Nr. 7 DSGVO sind[runs>: {runs_list}].\n\nNach Art. 12 Abs. 3 DSGVO haben Sie mir meinen Widerspruch unverzüglich, spätestens aber innerhalb eines Monats nach Eingang des Antrags, zu bestätigen.\n\nZur Identifikation meiner Person habe ich folgende Daten beigefügt:\n{id_data}\nSollten Sie meinem Antrag nicht innerhalb der genannten Frist nachkommen, behalte ich mir vor rechtliche Schritte gegen Sie einzuleiten und Beschwerde bei der zuständigen Datenschutzaufsichtsbehörde einzureichen.\n\nSchon im Voraus vielen Dank für Ihre Mühe.\n\nMit freundlichen Grüßen\n"
+ }
+}

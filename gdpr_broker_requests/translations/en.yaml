@@ -1,0 +1,102 @@
+configuration:
+  mode:
+    name: Mode
+    description: >-
+      dry_run only shows the mails on the app's page. send sends them, matches replies
+      and watches the deadlines. Switch to send only after you read the dry run.
+  full_name:
+    name: Full name
+    description: Your name as brokers would have it. Stays in the app; never logged.
+  email:
+    name: E-mail address
+    description: Your address. Brokers answer to it; it is also the sender unless from_address is set.
+  address:
+    name: Current address
+    description: One line, e.g. "Musterstraße 1, 12345 Musterstadt".
+  previous_addresses:
+    name: Previous addresses
+    description: >-
+      Older addresses, one per entry. They go to address traders and to the companies
+      whose record asks for them, so data under an old address is found too.
+  birth_date:
+    name: Birth date
+    description: >-
+      1970-01-31 or 31.01.1970. Only sent to companies whose record asks for it
+      (Regis24, infoscore, Besurance HIS). Optional.
+  address_brokers:
+    name: Address traders
+    description: >-
+      Datenanfragen.de pack "address-brokers" (Acxiom, AZ Direct, Deutsche Post Direkt and
+      others): erasure (Art. 17) and objection to direct marketing (Art. 21(2)).
+  credit_agencies:
+    name: Credit agencies
+    description: >-
+      Datenanfragen.de pack "credit-agencies" (SCHUFA, infoscore, CRIF and others): access
+      (Art. 15) only, because valid credit entries cannot be erased.
+  exclude_brokers:
+    name: Skip brokers
+    description: Slugs to leave out, e.g. schufa. The app's page lists the slugs.
+  custom_brokers:
+    name: Own brokers
+    description: >-
+      More companies: name, email and requests (comma list of erasure, objection,
+      access; default erasure,objection).
+  smtp_host:
+    name: SMTP server
+    description: Outgoing mail server, e.g. smtp.example.org.
+  smtp_port:
+    name: SMTP port
+    description: 587 for STARTTLS, 465 for SSL.
+  smtp_security:
+    name: SMTP security
+    description: starttls, ssl or none.
+  smtp_username:
+    name: SMTP user name
+    description: Login for the outgoing server.
+  smtp_password:
+    name: SMTP password
+    description: Never logged. An app password is best.
+  from_address:
+    name: Sender address
+    description: Optional. Defaults to your e-mail address.
+  imap_host:
+    name: IMAP server
+    description: Incoming mail server for matching replies. Without it, set the status by hand.
+  imap_port:
+    name: IMAP port
+    description: 993 for SSL, 143 for STARTTLS.
+  imap_security:
+    name: IMAP security
+    description: ssl or starttls.
+  imap_username:
+    name: IMAP user name
+    description: Defaults to the SMTP user name.
+  imap_password:
+    name: IMAP password
+    description: Defaults to the SMTP password. Never logged.
+  imap_folder:
+    name: IMAP folder
+    description: Folder the replies arrive in. Read only; nothing is marked or moved.
+  imap_sent_folder:
+    name: Sent folder
+    description: Optional. The app puts a copy of each sent mail there (e.g. Sent).
+  resend_months:
+    name: Re-send after (months)
+    description: >-
+      A request that is done goes out again after this many months, because brokers
+      buy addresses again. 0 turns it off.
+  check_interval_minutes:
+    name: Mailbox check (minutes)
+    description: How often the app looks for replies.
+  send_pause_seconds:
+    name: Pause between mails (seconds)
+    description: Optional, default 20, so the mail server does not see a burst.
+  ha_mqtt_discovery:
+    name: Sensors in Home Assistant
+    description: Create the sensors through the MQTT broker (Mosquitto app).
+  notify_service:
+    name: Notify service
+    description: Optional, e.g. notify.mobile_app_phone, in addition to the notification in Home Assistant.
+  log_level:
+    name: Log level
+    description: How much the app writes to its log.

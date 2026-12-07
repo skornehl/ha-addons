@@ -1,0 +1,285 @@
+"""Entry point.
+
+python3 -m broker_requests                 run the app (reads /data/options.json)
+python3 -m broker_requests preview OPTIONS render the mails of a dry run as text
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import signal
+import sys
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from types import FrameType
+
+from . import __version__, config, directory, letters
+from .config import Config
+from .directory import Broker, Snapshot
+from .ha import BackgroundCaller, HaBridge, HaMqtt, SupervisorApi
+from .mailbox import ImapReader, SmtpSender
+from .store import Store
+from .tracker import Summary, Tracker
+from .web import App, serve
+
+_LOGGER = logging.getLogger("broker_requests")
+_LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
+_DATE_FORMAT = "%H:%M:%S"
+TICK_SECONDS = 60
+PUBLISH_EVERY = timedelta(minutes=15)
+
+
+def setup_logging(level: str = "info") -> None:
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter(_LOG_FORMAT, _DATE_FORMAT))
+    root = logging.getLogger()
+    root.handlers[:] = [handler]
+    root.setLevel(level.upper())
+    logging.getLogger("paho").setLevel(logging.WARNING)
+
+
+def build_brokers(snapshot: Snapshot, cfg: Config) -> list[Broker]:
+    return directory.brokers(
+        snapshot, packs=cfg.packs, exclude=cfg.exclude_brokers, custom=cfg.custom_brokers
+    )
+
+
+def connection_checks(cfg: Config) -> list[str]:
+    """Log in to SMTP and IMAP without sending or reading anything."""
+    problems = []
+    if cfg.smtp is not None:
+        try:
+            SmtpSender(cfg.smtp).test()
+            _LOGGER.info("SMTP login ok (%s)", cfg.smtp.host)
+        except Exception as err:
+            _LOGGER.warning("SMTP login failed: %s", err)
+            problems.append(f"SMTP login failed: {err}")
+    if cfg.imap is not None:
+        try:
+            ImapReader(cfg.imap).test()
+            _LOGGER.info("IMAP login ok (%s, folder %s)", cfg.imap.host, cfg.imap.folder)
+        except Exception as err:
+            _LOGGER.warning("IMAP login failed: %s", err)
+            problems.append(f"IMAP login failed: {err}")
+    return problems
+
+
+def run(cfg: Config) -> int:
+    store = Store()
+    snapshot = directory.load()
+    holder = {"snapshot": snapshot}
+    brokers = build_brokers(snapshot, cfg)
+
+    supervisor = SupervisorApi()
+    caller: BackgroundCaller | None = None
+    if supervisor.available:
+        caller = BackgroundCaller()
+        caller.start()
+    tracker_ref: list[Tracker] = []
+
+    def summary() -> Summary:
+        return tracker_ref[0].summary()
+
+    bridge = HaBridge(
+        summary,
+        cfg.mode,
+        core=supervisor if supervisor.available else None,
+        caller=caller,
+        notify_service=cfg.notify_service,
+    )
+    reader = ImapReader(cfg.imap) if cfg.imap is not None else None
+    tracker = Tracker(
+        cfg,
+        store,
+        brokers,
+        snapshot.templates,
+        sender=SmtpSender(cfg.smtp) if cfg.smtp is not None else None,
+        sent_copy=reader,
+        reporter=bridge,
+    )
+    tracker_ref.append(tracker)
+
+    mqtt_link: HaMqtt | None = None
+    if cfg.ha_mqtt_discovery and supervisor.available:
+        service = supervisor.mqtt_service()
+        if service is not None:
+            mqtt_link = HaMqtt(service, bridge)
+            bridge.attach(mqtt_link)
+            mqtt_link.start()
+
+    wake = threading.Event()
+    stop = threading.Event()
+
+    def update_directory() -> list[str]:
+        new = directory.fetch()
+        directory.save_update(new)
+        old = holder["snapshot"]
+        holder["snapshot"] = directory.load()
+        tracker.set_brokers(build_brokers(holder["snapshot"], cfg))
+        changes = directory.email_changes(old, new)
+        _LOGGER.info("Broker list updated to %s: %s", new.ref[:10], changes or "no e-mail changes")
+        bridge.changed()
+        return changes
+
+    warnings = list(cfg.warnings) + connection_checks(cfg)
+    app = App(
+        tracker=tracker,
+        snapshot=lambda: holder["snapshot"],
+        update_directory=update_directory,
+        wake=wake.set,
+        warnings=tuple(warnings),
+    )
+    server = serve(app)
+
+    def on_signal(signum: int, _frame: FrameType | None) -> None:
+        _LOGGER.info("Stopping (signal %d)", signum)
+        stop.set()
+        wake.set()
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+
+    due = tracker.due()
+    _LOGGER.info(
+        "config ok: mode %s, %d brokers (%d by e-mail), %d requests due, snapshot %s",
+        cfg.mode,
+        len(tracker.brokers),
+        len(tracker.email_brokers()),
+        len(due),
+        snapshot.ref[:10],
+    )
+    for warning in cfg.warnings:
+        _LOGGER.warning("%s", warning)
+    if cfg.dry_run:
+        _LOGGER.info("Dry run: nothing is sent. Open the app page to read the %d mails.", len(due))
+
+    last_check: datetime | None = None
+    last_publish = datetime.now(UTC)
+    while not stop.is_set():
+        now = datetime.now(UTC)
+        try:
+            tracker.check_deadlines()
+            if not cfg.dry_run:
+                tracker.send_due()
+            interval = timedelta(minutes=cfg.check_interval_minutes)
+            if (
+                reader is not None
+                and not cfg.dry_run
+                and (wake.is_set() or last_check is None or now - last_check >= interval)
+            ):
+                last_check = now
+                matched = tracker.check_inbox(reader)
+                _LOGGER.debug("Mailbox checked, %d replies matched", matched)
+            if now - last_publish >= PUBLISH_EVERY:
+                last_publish = now
+                bridge.publish_states()
+        except Exception:
+            _LOGGER.exception("Run failed; trying again in %d s", TICK_SECONDS)
+        wake.clear()
+        wake.wait(TICK_SECONDS)
+
+    server.shutdown()
+    if mqtt_link is not None:
+        mqtt_link.stop()
+    if caller is not None:
+        caller.stop()
+    store.close()
+    return 0
+
+
+def preview(
+    options_path: Path,
+    out: Callable[[str], None] = print,
+    today: date | None = None,
+    with_drafts: bool = True,
+) -> int:
+    """Render every mail a first send would write, plus one admonition and complaint."""
+    cfg = config.load(options_path)
+    snapshot = directory.load_bundled()
+    tracker = Tracker(
+        cfg,
+        Store(":memory:"),
+        build_brokers(snapshot, cfg),
+        snapshot.templates,
+        local_today=(lambda: today) if today else None,
+    )
+    for warning in cfg.warnings:
+        out(f"NOTE: {warning}")
+    due = tracker.due()
+    out(
+        f"Datenanfragen.de snapshot {snapshot.ref[:10]} ({snapshot.ref_date}); "
+        f"{len(due)} mails to {len(tracker.email_brokers())} brokers.\n"
+    )
+    for index, planned in enumerate(due, start=1):
+        letter = tracker.preview(planned)
+        out(f"===== {index}/{len(due)}: {planned.broker.name} ({planned.broker.slug}) =====")
+        out(f"To: {letter.to}")
+        out(f"Subject: {letter.subject}")
+        if letter.missing:
+            out(f"(missing in the options: {', '.join(letter.missing)})")
+        out("")
+        out(letter.body)
+    for broker in tracker.letter_only():
+        out(f"===== letter only, not sent: {broker.name} ({broker.slug}) =====")
+        out((broker.postal_address or "-") + "\n")
+    if with_drafts and due:
+        first = due[0]
+        day = today or date.today()
+        sent = day - timedelta(days=40)
+        reference = f"{day.year}-XXXXXXXX"
+        admonition = letters.admonition_letter(
+            snapshot.templates,
+            first.broker,
+            cfg.identity,
+            kind=first.kind,
+            reference=reference,
+            sent=sent,
+            replied=False,
+            today=day,
+        )
+        out(f"===== example admonition (overdue {first.broker.name}) =====")
+        out(f"To: {admonition.to}\nSubject: {admonition.subject}\n\n{admonition.body}")
+        complaint = letters.complaint_draft(
+            snapshot.templates,
+            first.broker,
+            cfg.identity,
+            kind=first.kind,
+            reference=reference,
+            sent=sent,
+            admonished=day - timedelta(days=16),
+            admonition_deadline=day - timedelta(days=2),
+            today=day,
+        )
+        out("===== example complaint draft (never sent by the app) =====")
+        out(f"Subject: {complaint.subject}\n\n{complaint.body}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="broker_requests")
+    sub = parser.add_subparsers(dest="command")
+    prev = sub.add_parser("preview", help="render the mails of a dry run")
+    prev.add_argument("options", type=Path, help="options JSON (like /data/options.json)")
+    prev.add_argument("--no-drafts", action="store_true", help="skip admonition/complaint")
+    args = parser.parse_args(argv)
+    if args.command == "preview":
+        return preview(args.options, with_drafts=not args.no_drafts)
+
+    setup_logging()
+    _LOGGER.info("GDPR Broker Requests %s", __version__)
+    try:
+        cfg = config.load()
+    except config.ConfigError as err:
+        _LOGGER.error("Invalid options: %s", err)
+        time.sleep(5)  # keep the message readable in the log before s6 restarts
+        return 1
+    setup_logging(cfg.log_level)
+    return run(cfg)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

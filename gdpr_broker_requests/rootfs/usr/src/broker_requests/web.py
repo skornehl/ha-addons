@@ -1,0 +1,448 @@
+"""Status page behind Home Assistant ingress.
+
+Only the Supervisor's ingress proxy may connect. Every form carries a token
+that changes with each app start, so other pages cannot post to it.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import logging
+import secrets
+import threading
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+from . import __version__, letters
+from .directory import Snapshot
+from .store import STATUSES, Request
+from .tracker import Planned, Tracker
+
+_LOGGER = logging.getLogger(__name__)
+
+INGRESS_PROXY = "172.30.32.2"
+PORT = 8099
+STATUS_LABELS = {
+    "sent": "Sent",
+    "reply_received": "Reply received",
+    "action_needed": "Needs ID/action",
+    "overdue": "Overdue",
+    "done": "Done",
+}
+DONE_LABELS = {"erasure": "Deletion confirmed", "objection": "Objection confirmed"}
+KIND_LABELS = {
+    "erasure": "Erasure (Art. 17)",
+    "objection": "Objection to direct marketing (Art. 21(2))",
+    "access": "Access (Art. 15)",
+}
+
+_CSS = """
+:root{color-scheme:light dark;--bg:#fafafa;--fg:#1c1c1c;--muted:#666;--card:#fff;--line:#ddd;
+--accent:#03a9f4;--ok:#2e7d32;--warn:#ef6c00;--bad:#c62828;--info:#1565c0}
+@media(prefers-color-scheme:dark){:root{--bg:#111;--fg:#e1e1e1;--muted:#9a9a9a;--card:#1c1c1c;
+--line:#333}}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);
+color:var(--fg);margin:0;padding:16px;line-height:1.45}
+main{max-width:1100px;margin:auto}h1{font-size:1.5rem;margin:0 0 4px}
+h2{font-size:1.15rem;margin:28px 0 8px}.muted{color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px;
+margin:12px 0}
+.banner{border-left:4px solid var(--warn)}.flash{border-left:4px solid var(--info)}
+.counts{display:flex;gap:12px;flex-wrap:wrap}.count{flex:1;min-width:130px}
+.count b{display:block;font-size:1.6rem}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.badge{display:inline-block;border-radius:999px;padding:1px 9px;font-size:.8rem;color:#fff;
+white-space:nowrap}
+.s-sent{background:var(--info)}.s-reply_received{background:#6a1b9a}
+.s-action_needed{background:var(--warn)}.s-overdue{background:var(--bad)}
+.s-done{background:var(--ok)}
+pre{white-space:pre-wrap;word-wrap:break-word;background:var(--bg);border:1px solid var(--line);
+border-radius:8px;padding:10px;font-size:.85rem}
+details{margin:6px 0}summary{cursor:pointer}
+button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 12px;
+cursor:pointer;font:inherit}
+select,input[type=text]{font:inherit;padding:4px;border-radius:6px;border:1px solid var(--line);
+background:var(--card);color:var(--fg)}
+a{color:var(--accent)}form.inline{display:inline}
+"""
+
+
+@dataclass
+class App:
+    """What the page shows and the actions it can trigger."""
+
+    tracker: Tracker
+    snapshot: Callable[[], Snapshot]
+    update_directory: Callable[[], list[str]]
+    wake: Callable[[], None] = lambda: None
+    warnings: tuple[str, ...] = ()
+    token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    flash: list[str] = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def pop_flash(self) -> list[str]:
+        with self.lock:
+            messages, self.flash = self.flash, []
+        return messages
+
+    def add_flash(self, message: str) -> None:
+        with self.lock:
+            self.flash.append(message)
+
+
+def _e(value: object) -> str:
+    return html.escape("" if value is None else str(value))
+
+
+def _status_badge(request: Request) -> str:
+    label = STATUS_LABELS.get(request.status, request.status)
+    if request.status == "done":
+        label = DONE_LABELS.get(request.kind, "Answered")
+    return f'<span class="badge s-{_e(request.status)}">{_e(label)}</span>'
+
+
+def _page(title: str, body: str) -> str:
+    return (
+        "<!DOCTYPE html><html lang=en><head><meta charset=utf-8>"
+        '<meta name=viewport content="width=device-width,initial-scale=1">'
+        f"<title>{_e(title)}</title><style>{_CSS}</style></head><body><main>{body}"
+        f"<p class=muted>GDPR Broker Requests {_e(__version__)}</p></main></body></html>"
+    )
+
+
+def _letter_block(letter: letters.Letter, open_: bool = False) -> str:
+    missing = ""
+    if letter.missing:
+        missing = (
+            "<p class=muted>Missing in the options, the broker may ask for it: "
+            + _e(", ".join(letter.missing))
+            + "</p>"
+        )
+    return (
+        f"<details{' open' if open_ else ''}><summary><b>To:</b> {_e(letter.to or '-')} · "
+        f"<b>Subject:</b> {_e(letter.subject)}</summary>{missing}<pre>{_e(letter.body)}</pre>"
+        "</details>"
+    )
+
+
+def render_index(app: App, base: str) -> str:
+    tracker = app.tracker
+    cfg = tracker.cfg
+    snap = app.snapshot()
+    summary = tracker.summary()
+    parts = ["<h1>GDPR Broker Requests</h1>"]
+    parts.append(
+        "<p class=muted>Requests to data brokers under the GDPR, by e-mail. Broker list: "
+        '<a href="https://www.datenanfragen.de" target=_blank rel=noopener>Datenanfragen.de</a>'
+        " (CC0).</p>"
+    )
+    for message in app.pop_flash():
+        parts.append(f'<div class="card flash">{_e(message)}</div>')
+    if cfg.dry_run:
+        parts.append(
+            '<div class="card banner"><b>Dry run.</b> Nothing is sent. Read the mails below; '
+            "when they are right, set <code>mode</code> to <code>send</code> in the app options."
+            "</div>"
+        )
+    for warning in app.warnings:
+        parts.append(f'<div class="card banner">{_e(warning)}</div>')
+
+    parts.append("<div class=counts>")
+    for label, value in (
+        ("Open", summary.open),
+        ("Overdue", summary.overdue),
+        ("Needs ID/action", summary.action_needed),
+        ("Done", summary.done),
+        (
+            "Next deadline",
+            summary.next_deadline.strftime("%d.%m.%Y") if summary.next_deadline else "-",
+        ),
+    ):
+        parts.append(
+            f'<div class="card count"><span class=muted>{_e(label)}</span><b>{_e(value)}</b></div>'
+        )
+    parts.append("</div>")
+
+    due = tracker.due()
+    if due:
+        title = "Mails a send would write" if cfg.dry_run else "Due, sent at the next run"
+        parts.append(f"<h2>{_e(title)} ({len(due)})</h2>")
+        parts.append(_due_list(tracker, due))
+
+    requests = tracker.store.all()
+    parts.append(f"<h2>Requests ({len(requests)})</h2>")
+    if requests:
+        parts.append(_request_table(requests, base))
+    else:
+        parts.append("<p class=muted>No request sent yet.</p>")
+
+    letter_only = tracker.letter_only()
+    if letter_only:
+        parts.append("<h2>Only by letter</h2><p class=muted>The app does not write to these.</p>")
+        for broker in letter_only:
+            parts.append(
+                f"<div class=card><b>{_e(broker.name)}</b><pre>{_e(broker.postal_address or '-')}"
+                "</pre></div>"
+            )
+
+    parts.append("<h2>Broker list</h2><div class=card>")
+    parts.append(
+        f"<p>Datenanfragen.de snapshot <code>{_e(snap.ref[:10])}</code> from {_e(snap.ref_date)}"
+        f"{' (updated ' + _e(snap.fetched) + ')' if snap.fetched else ''}; "
+        f"{len(tracker.brokers)} brokers, {len(tracker.email_brokers())} by e-mail.</p>"
+    )
+    parts.append(_action_form(app, base, "update", "Update broker list"))
+    if cfg.imap is not None:
+        parts.append(" " + _action_form(app, base, "check", "Check mailbox now"))
+    parts.append("</div>")
+    return _page("GDPR Broker Requests", "".join(parts))
+
+
+def _due_list(tracker: Tracker, due: list[Planned]) -> str:
+    out = []
+    for planned in due:
+        letter = tracker.preview(planned)
+        cycle = f" (cycle {planned.cycle})" if planned.cycle > 1 else ""
+        out.append(
+            f"<div class=card><b>{_e(planned.broker.name)}</b> · "
+            f"{_e(KIND_LABELS[planned.kind])}{_e(cycle)}{_letter_block(letter)}</div>"
+        )
+    return "".join(out)
+
+
+def _request_table(requests: list[Request], base: str) -> str:
+    rows = [
+        "<table><tr><th>Broker</th><th>Request</th><th>Status</th><th>Sent</th>"
+        "<th>Deadline</th><th>Reference</th><th>Note</th></tr>"
+    ]
+    for r in requests:
+        rows.append(
+            f"<tr><td>{_e(r.broker_name)}</td><td>{_e(KIND_LABELS.get(r.kind, r.kind))}"
+            f"{' · cycle ' + str(r.cycle) if r.cycle > 1 else ''}</td>"
+            f"<td>{_status_badge(r)}</td><td>{_e(r.sent_date.strftime('%d.%m.%Y'))}</td>"
+            f"<td>{_e(r.deadline_date.strftime('%d.%m.%Y'))}</td>"
+            f'<td><a href="{_e(base)}/?ref={_e(urllib.parse.quote(r.reference))}">'
+            f"{_e(r.reference)}</a></td><td>{_e(r.status_note or '')}</td></tr>"
+        )
+    rows.append("</table>")
+    return "".join(rows)
+
+
+def _action_form(
+    app: App, base: str, action: str, label: str, confirm: str | None = None, **fields: str
+) -> str:
+    hidden = "".join(
+        f'<input type=hidden name="{_e(k)}" value="{_e(v)}">' for k, v in fields.items()
+    )
+    ask = f' onsubmit="return confirm({_e(json.dumps(confirm))})"' if confirm else ""
+    return (
+        f'<form class=inline method=post action="{_e(base)}/action"{ask}>'
+        f'<input type=hidden name=token value="{_e(app.token)}">'
+        f'<input type=hidden name=action value="{_e(action)}">{hidden}'
+        f"<button>{_e(label)}</button></form>"
+    )
+
+
+def render_request(app: App, base: str, reference: str) -> str | None:
+    tracker = app.tracker
+    request = tracker.store.by_reference(reference)
+    if request is None:
+        return None
+    parts = [f'<p><a href="{_e(base)}/">← All requests</a></p>']
+    for message in app.pop_flash():
+        parts.append(f'<div class="card flash">{_e(message)}</div>')
+    parts.append(
+        f"<h1>{_e(request.broker_name)}</h1><p>{_e(KIND_LABELS.get(request.kind, request.kind))}"
+        f" · {_status_badge(request)} · reference <code>{_e(request.reference)}</code> · "
+        f"to {_e(request.recipient)}</p>"
+        f"<p>Sent {_e(request.sent_date.strftime('%d.%m.%Y'))}, deadline "
+        f"{_e(request.deadline_date.strftime('%d.%m.%Y'))}"
+        f"{', cycle ' + str(request.cycle) if request.cycle > 1 else ''}."
+        f"{' ' + _e(request.status_note) if request.status_note else ''}</p>"
+    )
+
+    options = "".join(
+        f'<option value="{s}"{" selected" if s == request.status else ""}>'
+        f"{_e(STATUS_LABELS[s])}</option>"
+        for s in STATUSES
+    )
+    parts.append(
+        f'<div class=card><form method=post action="{_e(base)}/action">'
+        f'<input type=hidden name=token value="{_e(app.token)}">'
+        "<input type=hidden name=action value=status>"
+        f'<input type=hidden name=ref value="{_e(request.reference)}">'
+        f"Set status <select name=status>{options}</select> "
+        '<input type=text name=note size=40 placeholder="Note (optional)"> '
+        "<button>Save</button></form></div>"
+    )
+
+    if request.status == "overdue" and request.admonition_text:
+        parts.append("<h2>Admonition</h2><div class=card>")
+        if request.admonition_sent_at:
+            deadline = request.admonition_deadline_date
+            parts.append(
+                f"<p>Sent {_e(request.admonition_sent_at[:10])}; answer due by "
+                f"{_e(deadline.strftime('%d.%m.%Y') if deadline else '-')}.</p>"
+            )
+        else:
+            parts.append(_letter_block(tracker.admonition(request), open_=True))
+            if tracker.cfg.dry_run:
+                parts.append("<p class=muted>Dry run: the app does not send it.</p>")
+            else:
+                parts.append(
+                    _action_form(
+                        app,
+                        base,
+                        "admonition",
+                        "Send admonition",
+                        confirm=f"Send the admonition to {request.recipient} now?",
+                        ref=request.reference,
+                    )
+                )
+        parts.append("</div>")
+        if request.admonition_sent_at:
+            parts.append(
+                "<h2>Complaint draft</h2><div class=card><p class=muted>For the data protection "
+                "authority (the one for the company's seat or for where you live). The app never "
+                "sends it.</p>" + _letter_block(tracker.complaint(request)) + "</div>"
+            )
+
+    parts.append("<h2>Messages</h2>")
+    for mail in tracker.store.messages(request.id):
+        who = "Sent" if mail.direction == "out" else f"From {mail.sender or '?'}"
+        parts.append(
+            f"<div class=card><details><summary><b>{_e(who)}</b> · {_e(mail.at[:16])} · "
+            f"{_e(mail.subject or '')} <span class=muted>{_e(mail.classification or '')}"
+            f"</span></summary><pre>{_e(mail.body or '')}</pre></details></div>"
+        )
+    return _page(f"{request.broker_name} · GDPR request", "".join(parts))
+
+
+def handle_action(app: App, form: dict[str, str]) -> str:
+    """Run a posted action. Returns the reference to show next ('' for the overview)."""
+    action = form.get("action", "")
+    reference = form.get("ref", "")
+    tracker = app.tracker
+    if action == "status":
+        status = form.get("status", "")
+        note = form.get("note", "").strip() or None
+        tracker.set_status(reference, status, note)
+        app.add_flash(f"Status set to {STATUS_LABELS.get(status, status)}.")
+        return reference
+    if action == "admonition":
+        tracker.send_admonition(reference)
+        app.add_flash("Admonition sent.")
+        return reference
+    if action == "update":
+        changes = app.update_directory()
+        app.add_flash(
+            "Broker list updated. "
+            + ("E-mail changes: " + "; ".join(changes) if changes else "No e-mail changes.")
+        )
+        return ""
+    if action == "check":
+        app.wake()
+        app.add_flash("Mailbox check started; reload in a minute.")
+        return ""
+    raise ValueError(f"unknown action {action!r}")
+
+
+def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "gdpr-broker-requests"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            _LOGGER.debug("web: " + format, *args)
+
+        def _base(self) -> str:
+            return self.headers.get("X-Ingress-Path", "").rstrip("/")
+
+        def _allowed(self) -> bool:
+            if self.client_address[0] in allowed:
+                return True
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return False
+
+        def _send_html(self, body: str, status: HTTPStatus = HTTPStatus.OK) -> None:
+            data = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            if not self._allowed():
+                return
+            parsed = urllib.parse.urlsplit(self.path)
+            if parsed.path not in {"/", ""}:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            query = urllib.parse.parse_qs(parsed.query)
+            reference = (query.get("ref") or [""])[0]
+            try:
+                with app.tracker.lock:
+                    if reference:
+                        page = render_request(app, self._base(), reference)
+                        if page is None:
+                            self.send_error(HTTPStatus.NOT_FOUND)
+                            return
+                    else:
+                        page = render_index(app, self._base())
+            except Exception:
+                _LOGGER.exception("Status page failed")
+                self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self._send_html(page)
+
+        def do_POST(self) -> None:
+            if not self._allowed():
+                return
+            if urllib.parse.urlsplit(self.path).path != "/action":
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            length = min(int(self.headers.get("Content-Length") or 0), 65536)
+            raw = self.rfile.read(length).decode("utf-8", errors="replace")
+            form = {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
+            if not secrets.compare_digest(form.get("token", ""), app.token):
+                self.send_error(HTTPStatus.FORBIDDEN, "stale form, reload the page")
+                return
+            reference = form.get("ref", "")
+            try:
+                reference = handle_action(app, form)
+            except (KeyError, ValueError) as err:
+                app.add_flash(f"Not done: {err}")
+            except Exception as err:
+                _LOGGER.exception("Action %s failed", form.get("action"))
+                app.add_flash(f"Failed: {err}")
+            target = self._base() + "/"
+            if reference:
+                target += "?ref=" + urllib.parse.quote(reference)
+            self.send_response(HTTPStatus.SEE_OTHER)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    return Handler
+
+
+def serve(
+    app: App,
+    host: str = "0.0.0.0",  # noqa: S104 - ingress connects over the add-on network
+    port: int = PORT,
+    allowed: frozenset[str] = frozenset({INGRESS_PROXY, "127.0.0.1"}),
+) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer((host, port), make_handler(app, allowed))
+    thread = threading.Thread(target=server.serve_forever, name="web", daemon=True)
+    thread.start()
+    _LOGGER.info("Status page ready (ingress port %d)", port)
+    return server

@@ -1,0 +1,102 @@
+configuration:
+  mode:
+    name: Modus
+    description: >-
+      dry_run zeigt die Mails nur auf der Seite der App. send verschickt sie, ordnet
+      Antworten zu und überwacht die Fristen. Erst nach dem Lesen des Probelaufs umstellen.
+  full_name:
+    name: Vollständiger Name
+    description: Dein Name, wie ihn Händler kennen. Bleibt in der App und wird nie geloggt.
+  email:
+    name: E-Mail-Adresse
+    description: Deine Adresse für Antworten; auch Absender, solange from_address leer ist.
+  address:
+    name: Aktuelle Anschrift
+    description: Eine Zeile, z. B. "Musterstraße 1, 12345 Musterstadt".
+  previous_addresses:
+    name: Frühere Anschriften
+    description: >-
+      Ältere Anschriften, eine pro Eintrag. Gehen an Adresshändler und an Firmen, deren
+      Eintrag danach fragt, damit auch Daten unter alter Anschrift gefunden werden.
+  birth_date:
+    name: Geburtsdatum
+    description: >-
+      1970-01-31 oder 31.01.1970. Geht nur an Firmen, deren Eintrag es verlangt
+      (Regis24, infoscore, Besurance HIS). Optional.
+  address_brokers:
+    name: Adresshändler
+    description: >-
+      Datenanfragen.de-Paket "address-brokers" (Acxiom, AZ Direct, Deutsche Post Direkt u. a.):
+      Löschung (Art. 17) und Werbewiderspruch (Art. 21 Abs. 2).
+  credit_agencies:
+    name: Auskunfteien
+    description: >-
+      Datenanfragen.de-Paket "credit-agencies" (SCHUFA, infoscore, CRIF u. a.): nur Auskunft
+      (Art. 15), weil zutreffende Bonitätseinträge nicht gelöscht werden müssen.
+  exclude_brokers:
+    name: Firmen auslassen
+    description: Kürzel, die nicht angeschrieben werden, z. B. schufa. Die Seite der App zeigt die Kürzel.
+  custom_brokers:
+    name: Eigene Firmen
+    description: >-
+      Weitere Firmen: name, email und requests (Liste aus erasure, objection, access mit
+      Komma; Standard erasure,objection).
+  smtp_host:
+    name: SMTP-Server
+    description: Postausgangsserver, z. B. smtp.example.org.
+  smtp_port:
+    name: SMTP-Port
+    description: 587 für STARTTLS, 465 für SSL.
+  smtp_security:
+    name: SMTP-Verschlüsselung
+    description: starttls, ssl oder none.
+  smtp_username:
+    name: SMTP-Benutzername
+    description: Anmeldung am Postausgangsserver.
+  smtp_password:
+    name: SMTP-Passwort
+    description: Wird nie geloggt. Am besten ein App-Passwort.
+  from_address:
+    name: Absenderadresse
+    description: Optional. Standard ist deine E-Mail-Adresse.
+  imap_host:
+    name: IMAP-Server
+    description: Posteingangsserver zum Zuordnen der Antworten. Ohne ihn setzt du den Status selbst.
+  imap_port:
+    name: IMAP-Port
+    description: 993 für SSL, 143 für STARTTLS.
+  imap_security:
+    name: IMAP-Verschlüsselung
+    description: ssl oder starttls.
+  imap_username:
+    name: IMAP-Benutzername
+    description: Standard ist der SMTP-Benutzername.
+  imap_password:
+    name: IMAP-Passwort
+    description: Standard ist das SMTP-Passwort. Wird nie geloggt.
+  imap_folder:
+    name: IMAP-Ordner
+    description: Ordner, in dem Antworten ankommen. Nur lesend; nichts wird markiert oder verschoben.
+  imap_sent_folder:
+    name: Gesendet-Ordner
+    description: Optional. Die App legt dort eine Kopie jeder gesendeten Mail ab (z. B. Sent).
+  resend_months:
+    name: Erneut senden nach (Monate)
+    description: >-
+      Eine erledigte Anfrage geht nach so vielen Monaten erneut raus, weil Händler
+      Adressen nachkaufen. 0 schaltet es ab.
+  check_interval_minutes:
+    name: Postfach prüfen (Minuten)
+    description: Wie oft die App nach Antworten sieht.
+  send_pause_seconds:
+    name: Pause zwischen Mails (Sekunden)
+    description: Optional, Standard 20, damit der Mailserver keinen Schwall sieht.
+  ha_mqtt_discovery:
+    name: Sensoren in Home Assistant
+    description: Sensoren über den MQTT-Broker (Mosquitto-App) anlegen.
+  notify_service:
+    name: Benachrichtigungsdienst
+    description: Optional, z. B. notify.mobile_app_phone, zusätzlich zur Benachrichtigung in Home Assistant.
+  log_level:
+    name: Log-Level
+    description: Wie viel die App ins Log schreibt.

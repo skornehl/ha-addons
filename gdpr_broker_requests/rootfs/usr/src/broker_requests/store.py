@@ -1,0 +1,308 @@
+"""SQLite store in /data: one row per sent request, plus its messages."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from collections.abc import Iterable
+from dataclasses import dataclass, fields
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+DEFAULT_PATH = Path("/data/requests.sqlite3")
+SCHEMA_VERSION = 1
+
+# sent -> reply_received / action_needed / done; sent or reply_received -> overdue
+STATUSES = ("sent", "reply_received", "action_needed", "overdue", "done")
+OPEN_STATUSES = ("sent", "reply_received", "action_needed", "overdue")
+WAITING_STATUSES = ("sent", "reply_received")  # the broker has to act, the deadline runs
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS requests (
+    id INTEGER PRIMARY KEY,
+    reference TEXT NOT NULL UNIQUE,
+    broker_slug TEXT NOT NULL,
+    broker_name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    cycle INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL,
+    status_note TEXT,
+    message_id TEXT,
+    sent_at TEXT NOT NULL,
+    deadline TEXT NOT NULL,
+    reply_at TEXT,
+    reminded_at TEXT,
+    overdue_at TEXT,
+    admonition_text TEXT,
+    admonition_sent_at TEXT,
+    admonition_deadline TEXT,
+    admonition_reminded_at TEXT,
+    closed_at TEXT,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS requests_broker ON requests (broker_slug, kind, cycle);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    request_id INTEGER NOT NULL REFERENCES requests (id),
+    direction TEXT NOT NULL,
+    at TEXT NOT NULL,
+    subject TEXT,
+    sender TEXT,
+    message_id TEXT,
+    body TEXT,
+    classification TEXT
+);
+CREATE INDEX IF NOT EXISTS messages_request ON messages (request_id);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+@dataclass
+class Request:
+    id: int
+    reference: str
+    broker_slug: str
+    broker_name: str
+    kind: str
+    recipient: str
+    cycle: int
+    status: str
+    status_note: str | None
+    message_id: str | None
+    sent_at: str
+    deadline: str
+    reply_at: str | None
+    reminded_at: str | None
+    overdue_at: str | None
+    admonition_text: str | None
+    admonition_sent_at: str | None
+    admonition_deadline: str | None
+    admonition_reminded_at: str | None
+    closed_at: str | None
+    updated_at: str
+
+    @property
+    def sent_date(self) -> date:
+        return datetime.fromisoformat(self.sent_at).date()
+
+    @property
+    def deadline_date(self) -> date:
+        return date.fromisoformat(self.deadline)
+
+    @property
+    def admonition_deadline_date(self) -> date | None:
+        return date.fromisoformat(self.admonition_deadline) if self.admonition_deadline else None
+
+    @property
+    def is_open(self) -> bool:
+        return self.status in OPEN_STATUSES
+
+
+@dataclass
+class Message:
+    id: int
+    request_id: int
+    direction: str
+    at: str
+    subject: str | None
+    sender: str | None
+    message_id: str | None
+    body: str | None
+    classification: str | None
+
+
+_REQUEST_COLUMNS = [f.name for f in fields(Request)]
+_MESSAGE_COLUMNS = [f.name for f in fields(Message)]
+
+
+class Store:
+    def __init__(self, path: Path | str = DEFAULT_PATH) -> None:
+        if isinstance(path, Path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self._db.execute("PRAGMA foreign_keys = ON")
+        with self._lock:
+            self._db.executescript(_SCHEMA)
+            self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # requests -------------------------------------------------------------------
+
+    def add_request(
+        self,
+        *,
+        reference: str,
+        broker_slug: str,
+        broker_name: str,
+        kind: str,
+        recipient: str,
+        cycle: int,
+        message_id: str | None,
+        sent_at: datetime,
+        deadline: date,
+        body: str,
+        subject: str,
+    ) -> Request:
+        now = sent_at.isoformat(timespec="seconds")
+        with self._lock:
+            cursor = self._db.execute(
+                "INSERT INTO requests (reference, broker_slug, broker_name, kind, recipient, cycle,"
+                " status, message_id, sent_at, deadline, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?)",
+                (
+                    reference,
+                    broker_slug,
+                    broker_name,
+                    kind,
+                    recipient,
+                    cycle,
+                    message_id,
+                    now,
+                    deadline.isoformat(),
+                    now,
+                ),
+            )
+            request_id = int(cursor.lastrowid or 0)
+            self.add_message(
+                request_id,
+                direction="out",
+                at=sent_at,
+                subject=subject,
+                sender=None,
+                message_id=message_id,
+                body=body,
+                classification=kind,
+            )
+            request = self.get(request_id)
+        if request is None:
+            raise RuntimeError("request vanished right after the insert")
+        return request
+
+    def get(self, request_id: int) -> Request | None:
+        return self._one("SELECT * FROM requests WHERE id = ?", (request_id,))
+
+    def by_reference(self, reference: str) -> Request | None:
+        return self._one("SELECT * FROM requests WHERE reference = ?", (reference,))
+
+    def by_message_ids(self, message_ids: Iterable[str]) -> list[Request]:
+        ids = [m for m in message_ids if m]
+        if not ids:
+            return []
+        marks = ",".join("?" for _ in ids)
+        return self._all(
+            f"SELECT * FROM requests WHERE message_id IN ({marks})"  # noqa: S608 - only marks
+            f" OR id IN (SELECT request_id FROM messages WHERE direction = 'out'"
+            f" AND message_id IN ({marks}))",
+            (*ids, *ids),
+        )
+
+    def latest(self, broker_slug: str, kind: str) -> Request | None:
+        return self._one(
+            "SELECT * FROM requests WHERE broker_slug = ? AND kind = ? ORDER BY cycle DESC, id DESC"
+            " LIMIT 1",
+            (broker_slug, kind),
+        )
+
+    def all(self) -> list[Request]:
+        return self._all("SELECT * FROM requests ORDER BY broker_name, kind, cycle DESC", ())
+
+    def open(self) -> list[Request]:
+        marks = ",".join("?" for _ in OPEN_STATUSES)
+        return self._all(
+            f"SELECT * FROM requests WHERE status IN ({marks}) ORDER BY deadline",  # noqa: S608
+            OPEN_STATUSES,
+        )
+
+    def update(self, request_id: int, now: datetime, **values: Any) -> None:
+        unknown = set(values) - set(_REQUEST_COLUMNS)
+        if unknown:
+            raise ValueError(f"unknown columns {unknown}")
+        values["updated_at"] = now.isoformat(timespec="seconds")
+        assignments = ", ".join(f"{k} = ?" for k in values)
+        with self._lock:
+            self._db.execute(
+                f"UPDATE requests SET {assignments} WHERE id = ?",  # noqa: S608 - checked names
+                (*values.values(), request_id),
+            )
+
+    # messages -------------------------------------------------------------------
+
+    def add_message(
+        self,
+        request_id: int,
+        *,
+        direction: str,
+        at: datetime,
+        subject: str | None,
+        sender: str | None,
+        message_id: str | None,
+        body: str | None,
+        classification: str | None,
+    ) -> None:
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO messages (request_id, direction, at, subject, sender, message_id,"
+                " body, classification) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    request_id,
+                    direction,
+                    at.isoformat(timespec="seconds"),
+                    subject,
+                    sender,
+                    message_id,
+                    body,
+                    classification,
+                ),
+            )
+
+    def messages(self, request_id: int) -> list[Message]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM messages WHERE request_id = ? ORDER BY at, id", (request_id,)
+            ).fetchall()
+        return [Message(*row) for row in rows]
+
+    def has_message(self, request_id: int, message_id: str) -> bool:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT 1 FROM messages WHERE request_id = ? AND message_id = ?",
+                (request_id, message_id),
+            ).fetchone()
+        return row is not None
+
+    # meta -----------------------------------------------------------------------
+
+    def get_meta(self, key: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return None if row is None else str(row[0])
+
+    def set_meta(self, key: str, value: str | None) -> None:
+        with self._lock:
+            if value is None:
+                self._db.execute("DELETE FROM meta WHERE key = ?", (key,))
+            else:
+                self._db.execute(
+                    "INSERT INTO meta (key, value) VALUES (?, ?)"
+                    " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    (key, value),
+                )
+
+    # helpers --------------------------------------------------------------------
+
+    def _one(self, sql: str, params: tuple[Any, ...]) -> Request | None:
+        rows = self._all(sql, params)
+        return rows[0] if rows else None
+
+    def _all(self, sql: str, params: tuple[Any, ...]) -> list[Request]:
+        with self._lock:
+            cursor = self._db.execute(sql, params)
+            names = [d[0] for d in cursor.description]
+            rows = cursor.fetchall()
+        return [Request(**{k: v for k, v in zip(names, row, strict=True)}) for row in rows]
