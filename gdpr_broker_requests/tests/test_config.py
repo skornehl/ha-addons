@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from broker_requests import config
+from conftest import ADDRESS, EMAIL, NAME, OLD_ADDRESS, options
+
+
+def test_full_options() -> None:
+    cfg = config.from_mapping(options())
+    assert cfg.mode == "send"
+    assert not cfg.dry_run
+    assert cfg.identity.birth_date == date(1970, 1, 1)
+    assert cfg.identity.previous_addresses == (OLD_ADDRESS,)
+    assert cfg.smtp is not None and cfg.smtp.from_address == EMAIL
+    # IMAP falls back to the SMTP login
+    assert cfg.imap is not None and cfg.imap.username == "max"
+    assert cfg.imap.password == "secret-smtp"
+    assert cfg.packs == ("address-brokers", "credit-agencies")
+    assert cfg.warnings == ()
+
+
+def test_repr_hides_personal_data_and_passwords() -> None:
+    text = repr(config.from_mapping(options()))
+    for secret in (NAME, EMAIL, ADDRESS, OLD_ADDRESS, "1970", "secret-smtp"):
+        assert secret not in text
+
+
+def test_dry_run_without_identity_uses_placeholders() -> None:
+    cfg = config.from_mapping({"mode": "dry_run"})
+    assert cfg.dry_run
+    assert cfg.identity.placeholder
+    assert cfg.identity.birth_date == config.PLACEHOLDER_BIRTH_DATE
+    assert any("placeholder" in w for w in cfg.warnings)
+    assert cfg.smtp is None and cfg.imap is None
+
+
+def test_send_needs_identity_and_smtp() -> None:
+    with pytest.raises(config.ConfigError) as err:
+        config.from_mapping(options(full_name="", smtp_host=""))
+    assert "full_name" in str(err.value)
+    assert "smtp_host" in str(err.value)
+
+
+def test_send_without_imap_warns() -> None:
+    cfg = config.from_mapping(options(imap_host=""))
+    assert cfg.imap is None
+    assert any("IMAP" in w for w in cfg.warnings)
+
+
+@pytest.mark.parametrize("value", ["1970-01-31", "31.01.1970"])
+def test_birth_date_formats(value: str) -> None:
+    cfg = config.from_mapping(options(birth_date=value))
+    assert cfg.identity.birth_date == date(1970, 1, 31)
+
+
+def test_birth_date_optional_in_send_mode() -> None:
+    assert config.from_mapping(options(birth_date="")).identity.birth_date is None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({"birth_date": "31/01/1970"}, "birth_date"),
+        ({"email": "not-an-address"}, "email"),
+        ({"mode": "fire"}, "mode"),
+        ({"smtp_security": "tls13"}, "smtp_security"),
+        ({"smtp_password": ""}, "smtp_password"),
+        ({"resend_months": 99}, "resend_months"),
+        ({"notify_service": "mobile_app"}, "notify_service"),
+        ({"custom_brokers": [{"name": "X", "email": "x"}]}, "custom_brokers"),
+        ({"custom_brokers": [{"name": "X", "email": "a@b.de", "requests": "delete"}]}, "requests"),
+    ],
+)
+def test_invalid_values(overrides: dict[str, object], fragment: str) -> None:
+    with pytest.raises(config.ConfigError, match=fragment):
+        config.from_mapping(options(**overrides))
+
+
+def test_custom_brokers() -> None:
+    cfg = config.from_mapping(
+        options(
+            custom_brokers=[
+                {"name": "Muster Adressen GmbH", "email": "privacy@muster.example"},
+                {
+                    "name": "Bonitas AG",
+                    "email": "dsb@bonitas.example",
+                    "requests": "access, access",
+                },
+            ]
+        )
+    )
+    first, second = cfg.custom_brokers
+    assert first.slug == "custom-muster-adressen-gmbh"
+    assert first.requests == ("erasure", "objection")
+    assert first.source == "custom"
+    assert second.requests == ("access",)
+
+
+def test_packs_and_excludes() -> None:
+    cfg = config.from_mapping(options(address_brokers=False, exclude_brokers=["SCHUFA", " "]))
+    assert cfg.packs == ("credit-agencies",)
+    assert cfg.exclude_brokers == frozenset({"schufa"})
+
+
+def test_ssl_ports_default() -> None:
+    raw = options(smtp_security="ssl")
+    del raw["smtp_port"]
+    assert config.from_mapping(raw).smtp.port == 465  # type: ignore[union-attr]
+
+
+def test_the_other_modes_standard_port_is_swapped() -> None:
+    cfg = config.from_mapping(options(smtp_security="ssl", imap_security="starttls"))
+    assert cfg.smtp is not None and cfg.smtp.port == 465
+    assert cfg.imap is not None and cfg.imap.port == 143
+    assert any("smtp_port 587" in w for w in cfg.warnings)
+    custom = config.from_mapping(options(smtp_security="ssl", smtp_port=2465))
+    assert custom.smtp is not None and custom.smtp.port == 2465
+
+
+def test_redact_hides_your_address_and_logins() -> None:
+    cfg = config.from_mapping(options(smtp_username="max.login@example.org"))
+    text = cfg.redact(
+        f"553 <{EMAIL.upper()}>: rejected for MAX.LOGIN@example.org ({NAME}); "
+        "datenschutz@acme.example unknown"
+    )
+    assert EMAIL.lower() not in text.lower() and "max.login" not in text.lower()
+    assert NAME not in text
+    assert "datenschutz@acme.example" in text  # the broker's address stays
+
+
+def test_load_from_file(tmp_path: Path) -> None:
+    path = tmp_path / "options.json"
+    path.write_text(json.dumps(options()))
+    assert config.load(path).identity.name == NAME
+    with pytest.raises(config.ConfigError):
+        config.load(tmp_path / "missing.json")

@@ -1,0 +1,283 @@
+"""Broker list from the Datenanfragen.de database (CC0) plus your own brokers.
+
+The app ships a pinned snapshot of the records it needs (company packs
+``address-brokers`` and ``credit-agencies``, their company records and the
+German request templates). "Update broker list" fetches newer records into
+``/data/datenanfragen.json``; the templates always come from the snapshot in
+the image, so the legal text only changes with an app update.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import urllib.request
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+_LOGGER = logging.getLogger(__name__)
+
+SOURCE_REPO = "datenanfragen/data"
+SOURCE_URL = f"https://github.com/{SOURCE_REPO}"
+RAW_URL = "https://raw.githubusercontent.com/" + SOURCE_REPO + "/{ref}/{path}"
+API_COMMIT_URL = "https://api.github.com/repos/" + SOURCE_REPO + "/commits/{ref}"
+PACKS_PATH = "company-packs/de.json"
+
+PACK_ADDRESS_BROKERS = "address-brokers"
+PACK_CREDIT_AGENCIES = "credit-agencies"
+PACKS = (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)
+TEMPLATES = ("erasure-default", "objection-default", "access-default", "admonition", "complaint")
+# Fields of a company record the app keeps; the rest of the record is not needed.
+RECORD_FIELDS = (
+    "slug",
+    "name",
+    "email",
+    "address",
+    "web",
+    "runs",
+    "required-elements",
+    "needs-id-document",
+    "suggested-transport-medium",
+    "comments",
+    "quality",
+)
+
+BUNDLED_PATH = Path(__file__).with_name("data") / "datenanfragen.json"
+UPDATED_PATH = Path("/data/datenanfragen.json")
+TIMEOUT_SECONDS = 20
+
+Fetcher = Callable[[str], bytes]
+
+
+@dataclass(frozen=True)
+class Element:
+    """One piece of identification data a company asks for."""
+
+    type: str
+    desc: str
+    optional: bool = False
+
+
+@dataclass(frozen=True)
+class Broker:
+    slug: str
+    name: str
+    email: str | None
+    packs: tuple[str, ...] = ()
+    elements: tuple[Element, ...] = ()
+    runs: tuple[str, ...] = ()
+    needs_id_document: bool = False
+    transport: str | None = None
+    comments: tuple[str, ...] = ()
+    postal_address: str | None = None
+    web: str | None = None
+    source: str = "datenanfragen"
+    requests: tuple[str, ...] = field(default=())  # only for your own brokers
+
+    @property
+    def domain(self) -> str | None:
+        if not self.email or "@" not in self.email:
+            return None
+        return self.email.rsplit("@", 1)[1].lower()
+
+    @property
+    def by_email(self) -> bool:
+        return bool(self.email)
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    ref: str
+    ref_date: str
+    fetched: str
+    packs: dict[str, list[str]]
+    companies: dict[str, dict[str, Any]]
+    templates: dict[str, str]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "source": SOURCE_URL,
+            "license": "CC0-1.0",
+            "ref": self.ref,
+            "ref_date": self.ref_date,
+            "fetched": self.fetched,
+            "packs": self.packs,
+            "companies": self.companies,
+            "templates": self.templates,
+        }
+
+
+class SnapshotError(ValueError):
+    """The snapshot file or the download is unusable."""
+
+
+def parse(raw: Mapping[str, Any]) -> Snapshot:
+    try:
+        packs = {str(k): [str(s) for s in v] for k, v in dict(raw["packs"]).items()}
+        companies = {str(k): dict(v) for k, v in dict(raw["companies"]).items()}
+        templates = {str(k): str(v) for k, v in dict(raw.get("templates") or {}).items()}
+        snapshot = Snapshot(
+            ref=str(raw["ref"]),
+            ref_date=str(raw.get("ref_date") or ""),
+            fetched=str(raw.get("fetched") or ""),
+            packs=packs,
+            companies=companies,
+            templates=templates,
+        )
+    except (KeyError, TypeError, ValueError) as err:
+        raise SnapshotError(f"broken snapshot: {err}") from err
+    missing = [slug for pack in packs.values() for slug in pack if slug not in companies]
+    if missing:
+        raise SnapshotError(f"snapshot lacks records for {', '.join(sorted(set(missing)))}")
+    return snapshot
+
+
+def load_bundled(path: Path = BUNDLED_PATH) -> Snapshot:
+    return parse(json.loads(path.read_text(encoding="utf-8")))
+
+
+def load(bundled_path: Path = BUNDLED_PATH, updated_path: Path = UPDATED_PATH) -> Snapshot:
+    """The snapshot in the image, with company records from an update if there is one."""
+    bundled = load_bundled(bundled_path)
+    try:
+        updated = parse(json.loads(updated_path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return bundled
+    except (OSError, ValueError) as err:
+        _LOGGER.warning("Ignoring the updated broker list %s: %s", updated_path, err)
+        return bundled
+    return Snapshot(
+        ref=updated.ref,
+        ref_date=updated.ref_date,
+        fetched=updated.fetched,
+        packs=updated.packs,
+        companies=updated.companies,
+        templates=bundled.templates,
+    )
+
+
+def save_update(snapshot: Snapshot, path: Path = UPDATED_PATH) -> None:
+    data = snapshot.to_json()
+    data["templates"] = {}  # templates always come from the image
+    tmp = path.with_suffix(".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True), "utf-8")
+    os.replace(tmp, path)
+
+
+def http_get(url: str) -> bytes:
+    request = urllib.request.Request(  # noqa: S310 - fixed https URLs of GitHub
+        url, headers={"User-Agent": "ha-gdpr-broker-requests"}
+    )
+    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
+        return bytes(response.read())
+
+
+def fetch(
+    ref: str = "master",
+    *,
+    with_templates: bool = False,
+    get: Fetcher = http_get,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> Snapshot:
+    """Download the packs and their company records at ``ref`` (a branch or commit)."""
+    try:
+        commit = json.loads(get(API_COMMIT_URL.format(ref=ref)))
+        sha = str(commit["sha"])
+        date = str(commit["commit"]["committer"]["date"])
+        all_packs = json.loads(get(RAW_URL.format(ref=sha, path=PACKS_PATH)))
+        packs: dict[str, list[str]] = {}
+        for pack in all_packs:
+            if pack.get("slug") in PACKS:
+                packs[str(pack["slug"])] = [str(s) for s in pack["companies"]]
+        if set(packs) != set(PACKS):
+            raise SnapshotError(f"company packs {', '.join(PACKS)} not found")
+        companies = {}
+        for slug in sorted({s for pack in packs.values() for s in pack}):
+            record = json.loads(get(RAW_URL.format(ref=sha, path=f"companies/{slug}.json")))
+            companies[slug] = {k: record[k] for k in RECORD_FIELDS if k in record}
+        templates = {}
+        if with_templates:
+            for name in TEMPLATES:
+                text = get(RAW_URL.format(ref=sha, path=f"templates/de/{name}.txt"))
+                templates[name] = text.decode("utf-8")
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise SnapshotError(f"cannot fetch the broker list: {err}") from err
+    return Snapshot(
+        ref=sha,
+        ref_date=date,
+        fetched=now().isoformat(timespec="seconds"),
+        packs=packs,
+        companies=companies,
+        templates=templates,
+    )
+
+
+def email_changes(old: Snapshot, new: Snapshot) -> list[str]:
+    """Human-readable list of brokers whose e-mail changed, appeared or vanished."""
+    lines = []
+    for slug in sorted(set(old.companies) | set(new.companies)):
+        before = old.companies.get(slug, {}).get("email")
+        after = new.companies.get(slug, {}).get("email")
+        if before != after:
+            lines.append(f"{slug}: {before or '-'} -> {after or '-'}")
+    return lines
+
+
+def _elements(record: Mapping[str, Any]) -> tuple[Element, ...]:
+    out = []
+    for item in record.get("required-elements") or []:
+        out.append(
+            Element(
+                type=str(item.get("type") or "input"),
+                desc=str(item.get("desc") or ""),
+                optional=bool(item.get("optional")),
+            )
+        )
+    if not out:  # Datenanfragen.de asks for name and address by default
+        out = [Element("name", "Name"), Element("address", "Adresse")]
+    return tuple(out)
+
+
+def brokers(
+    snapshot: Snapshot,
+    *,
+    packs: Iterable[str] = PACKS,
+    exclude: Iterable[str] = (),
+    custom: Iterable[Broker] = (),
+) -> list[Broker]:
+    """Brokers of the chosen packs (each once), minus excluded slugs, plus your own."""
+    wanted = [p for p in PACKS if p in set(packs)]
+    excluded = {s.strip().lower() for s in exclude}
+    in_packs: dict[str, list[str]] = {}
+    for pack in wanted:
+        for slug in snapshot.packs.get(pack, []):
+            in_packs.setdefault(slug, []).append(pack)
+    out = []
+    for slug, member_of in in_packs.items():
+        if slug in excluded:
+            continue
+        record = snapshot.companies[slug]
+        out.append(
+            Broker(
+                slug=slug,
+                name=str(record.get("name") or slug),
+                email=(str(record["email"]).strip() or None) if record.get("email") else None,
+                packs=tuple(member_of),
+                elements=_elements(record),
+                runs=tuple(str(r) for r in record.get("runs") or []),
+                needs_id_document=bool(record.get("needs-id-document")),
+                transport=record.get("suggested-transport-medium"),
+                comments=tuple(str(c) for c in record.get("comments") or []),
+                postal_address=record.get("address"),
+                web=record.get("web"),
+            )
+        )
+    for broker in custom:
+        if broker.slug not in excluded and broker.slug not in in_packs:
+            out.append(broker)
+    return sorted(out, key=lambda b: b.name.casefold())

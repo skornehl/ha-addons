@@ -1,0 +1,43 @@
+#include <tunables/global>
+
+profile gdpr_broker_requests flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Capabilities
+  file,
+  signal (send) set=(kill,term,int,hup,cont),
+
+  # SMTP, IMAP, MQTT, the Supervisor API, GitHub for broker list updates,
+  # DNS and the ingress status page
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+
+  # S6-Overlay
+  /init ix,
+  /bin/** ix,
+  /usr/bin/** ix,
+  /run/{s6,s6-rc*,service}/** ix,
+  /package/** ix,
+  /command/** ix,
+  /etc/services.d/** rwix,
+  /etc/cont-init.d/** rwix,
+  /etc/cont-finish.d/** rwix,
+  /run/{,**} rwk,
+  /dev/tty rw,
+
+  # Bashio
+  /usr/lib/bashio/** ix,
+  /tmp/** rwk,
+  /var/tmp/** rwk,
+
+  # Python runtime, CA certificates and the app package
+  /usr/local/bin/** ix,
+  /usr/local/lib/** mr,
+  /etc/ssl/** r,
+  /usr/src/broker_requests/** r,
+
+  # Options, the SQLite database and the updated broker list
+  /data/** rwk,
+}
