@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -24,10 +24,12 @@ from . import letters
 from .config import Identity
 from .directory import Broker
 
-# fontTools reports every font subset at INFO level and fpdf2 its output sizes at
-# DEBUG level; neither is news for the app log.
-for _name in ("fontTools", "fpdf"):
-    logging.getLogger(_name).setLevel(logging.WARNING)
+_LOGGER = logging.getLogger(__name__)
+# fontTools reports every font subset at INFO level, fpdf2 its output sizes at DEBUG
+# level and missing glyphs (which can be letters of a name) at WARNING level. The
+# letter replaces missing glyphs itself, and the rest is no news for the app log.
+logging.getLogger("fontTools").setLevel(logging.WARNING)
+logging.getLogger("fpdf").setLevel(logging.ERROR)
 
 FONT_DIR = Path(__file__).with_name("fonts")
 FONT_FAMILY = "LiberationSans"
@@ -181,8 +183,9 @@ def _split(lines: Iterable[str]) -> list[str]:
 
 
 class _Document(FPDF):
-    def __init__(self) -> None:
+    def __init__(self, pages: int = 0) -> None:
         super().__init__(orientation="portrait", unit="mm", format="A4")
+        self.total_pages = pages  # with two or more, each page gets "Seite n von m"
         for style, filename in FONT_FILES.items():
             self.add_font(FONT_FAMILY, style, FONT_DIR / filename)
         self.set_margins(LEFT, TOP_NEXT_PAGES, RIGHT)
@@ -190,6 +193,18 @@ class _Document(FPDF):
         self.set_auto_page_break(auto=True, margin=BOTTOM)
         self.set_lang("de")
         self.set_creator("GDPR Data Broker Requests")
+
+    def glyphs(self) -> set[int]:
+        """Characters every style of the font can show."""
+        maps = [set(font.cmap) for font in self.fonts.values() if hasattr(font, "cmap")]
+        return set.intersection(*maps) if maps else set()
+
+    def footer(self) -> None:
+        if self.total_pages < 2:
+            return
+        self.font(SMALL)
+        self.set_xy(LEFT, PAGE_HEIGHT - 15)
+        self.cell(TEXT_WIDTH, 4, f"Seite {self.page_no()} von {self.total_pages}", align=Align.R)
 
     def font(self, size: float = FONT_SIZE, *, bold: bool = False) -> None:
         self.set_font(FONT_FAMILY, "B" if bold else "", size)
@@ -277,23 +292,56 @@ def _closing(pdf: _Document, letter: PostalLetter) -> None:
         pdf.multi_cell(0, LINE, "\n".join(signature), align=Align.L, new_x=XPos.LMARGIN)
 
 
-def _page_numbers(pdf: _Document) -> None:
-    total = pdf.pages_count
-    if total < 2:
-        return
-    pdf.set_auto_page_break(auto=False)
-    pdf.font(SMALL)
-    for number in range(1, total + 1):
-        pdf.page = number
-        pdf.set_xy(LEFT, PAGE_HEIGHT - 15)
-        pdf.cell(TEXT_WIDTH, 4, f"Seite {number} von {total}", align=Align.R)
-    pdf.page = total
+def _printable(letter: PostalLetter, glyphs: set[int]) -> PostalLetter:
+    """The letter with characters the font cannot show as "?" (logged without them)."""
+    missing = 0
+
+    def clean(text: str) -> str:
+        nonlocal missing
+        out = []
+        for char in text.replace("\t", " "):
+            if char == "\n" or ord(char) in glyphs:
+                out.append(char)
+            else:
+                missing += 1
+                out.append("?")
+        return "".join(out)
+
+    def lines(values: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(clean(value) for value in values)
+
+    printable = replace(
+        letter,
+        sender=lines(letter.sender),
+        recipient=lines(letter.recipient),
+        subject=clean(letter.subject),
+        body=clean(letter.body),
+        signature=lines(letter.signature),
+        closing=clean(letter.closing),
+        place=clean(letter.place),
+        info=tuple((clean(label), clean(value)) for label, value in letter.info),
+        return_address=None if letter.return_address is None else lines(letter.return_address),
+    )
+    if missing:
+        _LOGGER.warning(
+            "The letter font cannot show %d character(s); they are printed as '?'", missing
+        )
+    return printable
 
 
 def render(letter: PostalLetter) -> bytes:
     """The letter as PDF bytes (A4, DIN 5008 form B)."""
-    sender = _split(letter.sender)
     pdf = _Document()
+    letter = _printable(letter, pdf.glyphs())
+    _layout(pdf, letter)
+    if pdf.pages_count > 1:  # once more, now that the number of pages is known
+        pdf = _Document(pdf.pages_count)
+        _layout(pdf, letter)
+    return bytes(pdf.output())
+
+
+def _layout(pdf: _Document, letter: PostalLetter) -> None:
+    sender = _split(letter.sender)
     pdf.set_title(letter.subject)
     pdf.add_page()
     _marks(pdf)
@@ -310,5 +358,3 @@ def render(letter: PostalLetter) -> bytes:
     pdf.font()
     pdf.multi_cell(0, LINE, letter.body.strip("\n"), align=Align.L, new_x=XPos.LMARGIN)
     _closing(pdf, letter)
-    _page_numbers(pdf)
-    return bytes(pdf.output())

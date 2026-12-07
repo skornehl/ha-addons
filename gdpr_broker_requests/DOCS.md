@@ -7,8 +7,9 @@ requests by e-mail, for you and for people you write for (your children, or
 adults who gave you a power of attorney), follows the answers and reminds you
 when a company does not answer in time.
 
-It only handles e-mail requests to companies in Germany and the EU. It does
-not fill in web forms, scan websites for profiles or solve CAPTCHAs.
+It writes to companies in Germany and the EU: by e-mail, or as a letter you
+print and post where a company takes letters only. It does not fill in web
+forms, scan websites for profiles or solve CAPTCHAs.
 
 ## Which companies get what
 
@@ -133,7 +134,8 @@ everybody; with a person picked at the top, for that person only. The pause
 is stored in the app's `/data` folder and survives restarts and updates.
 
 A paused company gets nothing new: no first request, no re-send and no
-admonition (the **Send admonition** button is gone while it is paused). The
+admonition (the **Send admonition** and **Mark as posted** buttons are gone
+while it is paused). The
 mails that wait for it are counted on the page. Requests already sent stay as
 they are: replies are still matched, the deadline still runs and an overdue
 request still gets its admonition draft and reminder. If you are done with
@@ -277,9 +279,10 @@ original below it:
 | Overdue | No final answer one month after sending |
 
 The guess can be wrong. Read the answers and correct the status on the
-request's page; a note field is there for what you did. Wording like "please
-write to us by post" only counts as "Needs ID/action" when the answer does
-not also say the request is done. A reply the app cannot process or the mail
+request's page; a note field is there for what you did. An answer that asks
+for something counts as "Needs ID/action" even when it also says the request
+is done (e.g. "deleted; please send future requests by post"): then set it to
+done yourself. A reply the app cannot process or the mail
 server does not hand out, even after three tries, is skipped; the page and a
 notification name its sender's domain so you can set the status by hand.
 
@@ -288,7 +291,8 @@ notification name its sender's domain so you can set the status by hand.
 Companies have one month to answer (Art. 12(3)). On the deadline day the app
 sends a reminder; the day after, requests that are still "Sent" or "Reply
 received" become **Overdue**, and the request page shows an admonition draft
-with a **Send admonition** button. The admonition gives the company two more
+with a **Send admonition** button (and a letter to print, see
+[Letters by post](#letters-by-post)). The admonition gives the company two more
 weeks. If those pass too, the app tells you again and the page shows a
 complaint draft for the data protection authority. The app never sends the
 complaint.
@@ -304,11 +308,12 @@ a new admonition draft if that one passes too.
 Some companies take requests only by letter, others answer a mail with
 "please write to us by post". The page has a **Letter (PDF)** button for:
 
-- every request due to a company without an e-mail address, under **By post**
-  on the overview,
+- every request due to a company without an e-mail address, and the re-send
+  to a company that got the last request by post, under **By post** on the
+  overview,
 - a request whose reply asks for a letter by post, or whose mail bounced, on
   the request's page,
-- an admonition, next to **Send admonition**.
+- an admonition, next to **Send admonition** (in `dry_run` mode too).
 
 The letter has the same text as the mail, including the paragraph and the
 two-line signature when you write for someone else, with the reference
@@ -317,8 +322,11 @@ form B: folded twice, it fits a DL envelope with a window (return address
 and recipient show through it). Sign it and post it.
 
 Then press **Mark as posted** with the day it went out (today unless you
-change it). A letter to a company without e-mail becomes a request like a
-mail; a request that went by post after a mail waits for the company again.
+change it; not in the future, at most 60 days back). A letter to a company
+without e-mail becomes a request like a mail; a request that went by post
+after a mail waits for the company again. A printed letter keeps its
+reference until it is marked as posted; if the company answers it by e-mail
+first, the app takes it as posted on the day it was last printed.
 Either way the deadline is a month after that day, with the reminder, the
 overdue status and the admonition draft as usual; a posted admonition gives
 the company two weeks. Replies by e-mail are matched by the reference. Answers

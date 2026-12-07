@@ -184,6 +184,12 @@ def test_long_body_spans_pages_with_numbers() -> None:
     # later pages start at the top margin, not below an address field
     runs = placed(read(data), 1)
     assert min(r[2] for r in runs) < pdf.TOP_NEXT_PAGES + pdf.LINE
+    # the page number is small on every page, the last one included
+    reader = read(data)
+    for number in range(total):
+        _x, y, size = at(placed(reader, number), f"Seite {number + 1} von {total}")
+        assert size == 8
+        assert y > 297 - 25  # in the bottom margin
 
 
 @pytest.mark.parametrize("lines", range(20, 46))
@@ -262,3 +268,22 @@ def test_letter_only_broker_has_a_postal_address() -> None:
         assert lines[0] == broker.name
         assert "Deutschland" not in lines
         assert pdf.render(letter(recipient=lines)).startswith(b"%PDF-")
+
+
+def test_characters_the_font_lacks_print_as_question_marks(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("DEBUG")
+    odd = "\u4e2d\u6587"  # two CJK characters, not in Liberation Sans
+    body = "Guten Tag,\n\n" + "\n".join(f"Zeile {n} {odd}" for n in range(70))
+    data = pdf.render(letter(body=body, recipient=("Muster " + odd + " GmbH", *RECIPIENT[1:])))
+    texts = page_texts(data)
+    assert len(texts) >= 2  # laid out twice, warned once
+    assert "Muster ?? GmbH" in texts[0]
+    assert odd not in "".join(texts)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert [r.getMessage() for r in warnings] == [
+        "The letter font cannot show 142 character(s); they are printed as '?'"
+    ]
+    assert all(odd[0] not in r.getMessage() for r in caplog.records)
+    assert not [r for r in caplog.records if r.name.startswith(("fontTools", "fpdf"))]

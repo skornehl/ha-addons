@@ -359,7 +359,7 @@ def test_overview_lists_letters_by_post(rig: Rig, snapshot: Snapshot) -> None:
     assert "<h2>By post</h2>" in page
     assert page.count("Letter (PDF)") == 2
     assert page.count("Mark as posted") == 2
-    assert 'action="/ingress/letter"' in page
+    assert f'href="/ingress/letter?token={app.token}&amp;person_id=max&amp;slug=' in page
     assert f'max="{TODAY.isoformat()}"' in page
     assert 'name="slug" value="universum-business"' in page
 
@@ -404,7 +404,7 @@ def test_request_page_offers_the_letter_after_a_post_reply(rig: Rig, snapshot: S
     detail = web.render_request(app, "", request.reference)
     assert detail is not None
     assert "The company asked for a letter by post." in detail
-    assert "Letter (PDF)" in detail and "Mark as posted" in detail
+    assert "Letter (PDF)" in detail and "Mark the request as posted" in detail
     web.handle_action(
         app, {"action": "request_posted", "ref": request.reference, "day": TODAY.isoformat()}
     )
@@ -440,12 +440,13 @@ def server(rig: Rig, snapshot: Snapshot):  # type: ignore[no-untyped-def]
     srv.shutdown()
 
 
-def _post(port: int, path: str, form: dict[str, str]) -> http.client.HTTPResponse:
+def _request(port: int, method: str, path: str, form: dict[str, str]) -> http.client.HTTPResponse:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    query = urllib.parse.urlencode(form)
     conn.request(
-        "POST",
-        path,
-        body=urllib.parse.urlencode(form),
+        method,
+        f"{path}?{query}" if method == "GET" else path,
+        body=None if method == "GET" else query,
         headers={
             "X-Ingress-Path": "/api/hassio_ingress/tok",
             "Content-Type": "application/x-www-form-urlencoded",
@@ -454,11 +455,17 @@ def _post(port: int, path: str, form: dict[str, str]) -> http.client.HTTPRespons
     return conn.getresponse()
 
 
+def _get(port: int, path: str, form: dict[str, str]) -> http.client.HTTPResponse:
+    return _request(port, "GET", path, form)
+
+
 def test_http_letter_download(server, rig: Rig) -> None:  # type: ignore[no-untyped-def]
     app, port = server
     form = {"person_id": "max", "slug": LETTER_ONLY, "kind": "erasure"}
-    assert _post(port, "/letter", {**form, "token": "wrong"}).status == 403
-    response = _post(port, "/letter", {**form, "token": app.token})
+    assert _get(port, "/letter", {**form, "token": "wrong"}).status == 403
+    assert _get(port, "/letter", form).status == 403
+    assert _request(port, "POST", "/letter", {**form, "token": app.token}).status == 404
+    response = _get(port, "/letter", {**form, "token": app.token})
     assert response.status == 200
     assert response.getheader("Content-Type") == "application/pdf"
     disposition = response.getheader("Content-Disposition") or ""
@@ -466,7 +473,7 @@ def test_http_letter_download(server, rig: Rig) -> None:  # type: ignore[no-unty
     assert NAME not in disposition
     assert "Ikadis Finance GmbH" in text_of(response.read())
     # a letter that cannot be made: back to the page with a message
-    response = _post(port, "/letter", {"ref": "2026-NOPE2222", "token": app.token})
+    response = _get(port, "/letter", {"ref": "2026-NOPE2222", "token": app.token})
     assert response.status == 303
     assert response.getheader("Location") == "/api/hassio_ingress/tok/?ref=2026-NOPE2222"
     assert any(m.startswith("No letter:") for m in app.flash)
@@ -481,3 +488,177 @@ def test_letter_for_a_broker_without_postal_address(snapshot: Snapshot, clock: C
     text = text_of(data)
     assert "ACME Adress GmbH" in text
     assert f"Mein Zeichen: {request.reference}" in text
+    rig.store.update(request.id, rig.clock(), post_asked=1)
+    page = web.render_request(make_app(rig, snapshot), "", request.reference)
+    assert page is not None and web._NO_ADDRESS in page
+
+
+# review fixes --------------------------------------------------------------------------------
+
+
+def test_reply_to_a_printed_letter_before_marking_records_it(rig: Rig) -> None:
+    name, _ = rig.tracker.post_pdf("max", LETTER_ONLY, "erasure")
+    reference = name.removesuffix("-erasure.pdf")
+    rig.clock.set_day(TODAY + timedelta(days=5))
+    mail = IncomingMail(
+        uid=7,
+        subject=f"Ihre Anfrage (Mein Zeichen: {reference})",
+        sender="datenschutz@ikadis.example",
+        message_id="<answer-7@ikadis.example>",
+        text="Sehr geehrter Herr Mustermann, wir haben Ihre Daten gelöscht.",
+    )
+    assert rig.tracker.apply_mail(mail) == 1
+    request = rig.store.by_reference(reference)
+    assert request is not None and request.person_id == "max"
+    assert request.posted_date == TODAY == request.sent_date  # the day it was printed
+    assert request.status != "sent"  # the reply was matched and classified
+    assert [m.direction for m in rig.store.messages(request.id)] == ["out", "in"]
+    assert due_kinds(rig) == [("max", "objection", 1)]
+    with pytest.raises(KeyError):
+        rig.tracker.mark_posted("max", LETTER_ONLY, "erasure", TODAY)
+    # an unknown reference changes nothing
+    assert rig.tracker.apply_mail(_reply("2026-ZZZZZZZZ", "Hallo", uid=8)) == 0
+    assert len(rig.store.all()) == 1
+
+
+def test_printing_again_keeps_the_reference_and_moves_the_day(rig: Rig) -> None:
+    name, _ = rig.tracker.post_pdf("max", LETTER_ONLY, "erasure")
+    rig.clock.set_day(TODAY + timedelta(days=3))
+    again, data = rig.tracker.post_pdf("max", LETTER_ONLY, "erasure")
+    assert again == name and "Musterstadt, 10.12.2026" in text_of(data)
+    reference = name.removesuffix("-erasure.pdf")
+    rig.tracker.apply_mail(_reply(reference, "Wir prüfen Ihre Anfrage."))
+    request = rig.store.by_reference(reference)
+    assert request is not None and request.posted_date == TODAY + timedelta(days=3)
+
+
+def test_posting_again_not_before_the_last_post(rig: Rig) -> None:
+    request = _schufa(rig)
+    rig.tracker.apply_mail(_reply(request.reference, "Bitte senden Sie es per Post."))
+    rig.clock.set_day(TODAY + timedelta(days=20))
+    rig.tracker.mark_request_posted(request.reference, TODAY + timedelta(days=10))
+    rig.tracker.set_status(request.reference, "action_needed", "Rückfrage")
+    with pytest.raises(ValueError, match=r"before 17\.12\.2026"):
+        rig.tracker.mark_request_posted(request.reference, TODAY + timedelta(days=9))
+    request = rig.tracker.mark_request_posted(request.reference, TODAY + timedelta(days=12))
+    assert request.posted_date == TODAY + timedelta(days=12)
+
+
+def test_admonition_cannot_be_posted_before_the_deadline_passed(rig: Rig) -> None:
+    request = rig.tracker.mark_posted("max", LETTER_ONLY, "erasure", TODAY)
+    rig.clock.set_day(request.deadline_date + timedelta(days=5))
+    rig.tracker.check_deadlines()
+    with pytest.raises(ValueError, match=r"before 08\.01\.2027"):
+        rig.tracker.mark_admonition_posted(request.reference, request.deadline_date)
+    # set overdue by hand before the deadline: from today on
+    other = rig.tracker.mark_posted("max", LETTER_ONLY, "objection", rig.clock.today())
+    rig.tracker.set_status(other.reference, "overdue")
+    with pytest.raises(ValueError, match=r"before 12\.01\.2027"):
+        rig.tracker.mark_admonition_posted(other.reference, rig.clock.today() - timedelta(days=1))
+    other = rig.tracker.mark_admonition_posted(other.reference, rig.clock.today())
+    assert other.admonition_posted_on == rig.clock.today().isoformat()
+
+
+def test_back_to_waiting_clears_the_posted_admonition(rig: Rig) -> None:
+    request = rig.tracker.mark_posted("max", LETTER_ONLY, "erasure", TODAY)
+    rig.clock.set_day(request.deadline_date + timedelta(days=1))
+    rig.tracker.check_deadlines()
+    request = rig.tracker.mark_admonition_posted(request.reference, rig.clock.today())
+    assert request.admonition_posted_on is not None
+    request = rig.tracker.set_status(request.reference, "sent")
+    assert request.admonition_posted_on is None and request.admonition_sent_at is None
+    assert request.posted_on == TODAY.isoformat()  # the request itself went by post
+
+
+def test_no_posting_again_while_the_admonition_runs(rig: Rig, snapshot: Snapshot) -> None:
+    request = _schufa(rig)
+    rig.store.update(request.id, rig.clock(), post_asked=1)
+    rig.clock.set_day(date(2027, 1, 8))
+    rig.tracker.check_deadlines()
+    request = rig.tracker._reload(request)
+    assert rig.tracker.can_post_request(request)
+    request = rig.tracker.send_admonition(request.reference)
+    assert not rig.tracker.can_post_request(request)
+    with pytest.raises(ValueError, match="admonition is running"):
+        rig.tracker.mark_request_posted(request.reference, rig.clock.today())
+    detail = web.render_request(make_app(rig, snapshot), "", request.reference)
+    assert detail is not None
+    assert "Letter (PDF)" in detail and "Mark the request as posted" not in detail
+    request = rig.tracker.set_status(request.reference, "done")
+    assert not rig.tracker.can_post_request(request)
+
+
+def test_paused_company_gets_no_letters(rig: Rig, snapshot: Snapshot) -> None:
+    request = rig.tracker.mark_posted("max", LETTER_ONLY, "erasure", TODAY)
+    rig.tracker.set_status(request.reference, "action_needed", "Rückfrage")
+    rig.tracker.pause(LETTER_ONLY, "max")
+    assert due_kinds(rig) == []
+    with pytest.raises(KeyError):
+        rig.tracker.post_pdf("max", LETTER_ONLY, "objection")
+    with pytest.raises(KeyError):
+        rig.tracker.mark_posted("max", LETTER_ONLY, "objection", TODAY)
+    assert not rig.tracker.can_post_request(rig.tracker._reload(request))
+    with pytest.raises(ValueError, match="paused"):
+        rig.tracker.mark_request_posted(request.reference, TODAY)
+    app = make_app(rig, snapshot)
+    detail = web.render_request(app, "", request.reference)
+    assert detail is not None
+    assert "Paused: resume the company to mark it as posted." in detail
+    assert "Mark the request as posted" not in detail
+    rig.tracker.set_status(request.reference, "overdue")
+    with pytest.raises(ValueError, match="paused"):
+        rig.tracker.mark_admonition_posted(request.reference, TODAY)
+    rig.tracker.resume(LETTER_ONLY, "max")
+    assert due_kinds(rig) == [("max", "objection", 1)]
+
+
+def test_a_mail_request_posted_once_comes_again_by_post(rig: Rig) -> None:
+    request = _schufa(rig)
+    rig.tracker.apply_mail(_reply(request.reference, "Bitte senden Sie es per Post."))
+    rig.tracker.mark_request_posted(request.reference, TODAY)
+    rig.tracker.set_status(request.reference, "done")
+    rig.clock.set_day(add_months(TODAY, 6))
+    assert ("max", "access", 2) in due_kinds(rig, "schufa")
+    assert ("schufa", "access") not in {(p.broker.slug, p.kind) for p in rig.tracker.due()}
+    name, data = rig.tracker.post_pdf("max", "schufa", "access")
+    assert request.reference not in name and "SCHUFA Holding AG" in text_of(data)
+    again = rig.tracker.mark_posted("max", "schufa", "access", rig.clock.today())
+    assert again.cycle == 2 and again.recipient == request.recipient
+
+
+def test_new_letters_by_post_are_announced_once(snapshot: Snapshot, clock: Clock) -> None:
+    rig = Rig(snapshot, config.from_mapping(options(persons=[ME])), clock)
+    rig.tracker.send_due()
+    notices = [n for n in rig.reporter.notifications if n[0] == "letter_only"]
+    assert len(notices) == 1 and "Ikadis Finance GmbH" in notices[0][2]
+    events = [d for k, d in rig.reporter.events if d.get("reason") == "letter_only"]
+    assert [(d["person"], d["broker_slug"]) for d in events].count(("max", LETTER_ONLY)) == 1
+    rig.tracker.send_due()
+    assert len([n for n in rig.reporter.notifications if n[0] == "letter_only"]) == 1
+    # posted and done: the re-send half a year later is new again
+    for kind in ("erasure", "objection"):
+        done = rig.tracker.mark_posted("max", LETTER_ONLY, kind, TODAY)
+        rig.tracker.set_status(done.reference, "done")
+    rig.tracker.send_due()
+    assert len([n for n in rig.reporter.notifications if n[0] == "letter_only"]) == 1
+    rig.clock.set_day(add_months(TODAY, 6))
+    rig.tracker.send_due()
+    assert len([n for n in rig.reporter.notifications if n[0] == "letter_only"]) == 2
+    # a person added later
+    rig.tracker.cfg = config.from_mapping(options(persons=[ME, CHILD]))
+    rig.tracker.send_due()
+    notices = [n for n in rig.reporter.notifications if n[0] == "letter_only"]
+    assert len(notices) == 3
+    assert CHILD_NAME not in notices[-1][2] and NAME not in notices[-1][2]
+
+
+def test_dry_run_still_prints_the_admonition(rig: Rig, snapshot: Snapshot) -> None:
+    request = rig.tracker.mark_posted("max", LETTER_ONLY, "erasure", TODAY)
+    rig.clock.set_day(request.deadline_date + timedelta(days=1))
+    rig.tracker.check_deadlines()
+    rig.tracker.cfg = config.from_mapping(options(mode="dry_run"))
+    detail = web.render_request(make_app(rig, snapshot), "", request.reference)
+    assert detail is not None
+    assert "Admonition letter (PDF)" in detail and "letter=admonition" in detail
+    assert "Mark the admonition as posted" not in detail
+    assert "Mark the request as posted" not in detail

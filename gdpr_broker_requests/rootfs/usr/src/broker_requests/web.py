@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import json
 import logging
+import re
 import secrets
 import threading
 import urllib.parse
@@ -26,10 +27,15 @@ from .store import STATUSES, Request
 from .tracker import ADMONITION_DAYS, Planned, Tracker
 
 _LOGGER = logging.getLogger(__name__)
+_TOKEN_RE = re.compile(r"token=[^&\s\"]*")
 
 INGRESS_PROXY = "172.30.32.2"
 PORT = 8099
 MAX_FORM_BYTES = 65536
+_NO_ADDRESS = (
+    "<p class=muted>No postal address known for this company: write it on the letter by "
+    "hand (for your own companies: <code>address</code> in <code>custom_brokers</code>).</p>"
+)
 STATUS_LABELS = {
     "sent": "Sent",
     "reply_received": "Reply received",
@@ -73,6 +79,8 @@ cursor:pointer;font:inherit}
 select,input[type=text],input[type=date]{font:inherit;padding:4px;border-radius:6px;
 border:1px solid var(--line);background:var(--card);color:var(--fg)}
 a{color:var(--accent)}form.inline{display:inline}
+a.button{display:inline-block;background:var(--accent);color:#fff;border-radius:6px;
+padding:6px 12px;text-decoration:none}
 """
 
 
@@ -263,40 +271,38 @@ def _person_filter(cfg: Config, base: str, person: str | None) -> str:
 
 
 def _post_section(app: App, base: str, person: str | None, many: bool) -> str:
-    """Companies that take letters only, with the letters due to them."""
+    """Letters due by post, per company, and the companies that take letters only."""
     tracker = app.tracker
-    letter_only = tracker.letter_only()
-    if not letter_only:
-        return ""
-    stay = {"person": person} if person is not None else {}
     due = [p for p in tracker.post_due() if person is None or p.person.key == person]
+    companies = {b.slug: b for b in tracker.letter_only()}
+    companies.update({p.broker.slug: p.broker for p in due})
+    if not companies:
+        return ""
     parts = [
-        "<h2>By post</h2><p class=muted>These companies take requests only by letter. Print "
-        "the letter (it fits a DL window envelope), sign it, post it and mark it as posted "
-        "with the day it went out: from then on it is tracked like a mail, with the "
-        "deadline a month later.</p>"
+        "<h2>By post</h2><p class=muted>Companies that take requests only by letter, and "
+        "re-sends to companies that got the last request by post. Print the letter (it fits "
+        "a DL window envelope), sign it, post it and mark it as posted with the day it went "
+        "out: from then on it is tracked like a mail, with the deadline a month later.</p>"
     ]
     if due and tracker.cfg.dry_run:
         parts.append(
             "<p class=muted>Dry run: print the letters to check them; set <code>mode</code> to "
             "<code>send</code> to track the ones you post.</p>"
         )
-    for broker in letter_only:
+    for broker in sorted(companies.values(), key=lambda b: b.name.casefold()):
         parts.append(
             f"<div class=card><b>{_e(broker.name)}</b><pre>{_e(broker.postal_address or '-')}</pre>"
         )
+        if not broker.postal_address:
+            parts.append(_NO_ADDRESS)
         for planned in (p for p in due if p.broker.slug == broker.slug):
             cycle = f" (cycle {planned.cycle})" if planned.cycle > 1 else ""
             who = f" · {_e(planned.person.key)}" if many else ""
-            fields = {
-                "person_id": planned.person.key,
-                "slug": broker.slug,
-                "kind": planned.kind,
-            }
+            fields = {"person_id": planned.person.key, "slug": broker.slug, "kind": planned.kind}
             parts.append(
                 f"<p>{_e(KIND_LABELS[planned.kind])}{_e(cycle)}{who}</p>"
                 + _letter_block(tracker.preview(planned))
-                + _letter_form(app, base, "Letter (PDF)", **fields, **stay)
+                + _letter_link(app, base, "Letter (PDF)", **fields)
             )
             if not tracker.cfg.dry_run:
                 parts.append(
@@ -309,7 +315,7 @@ def _post_section(app: App, base: str, person: str | None, many: bool) -> str:
                         today=tracker.today(),
                         confirm="Mark this letter as posted? The deadline is a month later.",
                         **fields,
-                        **stay,
+                        **({"person": person} if person is not None else {}),
                     )
                 )
         parts.append("</div>")
@@ -438,16 +444,11 @@ def _sent_cell(request: Request) -> str:
     return f"{sent}, by post {posted:%d.%m.%Y}"
 
 
-def _letter_form(app: App, base: str, label: str, **fields: str) -> str:
-    """A button that downloads a letter as PDF (posted with the token like the actions)."""
-    hidden = "".join(
-        f'<input type=hidden name="{_e(k)}" value="{_e(v)}">' for k, v in fields.items()
-    )
-    return (
-        f'<form class=inline method=post action="{_e(base)}/letter">'
-        f'<input type=hidden name=token value="{_e(app.token)}">{hidden}'
-        f"<button>{_e(label)}</button></form>"
-    )
+def _letter_link(app: App, base: str, label: str, **fields: str) -> str:
+    """A link that downloads a letter as PDF. It carries the token like the forms; a
+    plain GET, so the download also works where a browser fetches the file again."""
+    query = urllib.parse.urlencode({"token": app.token, **fields})
+    return f'<a class=button href="{_e(base)}/letter?{_e(query)}">{_e(label)}</a>'
 
 
 def _posted_form(
@@ -468,7 +469,7 @@ def _posted_form(
     )
 
 
-def _post_card(app: App, base: str, request: Request) -> str:
+def _post_card(app: App, base: str, request: Request, *, paused: bool) -> str:
     """Print the request as a letter and mark it as posted."""
     tracker = app.tracker
     if not request.recipient:
@@ -487,16 +488,19 @@ def _post_card(app: App, base: str, request: Request) -> str:
         "<p class=muted>The letter has the same text and reference as the mail and today's "
         "date; it fits a DL window envelope. Sign it before you post it. Marked as posted, the "
         "request waits for the company again, with the deadline a month after that day.</p>",
-        _letter_form(app, base, "Letter (PDF)", ref=request.reference),
+        "" if tracker.postal_address(request) else _NO_ADDRESS,
+        _letter_link(app, base, "Letter (PDF)", ref=request.reference),
     ]
-    if request.is_open and not tracker.cfg.dry_run:
+    if paused:
+        parts.append("<p class=muted>Paused: resume the company to mark it as posted.</p>")
+    elif tracker.can_post_request(request) and not tracker.cfg.dry_run:
         parts.append(
             " "
             + _posted_form(
                 app,
                 base,
                 "request_posted",
-                "Mark as posted",
+                "Mark the request as posted",
                 today=tracker.today(),
                 confirm="Mark the request as posted? The deadline starts again from that day.",
                 ref=request.reference,
@@ -569,7 +573,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
             "page under Companies.</div>"
         )
     if not removed and tracker.post_offered(request):
-        parts.append(_post_card(app, base, request))
+        parts.append(_post_card(app, base, request, paused=paused))
     if request.status == "overdue" and request.admonition_text and not removed:
         parts.append("<h2>Admonition</h2><div class=card>")
         if request.admonition_sent_at:
@@ -582,11 +586,11 @@ def render_request(app: App, base: str, reference: str) -> str | None:
             )
         else:
             parts.append(_letter_block(tracker.admonition(request), open_=True))
-            letter = _letter_form(
+            letter = _letter_link(
                 app, base, "Admonition letter (PDF)", ref=request.reference, letter="admonition"
             )
             if tracker.cfg.dry_run:
-                parts.append("<p class=muted>Dry run: the app does not send it.</p>")
+                parts.append("<p class=muted>Dry run: the app does not send it.</p> " + letter)
             elif paused:
                 parts.append("<p class=muted>Paused: resume the company to send it.</p>")
             else:
@@ -608,7 +612,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
                         app,
                         base,
                         "admonition_posted",
-                        "Mark as posted",
+                        "Mark the admonition as posted",
                         today=tracker.today(),
                         confirm="Mark the admonition as posted? The company gets two weeks.",
                         ref=request.reference,
@@ -739,7 +743,8 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
         server_version = "gdpr-broker-requests"
 
         def log_message(self, format: str, *args: Any) -> None:
-            _LOGGER.debug("web: " + format, *args)
+            if _LOGGER.isEnabledFor(logging.DEBUG):  # the letter links carry the token
+                _LOGGER.debug("web: %s", _TOKEN_RE.sub("token=...", format % args))
 
         def _base(self) -> str:
             return self.headers.get("X-Ingress-Path", "").rstrip("/")
@@ -765,6 +770,11 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
             if not self._allowed():
                 return
             parsed = urllib.parse.urlsplit(self.path)
+            if parsed.path == "/letter":
+                params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+                if self._token_ok(params):
+                    self._send_letter(params)
+                return
             if parsed.path not in {"/", ""}:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
@@ -785,6 +795,13 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
                 self.send_error(HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
             self._send_html(page)
+
+        def _token_ok(self, form: dict[str, str]) -> bool:
+            token = form.get("token", "").encode("utf-8", errors="replace")
+            if secrets.compare_digest(token, app.token.encode()):
+                return True
+            self.send_error(HTTPStatus.FORBIDDEN, "stale form, reload the page")
+            return False
 
         def _redirect(self, form: dict[str, str], reference: str) -> None:
             target = self._base() + "/"
@@ -821,8 +838,7 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
         def do_POST(self) -> None:
             if not self._allowed():
                 return
-            path = urllib.parse.urlsplit(self.path).path
-            if path not in {"/action", "/letter"}:
+            if urllib.parse.urlsplit(self.path).path != "/action":
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             try:
@@ -834,12 +850,7 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
                 return
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             form = {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
-            token = form.get("token", "").encode("utf-8", errors="replace")
-            if not secrets.compare_digest(token, app.token.encode()):
-                self.send_error(HTTPStatus.FORBIDDEN, "stale form, reload the page")
-                return
-            if path == "/letter":
-                self._send_letter(form)
+            if not self._token_ok(form):
                 return
             reference = form.get("ref", "")
             try:
