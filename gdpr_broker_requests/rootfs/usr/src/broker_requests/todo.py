@@ -44,6 +44,18 @@ FEATURE_DESCRIPTION = 64
 NEEDS_ACTION = "needs_action"
 COMPLETED = "completed"
 
+# Steps a request can need from you.
+STEP_REPLY = "reply"
+STEP_ADMONITION = "admonition"
+STEP_COMPLAINT = "complaint"
+STEP_LETTER = "letter"
+STEP_TEXTS = {
+    STEP_REPLY: "reply needed",
+    STEP_ADMONITION: "send the admonition",
+    STEP_COMPLAINT: "consider a complaint",
+    STEP_LETTER: "send the letter by post",
+}
+
 # What the app knows about an item it added.
 ADDING = "adding"  # add_item was called, the item's uid is not known yet
 OPEN = "open"  # on the list, not ticked off
@@ -63,6 +75,19 @@ class Meta(Protocol):
     def get_meta(self, key: str) -> str | None: ...
 
     def set_meta(self, key: str, value: str | None) -> None: ...
+
+
+class RequestLike(Protocol):
+    """The fields of a stored request the steps are made from."""
+
+    person_id: str
+    reference: str
+    broker_slug: str
+    broker_name: str
+    kind: str
+    status: str
+    admonition_sent_at: str | None
+    admonition_deadline: str | None
 
 
 class TodoApi(SupervisorApi):
@@ -114,6 +139,52 @@ def summary(person_id: str, company: str, step: str) -> str:
     if person_id:
         text = f"{person_id}: {text}"
     return " ".join(text.split())[:MAX_SUMMARY]
+
+
+def step_key(person_id: str, slug: str, kind: str, step: str) -> str:
+    """One step per person, company and request kind: "<person>/<slug>/<kind>/<step>"."""
+    return f"{person_id}/{slug}/{kind}/{step}"
+
+
+def request_steps(requests: Iterable[RequestLike], today: date) -> list[Step]:
+    """The steps open requests need from you.
+
+    A company asked something (action needed): reply. Deadline passed:
+    send the admonition from the page. The admonition's deadline passed too:
+    think about a complaint (its draft is on the page). Other requests wait
+    for the company and need nothing from you.
+    """
+    steps = []
+    for request in requests:
+        step = _request_step(request, today)
+        if step is None:
+            continue
+        steps.append(
+            Step(
+                key=step_key(request.person_id, request.broker_slug, request.kind, step),
+                summary=summary(
+                    request.person_id, request.broker_name, f"{STEP_TEXTS[step]} ({request.kind})"
+                ),
+                description=(
+                    f"Reference {request.reference}. Details and drafts on the GDPR requests"
+                    " page in Home Assistant."
+                ),
+            )
+        )
+    return steps
+
+
+def _request_step(request: RequestLike, today: date) -> str | None:
+    if request.status == "action_needed":
+        return STEP_REPLY
+    if request.status != "overdue":
+        return None
+    if not request.admonition_sent_at:
+        return STEP_ADMONITION
+    deadline = request.admonition_deadline
+    if deadline and date.fromisoformat(deadline) < today:
+        return STEP_COMPLAINT
+    return None
 
 
 def parse_items(response: Any, entity_id: str) -> list[Item]:

@@ -6,6 +6,7 @@ import json
 import threading
 import urllib.parse
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -476,3 +477,71 @@ def test_todo_api_state_and_response(ha: FakeHomeAssistant) -> None:
     }
     with pytest.raises(OSError):
         TodoApi(token="wrong", base_url=ha.url).state(ENTITY)
+
+
+@dataclass
+class FakeRequest:
+    person_id: str = "kind1"
+    reference: str = "2026-ABCDEFGH"
+    broker_slug: str = "acme"
+    broker_name: str = "ACME Adress GmbH"
+    kind: str = "erasure"
+    status: str = "sent"
+    admonition_sent_at: str | None = None
+    admonition_deadline: str | None = None
+
+
+def test_request_steps() -> None:
+    today = date(2027, 2, 1)
+    requests = [
+        FakeRequest(status="sent"),
+        FakeRequest(status="reply_received", kind="objection"),
+        FakeRequest(status="done", broker_slug="done"),
+        FakeRequest(status="action_needed", broker_slug="asks"),
+        FakeRequest(status="overdue", broker_slug="late"),
+        FakeRequest(
+            status="overdue",
+            broker_slug="admonished",
+            admonition_sent_at="2027-01-20T09:00:00+00:00",
+            admonition_deadline="2027-02-03",
+        ),
+        FakeRequest(
+            status="overdue",
+            broker_slug="ignored",
+            person_id="max",
+            kind="access",
+            admonition_sent_at="2027-01-10T09:00:00+00:00",
+            admonition_deadline="2027-01-24",
+        ),
+    ]
+    steps = todo.request_steps(requests, today)
+    assert [(s.key, s.summary) for s in steps] == [
+        ("kind1/asks/erasure/reply", "kind1: ACME Adress GmbH \u2013 reply needed (erasure)"),
+        (
+            "kind1/late/erasure/admonition",
+            "kind1: ACME Adress GmbH \u2013 send the admonition (erasure)",
+        ),
+        (
+            "max/ignored/access/complaint",
+            "max: ACME Adress GmbH \u2013 consider a complaint (access)",
+        ),
+    ]
+    assert steps[0].description.startswith("Reference 2026-ABCDEFGH.")
+
+
+def test_request_steps_follow_the_request(ha: FakeHomeAssistant, store: Store) -> None:
+    """Overdue, admonition sent and expired, then done: one item at a time."""
+    todos = todo_list(ha, store)
+    request = FakeRequest(status="overdue")
+    todos.sync(todo.request_steps([request], date(2027, 1, 10)))
+    request.admonition_sent_at = "2027-01-10T09:00:00+00:00"
+    request.admonition_deadline = "2027-01-24"
+    todos.sync(todo.request_steps([request], date(2027, 1, 10)))
+    todos.sync(todo.request_steps([request], date(2027, 1, 25)))
+    request.status = "done"
+    todos.sync(todo.request_steps([request], date(2027, 1, 30)))
+    assert [(i["summary"].split(" \u2013 ")[1], i["status"]) for i in ha.items()] == [
+        ("send the admonition (erasure)", "completed"),
+        ("consider a complaint (erasure)", "completed"),
+    ]
+    assert store.get_meta(todo.META_ITEMS) is None
