@@ -140,6 +140,42 @@ jobs:
           head -40 preview.txt
           grep -q "28 mails to 16 brokers" preview.txt
 
+  gdpr-requests-mail:
+    name: GDPR Requests against a mail server
+    runs-on: ubuntu-latest
+    env:
+      GREENMAIL_IMAGE: greenmail/standalone:2.1.17
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: gdpr_broker_requests/requirements-dev.txt
+      - name: Install dependencies
+        working-directory: gdpr_broker_requests
+        run: pip install -r requirements-dev.txt
+      - name: Shellcheck
+        run: shellcheck gdpr_broker_requests/scripts/greenmail.sh
+      - name: Start GreenMail with a test certificate for localhost
+        run: gdpr_broker_requests/scripts/greenmail.sh start "$RUNNER_TEMP/greenmail"
+      - name: Integration tests (SSL and STARTTLS)
+        working-directory: gdpr_broker_requests
+        env:
+          GDPR_IT_MAIL_HOST: localhost
+          GDPR_IT_REQUIRED: "1"
+          SSL_CERT_FILE: ${{ runner.temp }}/greenmail/cert.pem
+        run: pytest -q -rs tests/integration
+      - name: Build the image
+        run: docker build --tag gdpr-requests:ci gdpr_broker_requests
+      - name: The image sends in send mode
+        run: |
+          gdpr_broker_requests/scripts/greenmail.sh image-e2e \
+            "$RUNNER_TEMP/greenmail" gdpr-requests:ci
+      - name: GreenMail log
+        if: failure()
+        run: docker logs gdpr-greenmail 2>&1 | tail -50
+
   base-image:
     name: Pinned base images still exist
     runs-on: ubuntu-latest

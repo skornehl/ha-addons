@@ -1,6 +1,6 @@
 # https://developers.home-assistant.io/docs/apps/configuration
 name: "GDPR Data Broker Requests"
-version: "0.1.0"
+version: "0.1.1"
 slug: gdpr_broker_requests
 description: "Sends GDPR erasure, objection and access requests to German data brokers by e-mail and tracks the answers."
 url: "https://github.com/skornehl/ha-addons/tree/main/gdpr_broker_requests"
