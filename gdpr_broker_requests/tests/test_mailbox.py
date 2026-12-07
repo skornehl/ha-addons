@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+import contextlib
+import email
+import email.policy
+import imaplib
 import smtplib
+import socket
+from collections.abc import Iterator
 from email.message import EmailMessage
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
@@ -171,21 +178,28 @@ def test_append_sent_and_test() -> None:
 
 class FakeSmtp:
     """smtplib.SMTP as far as SmtpSender uses it. ``fail`` maps a step (connect,
-    login, mail, rcpt, data, write, reply, quit) to an exception or an SMTP
-    answer (code, text)."""
+    login, mail, rcpt, data, write, early, dot, reply, quit) to an exception or an
+    SMTP answer (code, text). ``early`` is what the server does after the body and
+    before the final dot: "close" the connection or send bytes. ``sock`` is our end
+    of a real socket pair, ``peer`` the server's."""
 
     instances: ClassVar[list[FakeSmtp]] = []
     fail: ClassVar[dict[str, Any]] = {}
-    utf8 = False
+    extensions: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, host: str, port: int, timeout: float = 0, **kw: Any) -> None:
         self.host, self.port = host, port
         self.calls: list[str] = []
         self.sent: list[tuple[bytes, str, list[str]]] = []
+        self.options: list[str] = []
+        self.reply_timeout: float | None = None
         self._from = ""
         self._to: list[str] = []
+        self._data = b""
         FakeSmtp.instances.append(self)
         self._raise("connect")
+        self.sock, self.peer = socket.socketpair()
+        self.sock.settimeout(timeout or None)
 
     def _raise(self, step: str) -> None:
         failure = self.fail.get(step)
@@ -202,6 +216,7 @@ class FakeSmtp:
 
     def __exit__(self, *args: Any) -> None:
         self.calls.append("quit")
+        self.close()
 
     def starttls(self, context: Any = None) -> None:
         self.calls.append("starttls")
@@ -217,10 +232,11 @@ class FakeSmtp:
         pass
 
     def has_extn(self, name: str) -> bool:
-        return name == "smtputf8" and self.utf8
+        return name.lower() in self.extensions
 
     def mail(self, sender: str, options: Any = ()) -> tuple[int, bytes]:
         self._from = sender
+        self.options = list(options)
         return self._answer("mail", 250)
 
     def rcpt(self, recipient: str) -> tuple[int, bytes]:
@@ -232,11 +248,22 @@ class FakeSmtp:
         return self._answer("data", 354)
 
     def send(self, data: bytes) -> None:
-        self._raise("write")
-        assert data.endswith(b"\r\n.\r\n")
-        self.sent.append((data, self._from, self._to))
+        dot = data == b".\r\n"
+        self.calls.append("dot" if dot else "body")
+        self._raise("dot" if dot else "write")
+        self._data += data
+        if dot:
+            self.sent.append((self._data, self._from, self._to))
+            return
+        assert not data.endswith(b"\r\n.\r\n")  # the body never ends the message
+        early = self.fail.get("early")
+        if early == "close":
+            self.peer.close()
+        elif isinstance(early, bytes):
+            self.peer.sendall(early)
 
     def getreply(self) -> tuple[int, bytes]:
+        self.reply_timeout = self.sock.gettimeout()
         return self._answer("reply", 250)
 
     def quit(self) -> None:
@@ -245,13 +272,33 @@ class FakeSmtp:
 
     def close(self) -> None:
         self.calls.append("close")
+        self.sock.close()
+        self.peer.close()
+
+
+@pytest.fixture
+def smtp(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[FakeSmtp]]:
+    monkeypatch.setattr(FakeSmtp, "instances", [])
+    monkeypatch.setattr(FakeSmtp, "fail", {})
+    monkeypatch.setattr(FakeSmtp, "extensions", frozenset())
+    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+    yield FakeSmtp
+    for instance in FakeSmtp.instances:
+        with contextlib.suppress(AttributeError):  # one that failed to connect
+            instance.close()
+
+
+def _sent_message(data: bytes) -> Any:
+    """What the server delivers: the final dot removed and leading dots undoubled."""
+    assert data.endswith(b"\r\n.\r\n")
+    lines = data[: -len(b".\r\n")].split(b"\r\n")
+    raw = b"\r\n".join(line[1:] if line.startswith(b".") else line for line in lines)
+    return email.message_from_bytes(raw, policy=email.policy.default)
 
 
 @pytest.mark.parametrize(("security", "expected"), [("starttls", True), ("none", False)])
-def test_smtp_send(monkeypatch: pytest.MonkeyPatch, security: str, expected: bool) -> None:
-    FakeSmtp.instances = []
-    FakeSmtp.fail = {}
-    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+def test_smtp_send(smtp: type[FakeSmtp], security: str, expected: bool) -> None:
+    smtp.extensions = frozenset({"8bitmime"})
     sender = SmtpSender(Smtp("smtp.example.org", 587, security, "max", "pw", "max@example.org"))
     message = EmailMessage()
     message["To"] = "datenschutz@acme.example"
@@ -259,12 +306,15 @@ def test_smtp_send(monkeypatch: pytest.MonkeyPatch, security: str, expected: boo
     message.set_content(".hidden dot\nline")
     sender.send(message)
     sender.test()
-    first, second = FakeSmtp.instances
+    first, second = smtp.instances
     assert ("starttls" in first.calls) is expected
     assert "login max" in first.calls
+    assert first.options == []  # plain ASCII needs no BODY=8BITMIME
     data, envelope_from, envelope_to = first.sent[0]
     assert envelope_from == "max@example.org" and envelope_to == ["datenschutz@acme.example"]
     assert b"\r\n..hidden dot\r\n" in data  # leading dots doubled
+    assert first.calls.index("body") < first.calls.index("dot")  # the final dot on its own
+    assert first.reply_timeout == mailbox.FINAL_DOT_TIMEOUT_SECONDS
     assert "noop" in second.calls and second.sent == []
 
 
@@ -283,69 +333,191 @@ def _message() -> EmailMessage:
     [
         ("connect", ConnectionRefusedError(111, "Connection refused"), True, False),
         ("login", smtplib.SMTPAuthenticationError(535, b"5.7.8 bad credentials"), True, False),
+        # Before RCPT nothing is about one recipient, whatever the wording.
+        ("mail", (553, b"5.7.1 sender rejected"), True, True),
+        ("mail", (550, b"5.7.1 Access denied"), True, True),
+        ("mail", (530, b"5.7.0 Must issue a STARTTLS command first"), True, True),
+        ("mail", (554, b"Transaction failed\nReject due to policy restrictions."), True, True),
+        ("mail", (452, b"4.3.1 Insufficient system storage"), True, False),
+        # RCPT: the recipient, unless the wording points at us
         ("rcpt", (550, b"5.1.1 <a@acme.example>: user unknown"), False, True),
+        (
+            "rcpt",
+            (550, b"<info@corporate-rating.example>: Recipient address rejected: User unknown"),
+            False,
+            True,
+        ),
+        ("rcpt", (550, b"Domain relay-sender-limits.example not found"), False, True),
         ("rcpt", (450, b"4.2.0 greylisted, come back later"), False, False),
+        (
+            "rcpt",
+            (450, b"4.7.1 <a@acme.example>: Recipient address rejected: Greylisted, try later"),
+            False,
+            False,
+        ),
+        # a full mailbox is the recipient's and temporary, even as a 5xx
+        (
+            "rcpt",
+            (552, b"5.2.2 <dsb@acme.example>: Recipient address rejected: Mailbox quota exceeded"),
+            False,
+            False,
+        ),
+        ("rcpt", (550, b"<dsb@acme.example>: Mailbox is full"), False, False),
         # Postfix answers a sender mismatch at RCPT: the server refuses us, not them
         ("rcpt", (553, b"5.7.1 <max@example.org>: Sender address rejected: not owned"), True, True),
+        ("rcpt", (554, b"5.7.1 <a@acme.example>: Relay access denied"), True, True),
+        (
+            "rcpt",
+            (450, b"4.7.1 <a@acme.example>: Recipient address rejected: Rate limit exceeded"),
+            True,
+            False,
+        ),
+        ("rcpt", (451, b"Temporary local problem - please try later"), True, False),
+        ("rcpt", (452, b"4.5.3 Too many recipients"), True, False),
+        ("rcpt", (550, b"5.7.1 Absender nicht berechtigt"), True, True),
+        (
+            "rcpt",
+            (450, "Zu viele Verbindungen, bitte später erneut versuchen".encode()),
+            True,
+            False,
+        ),
+        ("rcpt", (550, "5.7.0 Versandkontingent erschöpft".encode()), True, True),
         ("rcpt", (421, b"4.7.0 closing connection"), True, False),
-        ("mail", (553, b"5.7.1 sender rejected"), True, True),
-        ("data", (554, b"5.7.1 rejected as spam"), False, True),
-        ("reply", (554, b"5.2.0 SendAsDeniedException"), True, True),
-        ("reply", (452, b"4.5.3 rate limit exceeded"), True, False),
         ("rcpt", smtplib.SMTPServerDisconnected("Connection unexpectedly closed"), True, False),
-        # lost while writing: the server never saw the final dot
+        # at DATA and after the final dot: our message, and all letters look alike
+        ("data", (554, b"5.7.1 rejected as spam"), True, True),
+        ("reply", (554, b"5.2.0 SendAsDeniedException"), True, True),
+        ("reply", (554, b"Transaction failed\nReject due to policy restrictions."), True, True),
+        ("reply", (452, b"4.5.3 rate limit exceeded"), True, False),
+        # lost before the final dot was written: the server never saw it
         ("write", OSError(104, "Connection reset by peer"), True, False),
+        ("dot", BrokenPipeError(32, "Broken pipe"), True, False),
+        ("early", "close", True, False),
+        ("early", b"421 4.4.2 Timeout, closing connection\r\n", True, False),
     ],
 )
 def test_smtp_errors_say_whether_it_went_out(
-    monkeypatch: pytest.MonkeyPatch,
-    step: str,
-    failure: Any,
-    server: bool,
-    permanent: bool,
+    smtp: type[FakeSmtp], step: str, failure: Any, server: bool, permanent: bool
 ) -> None:
-    FakeSmtp.instances = []
-    FakeSmtp.fail = {step: failure}
-    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+    smtp.fail = {step: failure}
     with pytest.raises(mailbox.NotSent) as caught:
         SmtpSender(SMTP_SETTINGS).send(_message())
     assert (caught.value.server, caught.value.permanent) == (server, permanent)
     assert str(caught.value)
-    FakeSmtp.fail = {}
+    if step in {"write", "dot", "early"}:
+        assert smtp.instances[0].sent == []
+        assert "dot" not in smtp.instances[0].calls or step == "dot"
 
 
-def test_a_lost_confirmation_is_maybe_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    FakeSmtp.instances = []
-    FakeSmtp.fail = {"reply": smtplib.SMTPServerDisconnected("Connection unexpectedly closed")}
-    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+def test_an_early_answer_is_the_reason(smtp: type[FakeSmtp]) -> None:
+    smtp.fail = {"early": b"552 5.3.4 Message size exceeds fixed limit\r\n"}
+    with pytest.raises(mailbox.NotSent, match=r"552 5\.3\.4 Message size"):
+        SmtpSender(SMTP_SETTINGS).send(_message())
+    assert "dot" not in smtp.instances[0].calls
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        smtplib.SMTPServerDisconnected("Connection unexpectedly closed"),
+        TimeoutError("timed out"),
+        smtplib.SMTPResponseException(500, "Line too long."),
+        (-1, b"\x00garbage"),  # smtplib's code for an unreadable answer
+        (354, b"go ahead"),  # not an answer to the end of a message
+    ],
+)
+def test_no_clear_answer_after_the_dot_is_maybe_sent(smtp: type[FakeSmtp], failure: Any) -> None:
+    smtp.fail = {"reply": failure}
     with pytest.raises(mailbox.MaybeSent):
         SmtpSender(SMTP_SETTINGS).send(_message())
-    assert len(FakeSmtp.instances[0].sent) == 1
-    FakeSmtp.fail = {}
+    client = smtp.instances[0]
+    assert len(client.sent) == 1
+    assert client.reply_timeout == mailbox.FINAL_DOT_TIMEOUT_SECONDS
 
 
-def test_an_error_on_quit_after_sending_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
-    FakeSmtp.instances = []
-    FakeSmtp.fail = {"quit": smtplib.SMTPResponseException(421, b"closing")}
-    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+def test_an_error_on_quit_after_sending_is_ignored(smtp: type[FakeSmtp]) -> None:
+    smtp.fail = {"quit": smtplib.SMTPResponseException(421, b"closing")}
     SmtpSender(SMTP_SETTINGS).send(_message())  # no exception: it went out
-    assert len(FakeSmtp.instances[0].sent) == 1
-    assert FakeSmtp.instances[0].calls[-2:] == ["quit", "close"]
-    FakeSmtp.fail = {}
+    assert len(smtp.instances[0].sent) == 1
+    assert smtp.instances[0].calls[-2:] == ["quit", "close"]
 
 
-def test_non_ascii_recipient_without_smtputf8(monkeypatch: pytest.MonkeyPatch) -> None:
-    FakeSmtp.instances = []
-    FakeSmtp.fail = {}
-    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+TEXT_8BIT = "Löschung bitte bestätigen.\n.Punkt am Anfang\n"
+
+
+@pytest.mark.parametrize("eightbitmime", [True, False])
+def test_8bit_letters(smtp: type[FakeSmtp], eightbitmime: bool) -> None:
+    smtp.extensions = frozenset({"8bitmime"} if eightbitmime else ())
     message = _message()
-    message.replace_header("To", "datenschutz@müller.example")
+    message.set_content(TEXT_8BIT, charset="utf-8")
+    assert message["Content-Transfer-Encoding"] == "8bit"  # short lines
+    SmtpSender(SMTP_SETTINGS).send(message)
+    client = smtp.instances[0]
+    data = client.sent[0][0]
+    sent = _sent_message(data)
+    if eightbitmime:
+        assert client.options == ["BODY=8BITMIME"] and not data.isascii()
+    else:  # never 8-bit bytes to a server that did not offer them
+        assert client.options == [] and data.isascii()
+        assert sent["Content-Transfer-Encoding"] == "quoted-printable"
+    assert sent.get_content().replace("\r\n", "\n") == TEXT_8BIT
+    assert sent.get_content_charset() == "utf-8"
+    assert message["Content-Transfer-Encoding"] == "8bit"  # the caller's message is unchanged
+
+
+def test_non_ascii_domain_without_smtputf8_goes_out_in_ascii(smtp: type[FakeSmtp]) -> None:
+    message = _message()
+    message.replace_header("To", "ACME Datenschutz <datenschutz@müller.example>")
+    SmtpSender(SMTP_SETTINGS).send(message)
+    data, _sender, recipients = smtp.instances[0].sent[0]
+    assert recipients == ["datenschutz@xn--mller-kva.example"]
+    assert b"To: ACME Datenschutz <datenschutz@xn--mller-kva.example>\r\n" in data
+    assert data.isascii() and smtp.instances[0].options == []
+    assert str(message["To"]) == "ACME Datenschutz <datenschutz@müller.example>"
+
+
+def test_non_ascii_sender_domain_without_smtputf8(smtp: type[FakeSmtp]) -> None:
+    settings = Smtp("smtp.example.org", 587, "starttls", "max", "pw", "max@exämple.org")
+    message = _message()
+    message["From"] = "Max Mustermann <max@exämple.org>"
+    SmtpSender(settings).send(message)
+    data, sender, _recipients = smtp.instances[0].sent[0]
+    assert sender == "max@xn--exmple-cua.org"
+    assert b"From: Max Mustermann <max@xn--exmple-cua.org>\r\n" in data
+
+
+def test_idna_keeps_the_sharp_s() -> None:
+    # IDNA 2003 (Python's codec) would make it strasse.example, another domain.
+    assert mailbox._idna("Straße.example") == "xn--strae-oqa.example"
+    assert mailbox._idna("acme.example") == "acme.example"
+
+
+def test_non_ascii_local_part_without_smtputf8(smtp: type[FakeSmtp]) -> None:
+    message = _message()
+    message.replace_header("To", "dätenschutz@müller.example")
     with pytest.raises(mailbox.NotSent) as caught:
         SmtpSender(SMTP_SETTINGS).send(message)
     assert not caught.value.server and caught.value.permanent  # only this one, not the queue
-    monkeypatch.setattr(FakeSmtp, "utf8", True)
+    assert smtp.instances[0].sent == []
+    smtp.extensions = frozenset({"smtputf8", "8bitmime"})
     SmtpSender(SMTP_SETTINGS).send(message)
-    assert FakeSmtp.instances[-1].sent[0][2] == ["datenschutz@müller.example"]
+    client = smtp.instances[-1]
+    assert client.sent[0][2] == ["dätenschutz@müller.example"]
+    assert client.options == ["SMTPUTF8", "BODY=8BITMIME"]
+    assert "dätenschutz@müller.example".encode() in client.sent[0][0]
+
+
+def test_early_answer_on_a_quiet_connection() -> None:
+    ours, theirs = socket.socketpair()
+    with ours, theirs:
+        ours.settimeout(30)
+        client = SimpleNamespace(sock=ours)
+        assert mailbox._early_answer(client) is None  # type: ignore[arg-type]
+        assert ours.gettimeout() == 30  # back to blocking with its timeout
+        theirs.sendall(b"421 4.4.2 bye\r\n")
+        assert mailbox._early_answer(client) == "421 4.4.2 bye"  # type: ignore[arg-type]
+        theirs.close()
+        assert "closed" in (mailbox._early_answer(client) or "")  # type: ignore[arg-type]
 
 
 def _nested(depth: int) -> bytes:
@@ -401,3 +573,86 @@ def test_a_failing_header_check_does_not_stop_the_check(monkeypatch: pytest.Monk
 
     mails = reader.fetch_new(0, "42", interesting=broken)
     assert [m.uid for m in mails] == [1, 2]
+
+
+class RefusingImap(FakeImap):
+    """FakeImap whose fetch for (uid, items) gets the given answer or raises it."""
+
+    def __init__(self, messages: dict[int, bytes], refuse: dict[tuple[int, str], Any]) -> None:
+        super().__init__(messages)
+        self.refuse = refuse
+
+    def uid(self, command: str, *args: Any) -> tuple[str, list[Any]]:
+        if command == "FETCH" and (int(args[0]), args[1]) in self.refuse:
+            self.fetched.append((int(args[0]), args[1]))
+            failure = self.refuse[(int(args[0]), args[1])]
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        return super().uid(command, *args)
+
+
+def test_a_refused_fetch_is_read_again_not_dropped() -> None:
+    later = PLAIN.replace(b"answer-1", b"answer-3")
+    refused = ("NO", [b"[UNAVAILABLE] Temporary System Error"])
+    fake = RefusingImap({1: PLAIN, 2: PLAIN, 3: later}, {(2, "(BODY.PEEK[])"): refused})
+    reader = ImapReader(SETTINGS, factory=lambda _s: fake)
+    mails = reader.fetch_new(0, "42")
+    assert [m.uid for m in mails] == [1, 2]
+    assert mails[0].unreadable is None
+    unreadable = mails[1]
+    assert unreadable.unreadable == "NO [UNAVAILABLE] Temporary System Error"
+    # its headers say who sent it and when; there is no text to match
+    assert unreadable.sender == "datenschutz@acme.example" and unreadable.date is not None
+    assert unreadable.text == ""
+    # the mails after it come with it at the next check
+    assert reader.last_uid == 2
+    assert not any(uid == 3 for uid, _part in fake.fetched)
+    fake.refuse = {}
+    mails = reader.fetch_new(1, "42")  # the caller set the position back
+    assert [m.uid for m in mails] == [2, 3]
+    assert all(m.unreadable is None for m in mails)
+    assert mails[0].text.strip() == "Ihre Daten wurden gelöscht."
+
+
+@pytest.mark.parametrize(
+    "refuse",
+    [
+        {(2, "(BODY.PEEK[])"): imaplib.IMAP4.error("UID command error: BAD [b'bad uid']")},
+        {
+            (2, "(RFC822.SIZE)"): ("NO", [b"Server error"]),
+            (2, "(BODY.PEEK[HEADER])"): ("NO", [b"Server error"]),
+        },
+    ],
+)
+def test_a_bad_or_failed_fetch_marks_the_mail(refuse: dict[tuple[int, str], Any]) -> None:
+    fake = RefusingImap({1: PLAIN, 2: PLAIN}, refuse)
+    reader = ImapReader(SETTINGS, factory=lambda _s: fake)
+    mails = reader.fetch_new(1, "42")
+    assert [m.uid for m in mails] == [2]
+    assert mails[0].unreadable
+    assert reader.last_uid == 2
+
+
+def test_a_large_mail_whose_body_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mailbox, "SCAN_BODY_BYTES", 100)
+    fake = RefusingImap({1: PLAIN}, {(1, "(BODY.PEEK[])"): ("NO", [b"Server error"])})
+    mails = ImapReader(SETTINGS, factory=lambda _s: fake).fetch_new(0, "42")
+    assert mails[0].unreadable == "NO Server error"
+    assert mails[0].sender == "datenschutz@acme.example"
+
+
+def test_a_lost_connection_still_stops_the_check() -> None:
+    fake = RefusingImap(
+        {1: PLAIN, 2: PLAIN}, {(2, "(BODY.PEEK[])"): imaplib.IMAP4.abort("socket error: EOF")}
+    )
+    with pytest.raises(imaplib.IMAP4.abort):
+        ImapReader(SETTINGS, factory=lambda _s: fake).fetch_new(0, "42")
+    assert fake.logged_out
+
+
+def test_a_mail_deleted_since_the_search_is_skipped() -> None:
+    fake = RefusingImap({1: PLAIN, 2: PLAIN, 3: PLAIN}, {(2, "(BODY.PEEK[])"): ("OK", [None])})
+    reader = ImapReader(SETTINGS, factory=lambda _s: fake)
+    assert [m.uid for m in reader.fetch_new(0, "42")] == [1, 3]
+    assert reader.last_uid == 3

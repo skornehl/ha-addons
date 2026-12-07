@@ -22,7 +22,7 @@ from typing import Any, Protocol
 from . import letters, replies
 from .config import Config
 from .directory import Broker
-from .mailbox import IncomingMail, MaybeSent, NotSent, Sender
+from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
 
 _LOGGER = logging.getLogger(__name__)
@@ -781,14 +781,16 @@ class Tracker:
         last = self.store.get_meta(META_IMAP_UID)
         validity = self.store.get_meta(META_IMAP_VALIDITY)
         domains = {b.domain for b in self.brokers.values() if b.domain}
-        mails: list[IncomingMail] = reader.fetch_new(
-            int(last) if last is not None else None,
-            validity,
-            lambda mail: (
+
+        def wanted(mail: IncomingMail) -> bool:
+            return (
                 bool(replies.references_in(mail))
                 or any(replies.domain_matches(mail.sender_domain, d) for d in domains)
                 or bool(self.store.by_message_ids(mail.in_reply_to))
-            ),
+            )
+
+        mails: list[IncomingMail] = reader.fetch_new(
+            int(last) if last is not None else None, validity, wanted
         )
         position = reader.last_uid
         matched = 0
@@ -796,6 +798,10 @@ class Tracker:
             if not mail.message_id:  # so that reading it again cannot count it twice
                 mail.message_id = f"<imap-{reader.uid_validity or 0}-{mail.uid}@gdpr-requests>"
             try:
+                if mail.unreadable is not None:
+                    if mail.sender and not wanted(mail):
+                        continue  # its headers show it is not for us
+                    raise Unreadable(mail.unreadable)
                 matched += self.apply_mail(mail)
             except Exception as err:
                 if self._apply_failed(mail, err):
@@ -826,19 +832,23 @@ class Tracker:
                     "space of Home Assistant.",
                 )
             return True
+        failed = "read" if isinstance(err, Unreadable) else "matched"
         if tries < APPLY_ATTEMPTS:
             _LOGGER.warning(
-                "Mail %d could not be matched (%s); trying again at the next check", mail.uid, kind
+                "Mail %d could not be %s (%s); trying again at the next check",
+                mail.uid,
+                failed,
+                kind,
             )
             return True
         received = f"{mail.date:%d.%m.%Y}" if mail.date else "date unknown"
         sender = mail.sender_domain or "an unknown sender"
         line = (
-            f"A mail from {sender} ({received}) could not be matched and was skipped. "
+            f"A mail from {sender} ({received}) could not be {failed} and was skipped. "
             "Read it in your mailbox and set the status by hand."
         )
         _LOGGER.warning(
-            "Mail %d could not be matched %d times (%s); skipped", mail.uid, tries, kind
+            "Mail %d could not be %s %d times (%s); skipped", mail.uid, failed, tries, kind
         )
         self._skipped.append(line)
         self._reporter.notify(f"skipped_{mail.uid}", "GDPR requests: a reply was skipped", line)
@@ -931,6 +941,8 @@ class Tracker:
             body=mail.text[:20000],
             classification=verdict.status,
         )
+        if verdict.note == replies.NOTICE_NOTE:
+            return  # a delay report or read receipt is kept, but it is no answer
         values: dict[str, Any] = {"reply_at": (mail.date or now).isoformat(timespec="seconds")}
         if request.status != "done":
             status = self._reply_status(request, verdict)

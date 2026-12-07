@@ -1,12 +1,26 @@
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
-from broker_requests import replies
+from broker_requests import directory, letters, replies
+from broker_requests.config import Config
+from broker_requests.directory import Snapshot
 from broker_requests.mailbox import IncomingMail
 from broker_requests.store import Request
 
 REF = "2026-ABCDEFGH"
+GREETING = "Sehr geehrter Herr Mustermann,\n\n"
+SIGNATURE = (
+    "\n\nMit freundlichen Grüßen\nIhr Datenschutz-Team\n\n"
+    "ACME Adress GmbH | Musterweg 5 | 10115 Berlin\n"
+    "Geschäftsführer: Erika Beispiel | Amtsgericht Berlin HRB 12345\n"
+)
+REPLY_NOTE = "Reply received; read it and set the status."
+ACK_NOTE = "Acknowledgement or auto-reply."
+NOTICE_NOTE = "Delivery notice (delayed or read), no answer yet."
+BOUNCE_NOTE = "The mail bounced; the address may be outdated."
 
 
 def mail(text: str = "", **kw) -> IncomingMail:  # type: ignore[no-untyped-def]
@@ -194,3 +208,418 @@ def test_notes_name_what_was_found_not_mail_text() -> None:
     assert "Mustermann" not in verdict.note
     done = replies.classify(mail("Ihre Daten wurden gelöscht."), "erasure")
     assert done.note == "Looks done (deleted)."
+
+
+def _note(text: str, kind: str = "erasure", **kw) -> str:  # type: ignore[no-untyped-def]
+    return replies.classify(mail(text, **kw), kind).note
+
+
+# A false "done" is the worst outcome: it needs a completed statement.
+@pytest.mark.parametrize(
+    ("text", "note"),
+    [
+        # conditional
+        (
+            "Bevor Ihre Daten gelöscht werden, bitte senden Sie uns eine Kopie Ihrer "
+            "Meldebescheinigung.",
+            "The broker asks for something.",
+        ),
+        (
+            "Ihre Daten werden gelöscht, sobald uns Ihr Antrag mit Ihrer Unterschrift vorliegt.",
+            "The broker asks for a signature.",
+        ),
+        ("Ihre Daten werden innerhalb von 30 Tagen gelöscht.", REPLY_NOTE),
+        ("Die Löschung erfolgt nach Ablauf der Aufbewahrungsfrist.", REPLY_NOTE),
+        ("Ihre Daten sind gelöscht, sobald die Frist abgelaufen ist.", REPLY_NOTE),
+        ("Nach Eingang Ihres Antrags sind Ihre Daten gesperrt.", REPLY_NOTE),
+        ("Your data will be deleted within 30 days.", REPLY_NOTE),
+        # temporary
+        (
+            "Ihre Daten haben wir vorsorglich gesperrt. Ihren Antrag auf Löschung bearbeiten wir "
+            "ausschließlich per Post.",
+            "The broker asks for a letter by post.",
+        ),
+        (
+            "Ihre Adresse ist bis zur Klärung gesperrt. Bitte schicken Sie uns Ihre vollständige "
+            "frühere Anschrift.",
+            "The broker asks for something.",
+        ),
+        ("Ihre Daten haben wir vorläufig gesperrt.", REPLY_NOTE),
+        # negated, also further away than right before the participle
+        (
+            "Ihre Daten können derzeit nicht vollständig gelöscht werden, da gesetzliche "
+            "Aufbewahrungsfristen bestehen.",
+            REPLY_NOTE,
+        ),
+        ("Ihre Daten wurden noch nicht gelöscht.", REPLY_NOTE),
+        ("Es wurden keine Daten gelöscht.", REPLY_NOTE),
+        ("Wir prüfen, ob Ihre Daten gelöscht wurden.", REPLY_NOTE),
+        ("Your data has not been deleted yet.", REPLY_NOTE),
+        # not your data, not enough data to find you
+        ("Ihre Nachricht wurde automatisch gelöscht.", REPLY_NOTE),
+        ("Leider liegen uns keine ausreichenden Daten vor, um Sie zu identifizieren.", REPLY_NOTE),
+        # completed statements
+        ("Hiermit bestätigen wir, dass Ihre Daten gelöscht wurden.", "Looks done (deleted)."),
+        ("Wir haben Ihre Anfrage geprüft und Ihre Daten gelöscht.", "Looks done (deleted)."),
+        ("Ihre Daten wurden, wie gewünscht, gelöscht.", "Looks done (deleted)."),
+        (
+            "Ihre Daten wurden gelöscht, soweit keine gesetzlichen Aufbewahrungspflichten "
+            "bestehen.",
+            "Looks done (deleted).",
+        ),
+        ("Die Löschung Ihrer Daten wurde am 04.12.2026 durchgeführt.", "Looks done (deleted)."),
+        ("Wir haben Ihre personenbezogenen Daten\ngelöscht.", "Looks done (deleted)."),
+        ("Your personal data has been deleted.", "Looks done (deleted)."),
+        ("Ihre Adresse wurde für Werbezwecke gesperrt.", "Looks done (advertising block)."),
+        (
+            "Wir haben Ihre Anschrift in unsere Robinsonliste aufgenommen.",
+            "Looks done (advertising block).",
+        ),
+        (
+            "Ihren Widerspruch haben wir in unserem System gespeichert.",
+            "Looks done (objection noted).",
+        ),
+        ("Zu Ihrer Person liegen uns keine weiteren Daten vor.", "Looks done (no data stored)."),
+        ("We do not hold any personal data about you.", "Looks done (no data stored)."),
+    ],
+)
+def test_done_needs_a_completed_statement(text: str, note: str) -> None:
+    assert _note(GREETING + text + SIGNATURE) == note
+
+
+# Any ask, also a weak one, beats done wording.
+@pytest.mark.parametrize(
+    ("text", "note"),
+    [
+        (
+            "Ihre Daten wurden für Werbezwecke gesperrt. Für die Löschung bitte senden Sie uns "
+            "Ihre Kundennummer.",
+            "The broker asks for something.",
+        ),
+        (
+            "Ihre Daten wurden gelöscht. Den Werbewiderspruch nehmen wir nur per Post entgegen.",
+            "The broker asks for a letter by post.",
+        ),
+        (
+            "Ihre Adresse wurde gesperrt. Bitte lassen Sie uns den Antrag unterschrieben zukommen.",
+            "The broker asks for a signature.",
+        ),
+        (
+            "Your data has been deleted. To close your account, please send us your customer "
+            "number.",
+            "The broker asks for something.",
+        ),
+    ],
+)
+def test_any_ask_beats_done(text: str, note: str) -> None:
+    assert _note(GREETING + text + SIGNATURE) == note
+
+
+# Closing lines are no asks; real asks in the same words still are.
+@pytest.mark.parametrize(
+    ("text", "note"),
+    [
+        (
+            "wir haben Ihre personenbezogenen Daten gelöscht und Ihre Anschrift in unsere "
+            "Werbesperrdatei aufgenommen.\n\nWeitere Informationen zum Datenschutz finden Sie "
+            "unter www.acme.example/datenschutz.",
+            "Looks done (deleted).",
+        ),
+        (
+            "vielen Dank für die Übersendung Ihrer Ausweiskopie. Ihre Daten wurden gelöscht; die "
+            "Ausweiskopie haben wir nach der Prüfung ebenfalls vernichtet.",
+            "Looks done (deleted).",
+        ),
+        (
+            "Ihr Widerspruch wurde vermerkt. Sie erhalten von uns keine Werbung mehr.\n\nBei "
+            "Fragen nutzen Sie gerne unser Kontaktformular unter www.acme.example/kontakt.",
+            "Looks done (objection noted).",
+        ),
+        (
+            "Ihr Widerspruch wurde vermerkt. Nutzen Sie für Anliegen gerne unser Kontaktformular.",
+            "Looks done (objection noted).",
+        ),
+        (
+            "Ihre Adresse wurde für Werbezwecke gesperrt.\n\nFür weitere Informationen zur "
+            "Verarbeitung Ihrer Daten lesen Sie bitte unsere Datenschutzhinweise.",
+            "Looks done (advertising block).",
+        ),
+        (
+            "your data have been deleted.\n\nFor additional information please see our privacy "
+            "policy. If you have any questions, please send us an e-mail.",
+            "Looks done (deleted).",
+        ),
+        (
+            "Ihre Daten wurden gelöscht. Sollten Sie noch Fragen haben, wenden Sie sich bitte "
+            "postalisch an uns.",
+            "Looks done (deleted).",
+        ),
+        (
+            "Ihre Daten wurden gelöscht. Eine Unterschrift ist dafür nicht erforderlich.",
+            "Looks done (deleted).",
+        ),
+        ("Zu Ihrer Person liegen uns keine weiteren Daten vor.", "Looks done (no data stored)."),
+        # still asks
+        (
+            "Bitte stellen Sie Ihren Antrag über unser Kontaktformular.",
+            "The broker asks for a form.",
+        ),
+        (
+            "Ohne weitere Angaben können wir Ihre Anfrage nicht bearbeiten.",
+            "The broker asks for more data.",
+        ),
+        (
+            "Vielen Dank für Ihre Ausweiskopie. Leider ist sie nicht lesbar, bitte senden Sie uns "
+            "eine neue Kopie.",
+            "The broker asks for something.",
+        ),
+        (
+            "Bitte senden Sie uns eine Kopie Ihres Ausweises, die nach der Prüfung vernichtet "
+            "wird.",
+            "The broker asks for an ID document.",
+        ),
+    ],
+)
+def test_closing_lines_are_no_asks(text: str, note: str) -> None:
+    assert _note(GREETING + text + SIGNATURE) == note
+
+
+EARLIER_ID_REQUEST = (
+    "Sehr geehrter Herr Mustermann,\n\nbitte senden Sie uns eine Kopie Ihres Ausweises und "
+    "Ihre Unterschrift. Wir benötigen zusätzlich Ihr Geburtsdatum."
+)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "-----Ursprüngliche Nachricht-----\nVon: ACME Datenschutz <datenschutz@acme.example>\n"
+        "Gesendet: Freitag, 4. Dezember 2026 09:00\nAn: Max Mustermann\nBetreff: Ihr Antrag\n",
+        "-----Original Message-----\nFrom: ACME Privacy <privacy@acme.example>\n"
+        "Sent: Friday, December 4, 2026 9:00 AM\nTo: Max Mustermann\nSubject: Your request\n",
+        "________________________________\nVon: ACME Datenschutz <datenschutz@acme.example>\n"
+        "Gesendet: Freitag, 4. Dezember 2026 09:00\nAn: Max Mustermann\nBetreff: Ihr Antrag\n",
+        "From: ACME Privacy <privacy@acme.example>\nSent: Friday, December 4, 2026 9:00 AM\n"
+        "To: Max Mustermann\nSubject: Your request\n",
+        # Outlook HTML flattened into one line
+        "Von: ACME Datenschutz <datenschutz@acme.example> Gesendet: Freitag, 4. Dezember 2026 "
+        "09:00 An: Max Mustermann Betreff: Ihr Antrag ",
+        # Gmail header wrapped over two lines, quote not marked with ">"
+        "Am Fr., 4. Dez. 2026 um 09:00 Uhr schrieb ACME Datenschutz <\n"
+        "datenschutz@acme.example>:\n",
+    ],
+)
+def test_outlook_and_unmarked_quotes_are_cut(header: str) -> None:
+    text = f"Ihre Daten wurden gelöscht.{SIGNATURE}\n{header}{EARLIER_ID_REQUEST}"
+    assert _note(text) == "Looks done (deleted)."
+
+
+@pytest.mark.parametrize(
+    ("text", "note"),
+    [
+        (
+            "um Ihre Anfrage bearbeiten zu können, bitten wir Sie, uns Ihr Geburtsdatum "
+            "mitzuteilen.",
+            "The broker asks for more data.",
+        ),
+        (
+            "zur Prüfung teilen Sie uns bitte Ihre frühere Anschrift mit.",
+            "The broker asks for more data.",
+        ),
+        (
+            "damit Ihre Daten gelöscht werden können, senden Sie uns bitte Ihre frühere Anschrift.",
+            "The broker asks for something.",
+        ),
+        (
+            "Ihre Daten werden gelöscht, sobald Sie Ihre Identität bestätigt haben.",
+            "The broker asks for an ID document.",
+        ),
+        (
+            "bitte bestätigen Sie Ihre Anfrage über den folgenden Link: "
+            "https://acme.example/bestaetigen?id=1",
+            "The broker asks for a confirmation.",
+        ),
+        (
+            "um Ihre Anfrage zu bestätigen, klicken Sie bitte auf den folgenden Link.",
+            "The broker asks for a confirmation.",
+        ),
+        (
+            "Please confirm your request by clicking the link below.",
+            "The broker asks for a confirmation.",
+        ),
+        ("Wir bitten um Mitteilung Ihres Geburtsdatums.", "The broker asks for something."),
+    ],
+)
+def test_more_asks(text: str, note: str) -> None:
+    assert _note(GREETING + text + SIGNATURE) == note
+
+
+def test_only_a_header_line_starts_a_quote() -> None:
+    # "Am ... schrieben Sie uns" is the broker's own text
+    assert _note(
+        "Am 07.12.2026 schrieben Sie uns wegen Ihrer Daten. Bitte senden Sie uns eine Kopie "
+        "Ihres Ausweises."
+    ) == ("The broker asks for an ID document.")
+    assert _note(
+        "Am 07.12. schrieben Sie uns, dass Sie keine Werbung mehr wünschen. Ihr Widerspruch "
+        "wurde vermerkt.",
+        "objection",
+    ) == ("Looks done (objection noted).")
+    # a header line with a colon starts one; "> " lines are left out, not the text below
+    quoted = (
+        "Ihre Daten wurden gelöscht.\n\n"
+        "Am 04.12.2026 um 09:00 schrieb ACME Datenschutz <datenschutz@acme.example>:\n"
+        "> Bitte senden Sie uns eine Kopie Ihres Ausweises.\n"
+    )
+    assert _note(quoted) == "Looks done (deleted)."
+    bottom = (
+        "On Fri, Dec 4, 2026 at 9:00 AM Max Mustermann <max.mustermann@example.org> wrote:\n"
+        "> Bitte löschen Sie sämtliche Daten. Ausweis ... Formular\n\n"
+        "Ihre Daten wurden gelöscht."
+    )
+    assert _note(bottom) == "Looks done (deleted)."
+    assert replies.own_text(bottom).strip() == "Ihre Daten wurden gelöscht."
+    # a ticket system heading the broker's own mail is no quote
+    ticket = (
+        "Von: ACME Datenschutz <datenschutz@acme.example>\nDatum: 07.12.2026\n"
+        "Betreff: Ihre Anfrage\n\nBitte senden Sie uns eine Kopie Ihres Ausweises."
+    )
+    assert _note(ticket) == "The broker asks for an ID document."
+
+
+POSTFIX_DELAY = (
+    "This is the mail system at host mail.example.org.\n\n"
+    "# THIS IS A WARNING ONLY. YOU DO NOT NEED TO RESEND YOUR MESSAGE. #\n\n"
+    "Your message could not be delivered for 4.0 hours.\n"
+    "It will be retried until it is 5.0 days old.\n\n"
+    "From: Max Mustermann <max.mustermann@example.org>\nTo: datenschutz@acme.example\n"
+    f"Subject: Antrag auf Löschung (Mein Zeichen: {REF})"
+)
+POSTFIX_FAILED = (
+    "This is the mail system at host mail.example.org.\n\n"
+    "I'm sorry to have to inform you that your message could not be delivered to one or more "
+    "recipients.\n\n<datenschutz@acme.example>: host mx.acme.example said: 550 5.1.1 "
+    "<datenschutz@acme.example>: Recipient address rejected: User unknown"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "subject", "note"),
+    [
+        ("550 user unknown", "Undelivered Mail Returned to Sender", BOUNCE_NOTE),
+        (POSTFIX_FAILED, "Undelivered Mail Returned to Sender", BOUNCE_NOTE),
+        (
+            "Reporting-MTA: dns; mail.example.org\n\nFinal-Recipient: rfc822; "
+            "datenschutz@acme.example\nAction: failed\nStatus: 5.1.1",
+            "Delivery Status Notification (Failure)",
+            BOUNCE_NOTE,
+        ),
+        # a report that says nothing clear counts as a bounce
+        (f"Subject: Antrag (Mein Zeichen: {REF})", "Returned mail", BOUNCE_NOTE),
+        (POSTFIX_DELAY, "Delayed Mail (still being retried)", NOTICE_NOTE),
+        (
+            "Reporting-MTA: dns; mail.example.org\n\nFinal-Recipient: rfc822; "
+            "datenschutz@acme.example\nAction: delayed\nStatus: 4.4.1",
+            "Delivery Status Notification (Delay)",
+            NOTICE_NOTE,
+        ),
+        (
+            "Die Zustellung an diese Empfänger oder Gruppen ist verzögert: "
+            "datenschutz@acme.example",
+            "Zustellung verzögert: Antrag",
+            NOTICE_NOTE,
+        ),
+        # read receipts
+        (
+            "Ihre Nachricht\n\nAn: datenschutz@acme.example\nBetreff: Antrag\n\n"
+            "wurde am 07.12.2026 10:20 gelesen.",
+            f"Gelesen: Antrag (Mein Zeichen: {REF})",
+            NOTICE_NOTE,
+        ),
+        (
+            "This is a Return Receipt for the mail that you sent to datenschutz@acme.example.",
+            f"Return Receipt (displayed) - Antrag (Mein Zeichen: {REF})",
+            NOTICE_NOTE,
+        ),
+    ],
+)
+def test_only_a_failed_delivery_is_a_bounce(text: str, subject: str, note: str) -> None:
+    assert _note(text, subject=subject, bounce=True, auto_submitted=True) == note
+
+
+def test_returned_letter_does_not_change_the_report(snapshot: Snapshot, cfg: Config) -> None:
+    letter = _letters(snapshot, cfg)[0]
+    returned = f"\n\n{letter.subject}\n{letter.body}"
+    assert _note(POSTFIX_FAILED + returned, bounce=True) == BOUNCE_NOTE
+    assert _note(POSTFIX_DELAY + returned, bounce=True) == NOTICE_NOTE
+
+
+@pytest.mark.parametrize(
+    ("text", "note"),
+    [
+        ("Ihre Daten wurden gelöscht.", "Looks done (deleted)."),
+        (
+            "Wir haben Ihre Anfrage erhalten. Zur Bearbeitung benötigen wir eine Kopie Ihres "
+            "Ausweises.",
+            "The broker asks for an ID document.",
+        ),
+        ("Eingangsbestätigung: Wir haben Ihre Anfrage erhalten.", ACK_NOTE),
+        ("gelöscht", ACK_NOTE),
+        ("Ich bin bis zum 15.12.2026 nicht im Büro.", ACK_NOTE),
+        ("Dieses Postfach wird nicht mehr betreut. Ihre E-Mail wurde gelöscht.", ACK_NOTE),
+    ],
+)
+def test_automated_mail_is_read_for_asks_and_done_first(text: str, note: str) -> None:
+    assert _note(text, auto_submitted=True) == note
+
+
+def _letters(snapshot: Snapshot, cfg: Config) -> list[letters.Letter]:
+    """Every request and admonition this app sends, for every bundled broker."""
+    out: list[letters.Letter] = []
+    for broker in directory.brokers(snapshot):
+        for kind in letters.plan(broker):
+            out.append(
+                letters.request_letter(
+                    snapshot.templates,
+                    broker,
+                    cfg.identity,
+                    kind=kind,
+                    reference=REF,
+                    today=date(2026, 12, 7),
+                )
+            )
+            out.extend(
+                letters.admonition_letter(
+                    snapshot.templates,
+                    broker,
+                    cfg.identity,
+                    kind=kind,
+                    reference=REF,
+                    sent=date(2026, 11, 2),
+                    replied=replied,
+                    today=date(2026, 12, 7),
+                )
+                for replied in (False, True)
+            )
+    return out
+
+
+def test_own_letters_trigger_nothing(snapshot: Snapshot, cfg: Config) -> None:
+    sent = _letters(snapshot, cfg)
+    assert {letter.kind for letter in sent} == {"erasure", "objection", "access", "admonition"}
+    for letter in sent:
+        # unquoted, as in a returned mail or a ticket system's history
+        assert _note(letter.body, "access", subject=f"AW: {letter.subject}") == REPLY_NOTE
+        quoted = "\n".join(f"> {line}" for line in letter.body.splitlines())
+        reply = (
+            f"Ihre Daten wurden gelöscht.{SIGNATURE}\n"
+            f"Am 07.12.2026 um 10:15 schrieb Max Mustermann <max.mustermann@example.org>:\n"
+            f"{quoted}"
+        )
+        assert _note(reply, subject=f"AW: {letter.subject}") == "Looks done (deleted)."
+        outlook = (
+            f"Vielen Dank für Ihre Nachricht.{SIGNATURE}\n-----Ursprüngliche Nachricht-----\n"
+            f"Von: Max Mustermann <max.mustermann@example.org>\nGesendet: Montag, 7. Dezember "
+            f"2026 10:15\nAn: datenschutz@acme.example\nBetreff: {letter.subject}\n\n{letter.body}"
+        )
+        assert _note(outlook, subject=f"AW: {letter.subject}") == REPLY_NOTE

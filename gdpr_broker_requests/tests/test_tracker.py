@@ -644,6 +644,39 @@ def test_a_mail_that_always_fails_is_skipped(snapshot, cfg, clock, monkeypatch) 
     assert "skipped_1" in [n[0] for n in rig.reporter.notifications]
 
 
+def test_an_unreadable_reply_is_read_again_then_reported(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    reference = rig.store.all()[0].reference
+    reader = FakeReader([])
+    rig.tracker.check_inbox(reader)
+    unreadable = _reply(reference, "", uid=1)
+    unreadable.unreadable = "NO [UNAVAILABLE] try later"
+    done = _reply(reference, "Ihre Daten wurden gelöscht.", uid=2, message_id="<r2@acme.example>")
+    reader.mails = [unreadable, done]
+    for _ in range(APPLY_ATTEMPTS - 1):
+        assert rig.tracker.check_inbox(reader) == 0
+        assert rig.store.get_meta("imap_last_uid") == "0"  # read again, with the one after it
+    # never applied with its empty text: the request is still open
+    assert rig.store.by_reference(reference).status == "sent"  # type: ignore[union-attr]
+    assert rig.tracker.check_inbox(reader) == 1  # skipped; the next one is applied
+    assert any("could not be read" in p for p in rig.tracker.send_problems())
+    assert "skipped_1" in [n[0] for n in rig.reporter.notifications]
+
+
+def test_an_unreadable_mail_not_for_us_is_passed_quietly(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    reader = FakeReader([])
+    rig.tracker.check_inbox(reader)
+    newsletter = IncomingMail(uid=1, subject="Newsletter", sender="news@shop.example")
+    newsletter.unreadable = "BAD"
+    reader.mails = [newsletter]
+    assert rig.tracker.check_inbox(reader) == 0
+    assert rig.store.get_meta("imap_last_uid") == "1"
+    assert rig.reporter.notifications == []
+
+
 def test_nothing_goes_out_before_the_first_mailbox_check(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = _one_broker_rig(snapshot, cfg, clock)
     rig.store.set_meta("imap_last_uid", None)
@@ -665,6 +698,27 @@ def test_nothing_goes_out_before_the_first_mailbox_check(snapshot, cfg, clock) -
     )
     assert rig.tracker.check_inbox(reader) == 1
     assert rig.store.by_reference(erasure.reference).status == "action_needed"  # type: ignore[union-attr]
+
+
+def test_a_delay_report_is_kept_but_changes_nothing(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    delay = IncomingMail(
+        uid=5,
+        subject="Delayed Mail (still being retried)",
+        sender="mailer-daemon@mx.example.org",
+        text="Action: delayed\nStatus: 4.4.1\n\n"
+        f"Subject: Antrag (Mein Zeichen: {erasure.reference})",
+        bounce=True,
+    )
+    assert rig.tracker.check_inbox(FakeReader([delay])) == 1
+    request = rig.store.by_reference(erasure.reference)
+    assert request is not None
+    assert (request.status, request.reply_at) == ("sent", None)
+    assert [m.subject for m in rig.store.messages(request.id) if m.direction == "in"] == [
+        "Delayed Mail (still being retried)"
+    ]
 
 
 def test_no_mailbox_no_wait(snapshot, clock) -> None:  # type: ignore[no-untyped-def]

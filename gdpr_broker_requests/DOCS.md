@@ -66,10 +66,13 @@ sensors only carry company names, request types and references.
 If the mail server refuses the login, refuses your sender address or cannot
 be reached, the app stops and tries again after 5 minutes, then 10, 20 and so
 on up to every 6 hours, so a wrong password does not lock your account. The
-same happens when three companies in a row are refused: then the server
-refuses you, not them. A single company address the server refuses for good
-(5xx) is not tried again until a restart or a broker list update; you get a
-notification. The page shows what is paused and why.
+same happens when three different company addresses in a row are refused and
+no mail went through in the last 24 hours: then it is unclear whether the
+server refuses you or them, so those companies go last next time and the
+others first. Once a mail goes through, refusals count as the company's. A
+single company address the server refuses for good (5xx) is not tried again
+until a restart or a broker list update; you get a notification. The page
+shows what is paused and why.
 
 A mail is stored before it goes out, so nothing is sent twice. If the
 connection breaks while the server confirms a mail, or the app stops in the
@@ -94,7 +97,9 @@ to a request by:
 
 1. the reference in subject or text,
 2. the `In-Reply-To`/`References` headers,
-3. the sender's domain (all open requests to that company).
+3. the sender's domain (all open requests to that company). If it matches
+   several requests, a reply that looks done closes none of them: it is
+   added to each, and you set the status.
 
 It then guesses what the answer means from its wording, without the quoted
 original below it:
@@ -110,9 +115,9 @@ original below it:
 The guess can be wrong. Read the answers and correct the status on the
 request's page; a note field is there for what you did. Wording like "please
 write to us by post" only counts as "Needs ID/action" when the answer does
-not also say the request is done. A reply the app cannot process even after
-three tries is skipped; the page and a notification name its sender's domain
-so you can set the status by hand.
+not also say the request is done. A reply the app cannot process or the mail
+server does not hand out, even after three tries, is skipped; the page and a
+notification name its sender's domain so you can set the status by hand.
 
 ### Deadlines
 
