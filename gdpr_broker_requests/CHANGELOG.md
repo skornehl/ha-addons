@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- The counts in Home Assistant (open, overdue, needing action, done, next deadline) are updated after every mail sent, not only when the whole batch is out. On a first run with about 28 mails 20 s apart they stayed at 0 for about ten minutes.
+
 ## 0.6.0
 
 - Optional list "more credit agencies" (`more-credit-agencies`): BFS finance, BFS health finance, DEMDA and Intrum Information Services get an access request (Art. 15) only, like the credit agencies. Switch it on per person with `more_credit_agencies` (off by default); in `send` mode the companies are held until you release them on the page.
