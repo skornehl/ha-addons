@@ -73,6 +73,12 @@ CHOSEN = {
 }
 
 
+def test_a_checked_address_keeps_a_chosen_company() -> None:
+    fixes = {"postonly": {"email": "dsb@postonly.example", "source": "https://x", "checked": "x"}}
+    pick = update.pick_chosen(RECORDS, set(), {"postonly": "credit agency"}, fixes)
+    assert pick.picked == ["postonly"]
+
+
 def test_pick_chosen() -> None:
     pick = update.pick_chosen(RECORDS, {"bonitas", "listco"}, CHOSEN)
     assert pick.picked == ["scoreco"]

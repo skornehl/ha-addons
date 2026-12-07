@@ -75,8 +75,7 @@ Data; infoscore is in the credit agencies pack already.
 
 DEMDA's Datenanfragen.de record names its product address. The app writes to
 the privacy officer that DEMDA's own privacy policy names for access requests
-and adds the birth date and previous addresses it asks for, when the person
-has them. Such corrections come with the page they were read from and the day;
+and adds the birth date and the previous addresses it asks for. Such corrections come with the page they were read from and the day;
 they are part of the app (`checked` in the bundled snapshot) and an update of
 the broker list does not undo them.
 
@@ -95,11 +94,12 @@ Each letter only carries what that company's database record asks for:
   address (e.g. at work) may answer that it has no data,
 - previous addresses for address traders that ask for the address (if the
   person wants that pack) and
-  for companies whose record asks for them (AZ Direct, infoscore, Besurance HIS); SCHUFA only wants them after
+  for companies whose record asks for them (AZ Direct, infoscore, Besurance HIS,
+  DEMDA); SCHUFA only wants them after
   a move in the last 12 months and does not get them,
 - the birth date only where the record asks for it (Regis24, infoscore,
-  Besurance HIS). Without a birth date those companies may ask back; the
-  preview says so.
+  Besurance HIS, DEMDA). Without a birth date those companies may ask back;
+  the preview says so.
 
 Personal data stays in the app options and in the app's `/data` folder
 (which is part of Home Assistant backups). It is never logged. Logs, events,

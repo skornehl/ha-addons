@@ -21,7 +21,6 @@
     },
     {
      "desc": "Geburtsdatum",
-     "optional": true,
      "type": "birthdate"
     },
     {
@@ -855,7 +854,7 @@
    "web": "https://zoominfo.com"
   }
  },
- "fetched": "2026-12-07T14:05:27+00:00",
+ "fetched": "2026-12-07T14:12:59+00:00",
  "license": "CC0-1.0",
  "packs": {
   "address-brokers": [

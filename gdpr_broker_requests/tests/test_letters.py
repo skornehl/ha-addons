@@ -459,6 +459,7 @@ def test_letters_for_every_more_credit_agency(snapshot: Snapshot) -> None:
         assert letter.to == target.email
         assert letter.missing == (), target.slug
         assert f"Name: {NAME}" in letter.body, target.slug
+        assert f"Adresse: {ADDRESS}" in letter.body, target.slug
         assert not re.search(r"[{}\[\]<>]", letter.body), target.slug
 
 
@@ -475,5 +476,24 @@ def test_demda_gets_birth_date_and_previous_addresses(snapshot: Snapshot) -> Non
     )
     assert missing == ()
     data, missing = letters.id_data(demda, replace(MORE, birth_date=None, previous_addresses=()))
+    assert data == f"Name: {NAME}\nAdresse: {ADDRESS}\n"
+    assert missing == ("Geburtsdatum",)  # the preview says DEMDA may ask back
+
+
+def test_every_company_asking_for_an_address_gets_the_current_one(snapshot: Snapshot) -> None:
+    for target in directory.brokers(snapshot, packs=directory.PACKS):
+        if not any(e.type == "address" for e in target.elements):
+            continue
+        data, _ = letters.id_data(target, MORE)
+        assert f": {ADDRESS}\n" in data, target.slug
+
+
+def test_an_optional_only_address_element_is_the_current_address() -> None:
+    target = broker(
+        "billco",
+        packs=(PACK_MORE_CREDIT_AGENCIES,),
+        elements=(Element("name", "Name"), Element("address", "Adresse", optional=True)),
+    )
+    data, missing = letters.id_data(target, MORE)
     assert data == f"Name: {NAME}\nAdresse: {ADDRESS}\n"
     assert missing == ()

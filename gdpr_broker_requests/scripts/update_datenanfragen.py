@@ -102,7 +102,7 @@ CHECKED: dict[str, dict[str, Any]] = {
         "address": "Am Wandrahm 2\n28195 Bremen\nDeutschland",
         "required-elements": [
             {"type": "name", "desc": "Name"},
-            {"type": "birthdate", "desc": "Geburtsdatum", "optional": True},
+            {"type": "birthdate", "desc": "Geburtsdatum"},
             {"type": "address", "desc": "Adresse"},
             {"type": "address", "desc": "Frühere Adressen (letzte fünf Jahre)", "optional": True},
         ],
@@ -164,12 +164,14 @@ def pick_chosen(
     records: Iterable[Mapping[str, Any]],
     taken: Iterable[str],
     chosen: Mapping[str, str],
+    checked: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Pick:
     """The hand-picked companies that can be part of a pack of the app.
 
     A company is dropped when its record is gone, has no e-mail address any
-    more or is in another pack already.
+    more (and no checked one) or is in another pack already.
     """
+    checked = checked or {}
     taken = set(taken)
     by_slug = {str(r.get("slug") or ""): r for r in records}
     picked: list[str] = []
@@ -180,7 +182,7 @@ def pick_chosen(
             dropped[slug] = "in another pack already"
         elif record is None:
             dropped[slug] = "no record in the data any more"
-        elif not str(record.get("email") or "").strip():
+        elif not str(checked.get(slug, {}).get("email") or record.get("email") or "").strip():
             dropped[slug] = "no e-mail address any more"
         else:
             picked.append(slug)
@@ -256,7 +258,8 @@ def build(
     taken = {slug for members in base.packs.values() for slug in members}
     more = pick_more_address_brokers(records, taken, misfits)
     chosen = MORE_CREDIT_AGENCIES if credit_agencies is None else credit_agencies
-    credit = pick_chosen(records, taken | set(more.picked), chosen)
+    fixes = CHECKED if checked is None else checked
+    credit = pick_chosen(records, taken | set(more.picked), chosen, fixes)
     picks = {
         directory.PACK_MORE_ADDRESS_BROKERS: more,
         directory.PACK_MORE_CREDIT_AGENCIES: credit,
@@ -269,7 +272,6 @@ def build(
             companies[slug] = directory.keep_fields(by_slug[slug])
         packs[pack] = pick.picked
     members = {slug for pack in packs.values() for slug in pack}
-    fixes = CHECKED if checked is None else checked
     kept = {slug: dict(fix) for slug, fix in sorted(fixes.items()) if slug in members}
     return replace(base, packs=packs, companies=companies, checked=kept), picks
 

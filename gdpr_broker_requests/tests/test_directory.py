@@ -169,7 +169,7 @@ def test_bundled_checked_corrections(snapshot: Snapshot) -> None:
     assert demda.postal_address.startswith("Am Wandrahm 2")
     assert [(e.type, e.optional) for e in demda.elements] == [
         ("name", False),
-        ("birthdate", True),
+        ("birthdate", False),
         ("address", False),
         ("address", True),
     ]
