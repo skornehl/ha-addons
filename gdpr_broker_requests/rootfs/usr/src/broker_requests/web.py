@@ -198,8 +198,9 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
     if held:
         parts.append(f"<h2>New, held until you release them ({len(held)})</h2>")
         parts.append(
-            "<p class=muted>These brokers are new: from a broker list update or a new app "
-            "version, they had no e-mail address before, or the person was just added. "
+            "<p class=muted>These brokers are new: from a broker list update, a new app "
+            "version or a pack switched on, they had no e-mail address before, or the person "
+            "was just added. "
             "Nothing goes to them until you have read the mails and release them.</p>"
         )
         parts.append(
@@ -435,7 +436,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
             '<div class="card banner">This person is no longer in the app options: no '
             "reminders, admonitions or drafts for this request.</div>"
         )
-    paused = not removed and tracker.is_paused(request.person_id, request.broker_slug)
+    paused = not removed and tracker.request_paused(request)
     if paused:
         parts.append(
             '<div class="card banner">This company is paused: the app sends it nothing new. '

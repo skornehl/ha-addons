@@ -26,8 +26,9 @@ its own:
 A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
 and the objection to direct marketing, but no erasure request. Ikadis
 Finance has no e-mail address in the database; the app lists its postal
-address and does not write to it. With all options on, the first send is
-28 mails to 16 companies.
+address and does not write to it. With both packs on (the default), the
+first send is 28 mails to 16 companies per person; `more_address_brokers`
+adds 56 mails to 28 more companies.
 
 ### More address brokers
 
@@ -59,7 +60,11 @@ and `complaint`.
 
 Each letter only carries what that company's database record asks for:
 
-- name and current address always,
+- the name always, and the current address unless the record asks only for
+  name and e-mail (AmazingHiring, Geno Media Circle, KASPR),
+- the e-mail address where the record asks for it: the person's `reply_to`
+  or the shared mailbox. A company that knows the person under another
+  address (e.g. at work) may answer that it has no data,
 - previous addresses for address traders that ask for the address (if the
   person wants that pack) and
   for companies whose record asks for them (AZ Direct, infoscore, Besurance HIS); SCHUFA only wants them after

@@ -282,6 +282,15 @@ class Tracker:
         keys = self.paused() if paused is None else paused
         return slug in keys or f"{person}/{slug}" in keys
 
+    def request_paused(self, request: Request) -> bool:
+        """Whether the company of a sent request is paused, also under a slug it got since."""
+        slugs = {request.broker_slug}
+        address = (request.recipient or "").lower()
+        if request.broker_slug not in self.brokers and address:
+            slugs |= {b.slug for b in self.brokers.values() if (b.email or "").lower() == address}
+        paused = self.paused()
+        return any(self.is_paused(request.person_id, slug, paused) for slug in slugs)
+
     def pause(self, slug: str, person: str | None = None) -> str:
         """Send nothing new to a company (for one person, or for everybody).
 
@@ -403,10 +412,14 @@ class Tracker:
                 block = self._blocked.get(_key(planned))
             if block is not None and (block.retry_at is None or now < block.retry_at):
                 continue
+            if self._withheld(planned):
+                continue
             if attempted:
                 self._sleep(self.cfg.send_pause_seconds)
             if self._stopping():
                 break
+            if self._withheld(planned):  # paused or held on the page during the pause
+                continue
             attempted += 1
             try:
                 self._send(planned)
@@ -450,6 +463,12 @@ class Tracker:
         if sent:
             self._reporter.changed()
         return sent
+
+    def _withheld(self, planned: Planned) -> bool:
+        """Whether a request of the running batch was paused or held since it started."""
+        return planned.hold_key in self.held() or self.is_paused(
+            planned.person.key, planned.broker.slug
+        )
 
     def _send_order(self, due: list[Planned]) -> list[Planned]:
         """Requests behind the last server failure go last, so they cannot block the rest."""
@@ -718,7 +737,7 @@ class Tracker:
             person = self.cfg.person(request.person_id)
             if person is None:
                 raise ValueError(f"person {request.person_id} is no longer in the options")
-            if self.is_paused(person.key, request.broker_slug):
+            if self.request_paused(request):
                 raise ValueError(f"{request.broker_name} is paused: resume it on the page first")
             letter = self.admonition(request)
             now = self._clock()

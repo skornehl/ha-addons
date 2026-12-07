@@ -15,7 +15,7 @@ from broker_requests.__main__ import build_brokers, option_warnings
 from broker_requests.directory import PACK_MORE_ADDRESS_BROKERS, Snapshot
 from broker_requests.tracker import META_HELD, META_PAUSED, Tracker
 from broker_requests.web import App
-from conftest import CHILD, ME, Clock, Rig, options
+from conftest import CHILD, ME, Clock, Rig, broker, options
 
 ACXIOM = "Acxiom Deutschland GmbH"
 
@@ -60,6 +60,17 @@ def test_a_pause_also_stops_the_re_send(rig: Rig) -> None:
     rig.tracker.pause("schufa")
     assert ("max", "schufa") not in keys(rig.tracker.due())
     assert {p.cycle for p in rig.tracker.paused_due()} == {2}
+
+
+def test_a_pause_during_a_running_batch_counts(rig: Rig) -> None:
+    def pause_while_waiting(seconds: float) -> None:
+        rig.slept.append(seconds)
+        rig.tracker.pause("schufa")  # clicked on the page between two mails
+
+    rig.tracker._sleep = pause_while_waiting
+    assert rig.tracker.send_due() == 27
+    assert all("schufa" not in str(m["To"]) for m in rig.sender.sent)
+    assert keys(rig.tracker.paused_due()) == {("max", "schufa")}
 
 
 def test_pause_for_one_person(two: Rig) -> None:
@@ -122,6 +133,41 @@ def test_no_admonition_to_a_paused_company(rig: Rig, snapshot: Snapshot) -> None
     rig.tracker.resume("acxiom")
     rig.tracker.send_admonition(reference)
     assert len(rig.sender.sent) == sent + 1
+
+
+def _overdue(rig: Rig) -> str:
+    rig.tracker.send_due()
+    rig.clock.set_day(date(2027, 1, 8))
+    rig.tracker.check_deadlines()
+    return next(r.reference for r in rig.store.all() if r.admonition_text)
+
+
+def test_the_pause_follows_a_new_slug(snapshot: Snapshot, cfg: config.Config, clock: Clock) -> None:
+    rig = Rig(snapshot, cfg, clock, brokers=[broker(packs=("address-brokers",))])
+    reference = _overdue(rig)
+    # upstream renamed the company; the page now lists and pauses the new slug
+    rig.tracker.set_brokers([broker("acme-adress", packs=("address-brokers",))])
+    rig.tracker.pause("acme-adress")
+    request = rig.store.by_reference(reference)
+    assert request is not None
+    assert rig.tracker.request_paused(request)
+    with pytest.raises(ValueError, match="paused"):
+        rig.tracker.send_admonition(reference)
+    detail = web.render_request(make_app(rig, snapshot), "", reference)
+    assert detail is not None
+    assert "This company is paused" in detail
+
+
+def test_a_shared_mailbox_does_not_share_the_pause(
+    snapshot: Snapshot, cfg: config.Config, clock: Clock
+) -> None:
+    one = broker("one", "dsb@group.example", name="One GmbH", packs=("address-brokers",))
+    two = broker("two", "dsb@group.example", name="Two GmbH", packs=("address-brokers",))
+    rig = Rig(snapshot, cfg, clock, brokers=[one, two])
+    rig.tracker.send_due()
+    rig.tracker.pause("two")
+    first = next(r for r in rig.store.all() if r.broker_slug == "one")
+    assert not rig.tracker.request_paused(first)
 
 
 # page ---------------------------------------------------------------------------
