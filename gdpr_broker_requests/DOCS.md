@@ -368,6 +368,32 @@ true`). Needing action, deadlines and the
 letter-only companies also create a notification in Home Assistant, and with
 `notify_service` (e.g. `notify.mobile_app_phone`) a push message.
 
+### To-do list
+
+With `todo_entity` set, each step that waits for you goes on that to-do list,
+and the app ticks it off once the step is resolved:
+
+| Item | When | Ticked off when |
+| --- | --- | --- |
+| `<id>: <company> – reply needed (<kind>)` | The company asked something (an ID document, more data) | The request no longer needs action: a new reply came, or you set the status on the page |
+| `… – send the request by post (<kind>)` | The company takes letters only, asked for a letter, got the last request by post, or the mail bounced | You mark the letter as posted |
+| `… – send the admonition (<kind>)` | The deadline passed | The admonition went out or is marked as posted |
+| `… – consider a complaint (<kind>)` | The two weeks of the admonition passed too | The request is done or you set another status |
+
+`<id>` is the person's id; items never carry a name, an address or a birth
+date. The description has the reference; the drafts and letters are on the
+app's page. An item you delete is not added again for the same step, one you
+tick off yourself stays ticked; if the company asks again later, a new item
+comes. A paused company gets no items: pausing ticks its items off, resuming
+brings them back. In `dry_run` the app only checks the list and adds nothing.
+
+To create a list: **Settings** → **Devices & services** → **Add
+integration** → **Local To-do**, and give it a name such as "GDPR requests".
+Its entity ID (e.g. `todo.gdpr_requests`) is shown on the integration's
+entity; put it into `todo_entity`. Any to-do list that can add and update
+items works; descriptions only go on lists that support them. If the list is
+missing or cannot take items, the app's page says so.
+
 ## Broker list updates
 
 **Update broker list** on the app's page fetches the current company records
@@ -412,6 +438,7 @@ privacy mailbox each get their own.
 | `send_pause_seconds` | 20 | Pause between two mails |
 | `ha_mqtt_discovery` | on | Sensors through MQTT |
 | `notify_service` | | Optional push notification service |
+| `todo_entity` | | Optional to-do list for the steps that wait for you, e.g. `todo.gdpr_requests` |
 | `log_level` | `info` | Log detail |
 
 ## Data source

@@ -175,9 +175,14 @@ class HaBridge:
         self._caller = caller
         self._notify_service = notify_service
         self._publisher: Publisher | None = None
+        self._listeners: list[Callable[[], None]] = []
 
     def attach(self, publisher: Publisher | None) -> None:
         self._publisher = publisher
+
+    def add_listener(self, listener: Callable[[], None]) -> None:
+        """Called after each change, like the sensors (e.g. the to-do list)."""
+        self._listeners.append(listener)
 
     # Reporter ---------------------------------------------------------------------
 
@@ -211,6 +216,8 @@ class HaBridge:
 
     def changed(self) -> None:
         self.publish_states()
+        for listener in self._listeners:
+            listener()
 
     # MQTT discovery ---------------------------------------------------------------
 

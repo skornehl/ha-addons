@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- To-do list: with the new option `todo_entity`, the steps that wait for you go on a Home Assistant to-do list (for example a Local To-do list) and are ticked off when they are resolved: reply to a company, send a request by post, send the admonition, consider a complaint. Items name the person by id only and carry the reference in the description.
+- A restart adds nothing twice; an item you delete is not added again for the same step, one you tick off stays ticked. Paused companies and persons no longer in the options get no items. In `dry_run` the list is only checked.
+- The status page warns when the to-do list is missing, unavailable or cannot take items.
+
 ## 0.4.0
 
 - Letters by post: a **Letter (PDF)** button for requests to companies without e-mail, for requests whose reply asks for a letter by post or whose mail bounced, and for admonitions. Same text as the mail (including writing for someone else), DIN 5008 layout for a DL window envelope, German characters with the bundled Liberation Sans font.

@@ -20,13 +20,16 @@ import logging
 import re
 import threading
 import urllib.error
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from http import HTTPStatus
 from typing import Any, Protocol
 
-from .ha import SupervisorApi
+from . import replies
+from .ha import Caller, SupervisorApi
+from .store import Request
+from .tracker import Planned, Tracker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,16 +48,22 @@ NEEDS_ACTION = "needs_action"
 COMPLETED = "completed"
 
 # Steps a request can need from you.
-STEP_REPLY = "reply"
-STEP_ADMONITION = "admonition"
-STEP_COMPLAINT = "complaint"
-STEP_LETTER = "letter"
+STEP_REPLY = "reply"  # the company asked something
+STEP_POST = "post"  # the company asked for a letter, or the mail bounced
+STEP_ADMONITION = "admonition"  # the deadline passed
+STEP_COMPLAINT = "complaint"  # the admonition's deadline passed too
+STEP_LETTER = "letter"  # a request due by post (letters only, or posted last time)
 STEP_TEXTS = {
     STEP_REPLY: "reply needed",
+    STEP_POST: "send the request by post",
     STEP_ADMONITION: "send the admonition",
     STEP_COMPLAINT: "consider a complaint",
-    STEP_LETTER: "send the letter by post",
+    STEP_LETTER: "send the request by post",
 }
+PAGE_HINT = "Details and drafts on the GDPR requests page in Home Assistant."
+LETTER_HINT = (
+    "Print the letter on the GDPR requests page in Home Assistant and mark it as posted there."
+)
 
 # What the app knows about an item it added.
 ADDING = "adding"  # add_item was called, the item's uid is not known yet
@@ -75,19 +84,6 @@ class Meta(Protocol):
     def get_meta(self, key: str) -> str | None: ...
 
     def set_meta(self, key: str, value: str | None) -> None: ...
-
-
-class RequestLike(Protocol):
-    """The fields of a stored request the steps are made from."""
-
-    person_id: str
-    reference: str
-    broker_slug: str
-    broker_name: str
-    kind: str
-    status: str
-    admonition_sent_at: str | None
-    admonition_deadline: str | None
 
 
 class TodoApi(SupervisorApi):
@@ -146,17 +142,35 @@ def step_key(person_id: str, slug: str, kind: str, step: str) -> str:
     return f"{person_id}/{slug}/{kind}/{step}"
 
 
-def request_steps(requests: Iterable[RequestLike], today: date) -> list[Step]:
+def tracker_steps(tracker: Tracker) -> list[Step]:
+    """Everything the requests need from you now.
+
+    Nothing for a paused company (its items are ticked off and come back when
+    you resume it) and nothing for a person no longer in the options.
+    """
+    cfg = tracker.cfg
+    with tracker.lock:
+        today = tracker.today()
+        requests = [
+            r
+            for r in tracker.store.open()
+            if cfg.person(r.person_id) is not None and not tracker.request_paused(r)
+        ]
+        due_by_post = tracker.post_due()  # without paused companies
+    return [*request_steps(requests, today), *letter_steps(due_by_post)]
+
+
+def request_steps(requests: Iterable[Request], today: date) -> list[Step]:
     """The steps open requests need from you.
 
-    A company asked something (action needed): reply. Deadline passed:
-    send the admonition from the page. The admonition's deadline passed too:
-    think about a complaint (its draft is on the page). Other requests wait
-    for the company and need nothing from you.
+    A company asked something: reply, or send the request by post if it asked
+    for a letter or the mail bounced. Deadline passed: send the admonition.
+    The admonition's deadline passed too: think about a complaint (its draft is
+    on the page). Other requests wait for the company.
     """
     steps = []
     for request in requests:
-        step = _request_step(request, today)
+        step = request_step(request, today)
         if step is None:
             continue
         steps.append(
@@ -165,26 +179,38 @@ def request_steps(requests: Iterable[RequestLike], today: date) -> list[Step]:
                 summary=summary(
                     request.person_id, request.broker_name, f"{STEP_TEXTS[step]} ({request.kind})"
                 ),
-                description=(
-                    f"Reference {request.reference}. Details and drafts on the GDPR requests"
-                    " page in Home Assistant."
-                ),
+                description=f"Reference {request.reference}. {PAGE_HINT}",
             )
         )
     return steps
 
 
-def _request_step(request: RequestLike, today: date) -> str | None:
+def request_step(request: Request, today: date) -> str | None:
     if request.status == "action_needed":
-        return STEP_REPLY
+        by_post = request.status_note in (replies.POST_NOTE, replies.BOUNCE_NOTE) or (
+            request.post_asked and not request.posted_on
+        )
+        return STEP_POST if by_post else STEP_REPLY
     if request.status != "overdue":
         return None
     if not request.admonition_sent_at:
         return STEP_ADMONITION
-    deadline = request.admonition_deadline
-    if deadline and date.fromisoformat(deadline) < today:
+    deadline = request.admonition_deadline_date
+    if deadline is not None and deadline < today:
         return STEP_COMPLAINT
     return None
+
+
+def letter_steps(due_by_post: Iterable[Planned]) -> list[Step]:
+    """Requests due by post: print them and mark them as posted on the page."""
+    return [
+        Step(
+            key=step_key(p.person.key, p.broker.slug, p.kind, STEP_LETTER),
+            summary=summary(p.person.key, p.broker.name, f"{STEP_TEXTS[STEP_LETTER]} ({p.kind})"),
+            description=LETTER_HINT,
+        )
+        for p in due_by_post
+    ]
 
 
 def parse_items(response: Any, entity_id: str) -> list[Item]:
@@ -452,3 +478,47 @@ def _adopt(
     described = [item for item in candidates if item.description == record.get("description")]
     pick = described or candidates
     return pick[-1] if pick else None  # the newest: lists add at the end
+
+
+class TodoSync:
+    """Keeps the list in step from the background thread, one run at a time.
+
+    ``wake`` after each change and now and then: runs asked for while one is
+    waiting fold into it.
+    """
+
+    def __init__(
+        self,
+        todos: TodoList,
+        steps: Callable[[], Iterable[Step]],
+        caller: Caller,
+        *,
+        active: bool = True,
+    ) -> None:
+        self.todos = todos
+        self._steps = steps
+        self._caller = caller
+        self._active = active  # False in dry run: the list is checked, items stay as they are
+        self._lock = threading.Lock()
+        self._queued = False
+
+    def start(self) -> None:
+        self._caller.submit("to-do list check", self._check)
+        self.wake()
+
+    def wake(self) -> None:
+        if not self._active:
+            return
+        with self._lock:
+            if self._queued:
+                return
+            self._queued = True
+        self._caller.submit("to-do list", self._run)
+
+    def _check(self) -> None:
+        self.todos.check()
+
+    def _run(self) -> None:
+        with self._lock:
+            self._queued = False
+        self.todos.sync(self._steps())

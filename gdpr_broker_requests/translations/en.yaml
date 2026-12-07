@@ -90,6 +90,9 @@ configuration:
   notify_service:
     name: Notify service
     description: Optional, e.g. notify.mobile_app_phone, in addition to the notification in Home Assistant.
+  todo_entity:
+    name: To-do list
+    description: Optional, e.g. todo.gdpr_requests. Steps you have to take go on this list and are ticked off when done.
   log_level:
     name: Log level
     description: How much the app writes to its log.

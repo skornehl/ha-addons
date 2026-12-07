@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import urllib.parse
-from collections.abc import Iterator
-from dataclasses import dataclass
-from datetime import date
+from collections.abc import Callable, Iterator
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import pytest
 
-from broker_requests import todo
+from broker_requests import __main__ as app_main
+from broker_requests import config, replies, todo, web
+from broker_requests.directory import Snapshot
+from broker_requests.ha import HaBridge
 from broker_requests.store import Store
-from broker_requests.todo import Step, TodoApi, TodoList
+from broker_requests.todo import Step, TodoApi, TodoList, TodoSync
+from broker_requests.tracker import Summary, Tracker
+from conftest import CHILD, ME, Clock, Rig, broker, options
 
 TOKEN = "test-token"
 ENTITY = "todo.datenschutz"
@@ -479,69 +484,222 @@ def test_todo_api_state_and_response(ha: FakeHomeAssistant) -> None:
         TodoApi(token="wrong", base_url=ha.url).state(ENTITY)
 
 
-@dataclass
-class FakeRequest:
-    person_id: str = "kind1"
-    reference: str = "2026-ABCDEFGH"
-    broker_slug: str = "acme"
-    broker_name: str = "ACME Adress GmbH"
-    kind: str = "erasure"
-    status: str = "sent"
-    admonition_sent_at: str | None = None
-    admonition_deadline: str | None = None
+# steps from the tracker ---------------------------------------------------------------
+
+ACME = broker("acme", packs=("address-brokers",))
+LETTERS = broker(
+    "letters",
+    email=None,
+    name="Brief GmbH",
+    packs=("address-brokers",),
+    postal_address="Postfach 1, 12345 Musterstadt",
+)
 
 
-def test_request_steps() -> None:
-    today = date(2027, 2, 1)
-    requests = [
-        FakeRequest(status="sent"),
-        FakeRequest(status="reply_received", kind="objection"),
-        FakeRequest(status="done", broker_slug="done"),
-        FakeRequest(status="action_needed", broker_slug="asks"),
-        FakeRequest(status="overdue", broker_slug="late"),
-        FakeRequest(
-            status="overdue",
-            broker_slug="admonished",
-            admonition_sent_at="2027-01-20T09:00:00+00:00",
-            admonition_deadline="2027-02-03",
-        ),
-        FakeRequest(
-            status="overdue",
-            broker_slug="ignored",
-            person_id="max",
-            kind="access",
-            admonition_sent_at="2027-01-10T09:00:00+00:00",
-            admonition_deadline="2027-01-24",
-        ),
+@pytest.fixture
+def two(snapshot: Snapshot, clock: Clock) -> Rig:
+    cfg = config.from_mapping(options(persons=[ME, CHILD], todo_entity=ENTITY))
+    return Rig(snapshot, cfg, clock, brokers=[ACME, LETTERS])
+
+
+def keys(rig: Rig) -> list[str]:
+    return sorted(s.key for s in todo.tracker_steps(rig.tracker))
+
+
+def reference(rig: Rig, person: str, kind: str, slug: str = "acme") -> str:
+    request = rig.store.latest(slug, kind, person)
+    assert request is not None
+    return request.reference
+
+
+def test_letters_by_post_are_steps(two: Rig) -> None:
+    assert keys(two) == [
+        "kind1/letters/erasure/letter",
+        "kind1/letters/objection/letter",
+        "max/letters/erasure/letter",
+        "max/letters/objection/letter",
     ]
-    steps = todo.request_steps(requests, today)
-    assert [(s.key, s.summary) for s in steps] == [
-        ("kind1/asks/erasure/reply", "kind1: ACME Adress GmbH \u2013 reply needed (erasure)"),
-        (
-            "kind1/late/erasure/admonition",
-            "kind1: ACME Adress GmbH \u2013 send the admonition (erasure)",
-        ),
-        (
-            "max/ignored/access/complaint",
-            "max: ACME Adress GmbH \u2013 consider a complaint (access)",
-        ),
-    ]
-    assert steps[0].description.startswith("Reference 2026-ABCDEFGH.")
+    two.tracker.mark_posted("max", "letters", "erasure", two.clock.today())
+    assert "max/letters/erasure/letter" not in keys(two)
+    two.tracker.pause("letters", "kind1")
+    assert keys(two) == ["max/letters/objection/letter"]
 
 
-def test_request_steps_follow_the_request(ha: FakeHomeAssistant, store: Store) -> None:
-    """Overdue, admonition sent and expired, then done: one item at a time."""
-    todos = todo_list(ha, store)
-    request = FakeRequest(status="overdue")
-    todos.sync(todo.request_steps([request], date(2027, 1, 10)))
-    request.admonition_sent_at = "2027-01-10T09:00:00+00:00"
-    request.admonition_deadline = "2027-01-24"
-    todos.sync(todo.request_steps([request], date(2027, 1, 10)))
-    todos.sync(todo.request_steps([request], date(2027, 1, 25)))
-    request.status = "done"
-    todos.sync(todo.request_steps([request], date(2027, 1, 30)))
-    assert [(i["summary"].split(" \u2013 ")[1], i["status"]) for i in ha.items()] == [
-        ("send the admonition (erasure)", "completed"),
-        ("consider a complaint (erasure)", "completed"),
+def test_request_steps_follow_the_requests(two: Rig) -> None:
+    two.tracker.pause("letters")
+    assert two.tracker.send_due() == 4
+    assert keys(two) == []  # all wait for the company
+    two.tracker.set_status(reference(two, "max", "erasure"), "action_needed", "ID document")
+    two.store.update(
+        two.store.latest("acme", "objection", "kind1").id,  # type: ignore[union-attr]
+        two.clock(),
+        status="action_needed",
+        status_note=replies.POST_NOTE,
+    )
+    assert keys(two) == ["kind1/acme/objection/post", "max/acme/erasure/reply"]
+    # the deadline passes: the two waiting requests need an admonition
+    two.clock.set_day(two.clock.today() + timedelta(days=40))
+    two.tracker.check_deadlines()
+    assert keys(two) == [
+        "kind1/acme/erasure/admonition",
+        "kind1/acme/objection/post",
+        "max/acme/erasure/reply",
+        "max/acme/objection/admonition",
     ]
-    assert store.get_meta(todo.META_ITEMS) is None
+    two.tracker.send_admonition(reference(two, "kind1", "erasure"))
+    assert "kind1/acme/erasure/admonition" not in keys(two)
+    two.clock.advance(days=15)
+    two.tracker.check_deadlines()
+    assert "kind1/acme/erasure/complaint" in keys(two)
+    two.tracker.set_status(reference(two, "kind1", "erasure"), "done")
+    assert "kind1/acme/erasure/complaint" not in keys(two)
+    # a paused company needs nothing from you
+    two.tracker.pause("acme", "kind1")
+    assert keys(two) == ["max/acme/erasure/reply", "max/acme/objection/admonition"]
+
+
+def test_steps_name_the_person_by_id_only(two: Rig) -> None:
+    two.tracker.pause("letters")
+    two.tracker.send_due()
+    for person in ("max", "kind1"):
+        two.tracker.set_status(reference(two, person, "erasure"), "action_needed")
+    steps = todo.tracker_steps(two.tracker)
+    assert [s.summary for s in steps] == [
+        "max: ACME Adress GmbH \u2013 reply needed (erasure)",
+        "kind1: ACME Adress GmbH \u2013 reply needed (erasure)",
+    ]
+    for step in steps:
+        text = step.summary + step.description
+        assert "Mustermann" not in text and "Musterstra" not in text
+        assert step.description.startswith("Reference 2026-")
+
+
+def test_no_steps_for_a_person_removed_from_the_options(two: Rig) -> None:
+    two.tracker.pause("letters")
+    two.tracker.send_due()
+    two.tracker.set_status(reference(two, "kind1", "erasure"), "action_needed")
+    assert keys(two) == ["kind1/acme/erasure/reply"]
+    only_me = Tracker(
+        config.from_mapping(options()), two.store, [ACME], {}, local_today=two.clock.today
+    )
+    assert todo.tracker_steps(only_me) == []
+
+
+def test_a_post_asked_before_counts_until_posted(two: Rig) -> None:
+    two.tracker.pause("letters")
+    two.tracker.send_due()
+    request = two.store.latest("acme", "erasure", "max")
+    assert request is not None
+    two.store.update(request.id, two.clock(), status="action_needed", post_asked=1)
+    assert keys(two) == ["max/acme/erasure/post"]
+    two.tracker.mark_request_posted(request.reference, two.clock.today())
+    assert keys(two) == []
+    two.tracker.set_status(request.reference, "action_needed", "ID document")
+    assert keys(two) == ["max/acme/erasure/reply"]  # asked again after the letter
+
+
+# running it in the app --------------------------------------------------------------
+
+
+class InlineCaller:
+    def __init__(self) -> None:
+        self.labels: list[str] = []
+
+    def submit(self, label: str, call: Callable[[], None]) -> None:
+        self.labels.append(label)
+        call()
+
+
+def test_todo_sync_keeps_the_list_in_step(two: Rig, ha: FakeHomeAssistant) -> None:
+    two.tracker.pause("letters")
+    caller = InlineCaller()
+    sync = TodoSync(todo_list(ha, two.store), lambda: todo.tracker_steps(two.tracker), caller)
+    sync.start()
+    assert caller.labels == ["to-do list check", "to-do list"]
+    two.tracker.send_due()
+    two.tracker.set_status(reference(two, "max", "erasure"), "action_needed")
+    sync.wake()
+    assert [(i["summary"], i["status"]) for i in ha.items()] == [
+        ("max: ACME Adress GmbH \u2013 reply needed (erasure)", "needs_action")
+    ]
+    two.tracker.set_status(reference(two, "max", "erasure"), "reply_received")
+    sync.wake()
+    assert ha.items()[0]["status"] == "completed"
+
+
+def test_todo_sync_folds_runs_together(store: Store, ha: FakeHomeAssistant) -> None:
+    queued: list[Callable[[], None]] = []
+
+    class LaterCaller:
+        def submit(self, label: str, call: Callable[[], None]) -> None:
+            queued.append(call)
+
+    runs: list[int] = []
+
+    def steps() -> list[Step]:
+        runs.append(1)
+        return []
+
+    sync = TodoSync(todo_list(ha, store), steps, LaterCaller())
+    sync.wake()
+    sync.wake()
+    assert len(queued) == 1
+    queued.pop()()
+    sync.wake()  # after the run started: one more
+    assert len(queued) == 1 and runs == [1]
+
+
+def test_dry_run_checks_the_list_but_adds_nothing(store: Store, ha: FakeHomeAssistant) -> None:
+    caller = InlineCaller()
+    sync = TodoSync(todo_list(ha, store), lambda: [step()], caller, active=False)
+    sync.start()
+    sync.wake()
+    assert caller.labels == ["to-do list check"]
+    assert ha.items() == []
+
+
+def test_bridge_tells_listeners_about_changes() -> None:
+    bridge = HaBridge(lambda _person=None: Summary(), "send", core=None, caller=None)
+    calls: list[int] = []
+    bridge.add_listener(lambda: calls.append(1))
+    bridge.changed()
+    assert calls == [1]
+
+
+def test_option_todo_entity() -> None:
+    assert config.from_mapping(options()).todo_entity is None
+    assert config.from_mapping(options(todo_entity=" ")).todo_entity is None
+    assert config.from_mapping(options(todo_entity=ENTITY)).todo_entity == ENTITY
+    with pytest.raises(config.ConfigError, match="todo_entity"):
+        config.from_mapping(options(todo_entity="light.kitchen"))
+
+
+def test_main_sets_up_the_list(
+    two: Rig, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    caller = InlineCaller()
+    plain = config.from_mapping(options())
+    assert app_main.todo_sync(plain, two.store, two.tracker, caller) is None
+    with caplog.at_level(logging.INFO):
+        assert app_main.todo_sync(two.cfg, two.store, two.tracker, None) is None
+    assert "no to-do items" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    sync = app_main.todo_sync(two.cfg, two.store, two.tracker, caller)
+    assert sync is not None and sync.todos.entity_id == ENTITY
+    dry = config.from_mapping(options(mode="dry_run", todo_entity=ENTITY))
+    dry_sync = app_main.todo_sync(dry, two.store, two.tracker, caller)
+    assert dry_sync is not None
+    dry_sync.wake()
+    assert caller.labels == []
+
+
+def test_page_shows_the_list_problem(two: Rig, snapshot: Snapshot) -> None:
+    app = web.App(
+        tracker=two.tracker,
+        snapshot=lambda: snapshot,
+        update_directory=list,
+        problems=lambda: [f"The to-do list {ENTITY} does not exist in Home Assistant."],
+    )
+    page = web.render_index(app, "")
+    assert f"The to-do list {ENTITY} does not exist" in page

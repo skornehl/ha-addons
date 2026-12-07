@@ -13,7 +13,7 @@ import re
 import secrets
 import threading
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from http import HTTPStatus
@@ -93,6 +93,7 @@ class App:
     update_directory: Callable[[], list[str]]
     wake: Callable[[], None] = lambda: None
     warnings: tuple[str, ...] = ()
+    problems: Callable[[], Iterable[str]] = tuple  # warnings that come and go (to-do list)
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     flash: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -166,7 +167,7 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
             "when they are right, set <code>mode</code> to <code>send</code> in the app options."
             "</div>"
         )
-    for warning in (*app.warnings, *tracker.send_problems()):
+    for warning in (*app.warnings, *app.problems(), *tracker.send_problems()):
         parts.append(f'<div class="card banner">{_e(warning)}</div>')
     if many:
         parts.append(_person_filter(cfg, base, person))
