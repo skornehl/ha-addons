@@ -163,6 +163,7 @@ jobs:
         working-directory: gdpr_broker_requests
         env:
           GDPR_IT_MAIL_HOST: localhost
+          GDPR_IT_REQUIRED: "1"
           SSL_CERT_FILE: ${{ runner.temp }}/greenmail/cert.pem
         run: pytest -q -rs tests/integration
       - name: Build the image
@@ -173,7 +174,7 @@ jobs:
             "$RUNNER_TEMP/greenmail" gdpr-requests:ci
       - name: GreenMail log
         if: failure()
-        run: docker logs greenmail 2>&1 | tail -50
+        run: docker logs gdpr-greenmail 2>&1 | tail -50
 
   base-image:
     name: Pinned base images still exist

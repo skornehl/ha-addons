@@ -8,6 +8,7 @@ GREENMAIL_API_PORT (default 8080) is the port of GreenMail's REST API, which
 empties the mailboxes before each test. Users (GreenMail logs in by e-mail
 address): max@example.org and datenschutz@acme.test, both with the password
 "secret". Ports: SMTP 3025 (STARTTLS), SMTPS 3465, IMAP 3143 (STARTTLS), IMAPS 3993.
+GDPR_IT_REQUIRED=1 (CI) turns the skip into an error.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import email
 import email.policy
 import imaplib
+import logging
 import os
 import smtplib
 import ssl
@@ -23,6 +25,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import make_msgid
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -30,7 +33,7 @@ import pytest
 from broker_requests import config, directory
 from broker_requests.mailbox import SCAN_BODY_BYTES, ImapReader, NotSent, SmtpSender
 from broker_requests.store import Store
-from broker_requests.tracker import Tracker
+from broker_requests.tracker import META_IMAP_UID, META_IMAP_VALIDITY, Tracker
 from conftest import Clock
 
 HOST = os.environ.get("GDPR_IT_MAIL_HOST", "")
@@ -41,6 +44,8 @@ BROKER_SLUG = "custom-acme-adress-gmbh"
 PASSWORD = "secret"
 SMTP, SMTPS, IMAP, IMAPS = 3025, 3465, 3143, 3993
 
+if not HOST and os.environ.get("GDPR_IT_REQUIRED") == "1":
+    raise RuntimeError("GDPR_IT_REQUIRED=1 but no GDPR_IT_MAIL_HOST: the tests would be skipped")
 pytestmark = pytest.mark.skipif(not HOST, reason="no test mail server (GDPR_IT_MAIL_HOST)")
 
 
@@ -119,8 +124,14 @@ def _deliver(raw: bytes, sender: str = BROKER) -> None:
 
 
 def _reply(
-    original: EmailMessage, text: str, *, subject: str | None = None, quote: bool = True
+    original: EmailMessage,
+    text: str,
+    *,
+    subject: str | None = None,
+    quote: bool = True,
+    earlier: str = "",
 ) -> None:
+    """Answer ``original`` as the broker; ``earlier``: an older mail of the thread, quoted too."""
     reply = EmailMessage()
     reply["From"] = f"ACME Datenschutz <{BROKER}>"
     reply["To"] = ME
@@ -129,10 +140,21 @@ def _reply(
     reply["In-Reply-To"] = original["Message-ID"]
     reply["References"] = original["Message-ID"]
     if quote:
-        quoted = "\n".join("> " + line for line in original.get_content().splitlines())
+        thread = [*earlier.splitlines(), *original.get_content().splitlines()]
+        quoted = "\n".join("> " + line for line in thread)
         text = f"{text}\n\nAm 07.12.2026 schrieb Max Mustermann:\n{quoted}\n"
     reply.set_content(text)
     _deliver(bytes(reply))
+
+
+def _deeply_nested(depth: int = 1500) -> bytes:
+    """Too deep for Python's e-mail parser: the app falls back to the headers."""
+    head = b"From: x@spam.example\r\nTo: max@example.org\r\nSubject: deep\r\nMIME-Version: 1.0\r\n"
+    body = b"".join(
+        f'Content-Type: multipart/mixed; boundary="b{level}"\r\n\r\n--b{level}\r\n'.encode()
+        for level in range(depth)
+    )
+    return head + body + b"Content-Type: text/plain\r\n\r\nhi\r\n"
 
 
 def _tracker(cfg: config.Config, store: Store, clock: Clock) -> Tracker:
@@ -212,6 +234,33 @@ def test_logins_and_wrong_password(mailserver: None) -> None:
 
 
 @pytest.mark.parametrize(
+    ("protocol", "security", "port"),
+    [
+        ("smtp", "starttls", SMTP),
+        ("smtp", "ssl", SMTPS),
+        ("imap", "starttls", IMAP),
+        ("imap", "ssl", IMAPS),
+    ],
+)
+def test_tls_is_used_and_the_certificate_checked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, protocol: str, security: str, port: int
+) -> None:
+    """Without the test certificate in the trust store the login fails: the
+    connection is encrypted before the password goes out, and the server's
+    certificate is checked."""
+    cfg = config.from_mapping(
+        _options(smtp_security=security, smtp_port=port, imap_security=security, imap_port=port)
+    )
+    assert cfg.smtp is not None and cfg.imap is not None
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+    with pytest.raises(ssl.SSLCertVerificationError):
+        if protocol == "smtp":
+            SmtpSender(cfg.smtp).test()
+        else:
+            ImapReader(cfg.imap).test()
+
+
+@pytest.mark.parametrize(
     ("smtp", "imap"),
     [(("starttls", SMTP), ("ssl", IMAPS)), (("ssl", SMTPS), ("starttls", IMAP))],
     ids=["smtp-starttls+imaps", "smtps+imap-starttls"],
@@ -247,38 +296,42 @@ def test_send_and_match_replies(
         subject="Ihre Anfrage",
         quote=False,
     )
-    # The quoted letter has every keyword; only the answer above it counts.
-    _reply(erasure_mail, "Ihre personenbezogenen Daten wurden gelöscht.")
+    # The quoted thread asks for an ID; only the answer above it counts.
+    _reply(
+        erasure_mail,
+        "Ihre personenbezogenen Daten wurden gelöscht.",
+        earlier="Bitte senden Sie uns eine Kopie Ihres Personalausweises.\n",
+    )
     assert sent.tracker.check_inbox(sent.reader) == 2
     assert sent.status(objection.reference) == "action_needed"
     assert sent.status(erasure.reference) == "done"
     assert sent.replies(erasure.reference) == 1
-    # Read with BODY.PEEK: the replies stay unread in the mailbox.
+    # The app only examines the folder: the replies stay unread in the mailbox.
     flags = _flags(ME)
     assert len(flags) == 2 and not any(b"\\Seen" in f for f in flags)
 
-    # A restart with the same database reads nothing twice.
+    # A restart with the same database: the position was saved, nothing is read twice.
+    last = sent.store.get_meta(META_IMAP_UID)
+    validity = sent.store.get_meta(META_IMAP_VALIDITY)
+    assert last is not None and validity
+    assert ImapReader(cfg.imap).fetch_new(int(last), validity) == []
     again = _tracker(cfg, sent.store, sent.clock)
     assert again.check_inbox(ImapReader(cfg.imap)) == 0
 
 
-def test_bounce_broken_and_large_mail(mailserver: None) -> None:
+def test_bounce_broken_and_large_mail(mailserver: None, caplog: pytest.LogCaptureFixture) -> None:
     sent = Sent(config.from_mapping(_options()))
     erasure, objection = sent.erasure, sent.objection
 
-    # A broken mail first: it must not stop the ones after it.
-    _deliver(
-        b"From: x@spam.example\r\nTo: max@example.org\r\nSubject: Hallo\r\n"
-        b"Content-Type: text/plain; charset*=utf-8''a%00b\r\n\r\nText\r\n",
-        sender="x@spam.example",
-    )
+    # A mail the parser fails on first: it must not stop the ones after it.
+    _deliver(_deeply_nested(), sender="x@spam.example")
     # Too large to read whole, from nobody we wrote to: only its headers are read.
     _deliver(
         (
             "From: news@shop.example\r\nTo: max@example.org\r\nSubject: Angebote\r\n"
             "Content-Type: text/plain; charset=utf-8\r\n\r\n"
             + f"Mein Zeichen: {erasure.reference}, Ihre Daten wurden gelöscht.\r\n"
-            + ("x" * 76 + "\r\n") * (SCAN_BODY_BYTES // 78 + 10)
+            + ("x" * 76 + "\r\n") * (2 * SCAN_BODY_BYTES // 78)
         ).encode(),
         sender="news@shop.example",
     )
@@ -293,10 +346,12 @@ def test_bounce_broken_and_large_mail(mailserver: None) -> None:
         sender="",
     )
     # Large too, but the headers point to the request: the body is read.
-    padding = "\n".join("Anlage " + "y" * 70 for _ in range(SCAN_BODY_BYTES // 76 + 10))
+    padding = "\n".join("Anlage " + "y" * 70 for _ in range(2 * SCAN_BODY_BYTES // 78))
     _reply(_at_broker(erasure.reference), f"Ihre Daten wurden gelöscht.\n\n{padding}")
 
-    assert sent.tracker.check_inbox(sent.reader) == 2
+    with caplog.at_level(logging.WARNING, logger="broker_requests.mailbox"):
+        assert sent.tracker.check_inbox(sent.reader) == 2
+    assert "using its headers only" in caplog.text  # the parser did fail on the first one
     assert sent.status(objection.reference) == "action_needed"
     assert sent.status(erasure.reference) == "done"
     assert sent.replies(erasure.reference) == 1
