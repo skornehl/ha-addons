@@ -1,16 +1,36 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 from broker_requests import config, directory, letters
 from broker_requests.config import Identity
-from broker_requests.directory import Broker, Element, Snapshot
-from conftest import ADDRESS, EMAIL, NAME, OLD_ADDRESS, broker
+from broker_requests.directory import (
+    PACK_ADDRESS_BROKERS,
+    PACK_CREDIT_AGENCIES,
+    Broker,
+    Element,
+    Snapshot,
+)
+from conftest import ADDRESS, CHILD_NAME, EMAIL, NAME, OLD_ADDRESS, broker
 
 TODAY = date(2026, 12, 7)
 IDENTITY = Identity(NAME, EMAIL, ADDRESS, (OLD_ADDRESS,), date(1970, 1, 1))
 NO_HISTORY = Identity(NAME, EMAIL, ADDRESS)
+# Represented persons (invented): a minor, and an adult who gave a power of attorney.
+CHILD = Identity(
+    CHILD_NAME,
+    EMAIL,
+    ADDRESS,
+    birth_date=date(2015, 5, 5),
+    key="kind1",
+    representation="guardian",
+    representative=NAME,
+)
+GRANTOR = replace(CHILD, key="erika", birth_date=date(1950, 2, 2), representation="attorney")
+DOCS = Path(__file__).resolve().parents[1] / "DOCS.md"
 
 
 def _broker(snapshot: Snapshot, slug: str) -> Broker:
@@ -195,3 +215,160 @@ def test_placeholder_identity_in_dry_run() -> None:
     cfg = config.from_mapping({"mode": "dry_run"})
     assert cfg.identity.placeholder
     assert cfg.identity.name == config.PLACEHOLDER_NAME
+
+
+# writing for someone else ----------------------------------------------------------
+
+
+def _three_letters(snapshot: Snapshot, identity: Identity) -> list[letters.Letter]:
+    """Request, admonition and complaint draft: all carry the representation paragraph."""
+    target = _broker(snapshot, "acxiom")
+    return [
+        letters.request_letter(
+            snapshot.templates, target, identity, kind="erasure", reference="2026-ABCDEFGH",
+            today=TODAY,
+        ),
+        letters.admonition_letter(
+            snapshot.templates, target, identity, kind="erasure", reference="2026-ABCDEFGH",
+            sent=TODAY, replied=False, today=date(2027, 1, 8),
+        ),
+        letters.complaint_draft(
+            snapshot.templates, target, identity, kind="erasure", reference="2026-ABCDEFGH",
+            sent=TODAY, admonished=date(2027, 1, 8), admonition_deadline=date(2027, 1, 22),
+            today=date(2027, 1, 25),
+        ),
+    ]  # fmt: skip
+
+
+def test_guardian_paragraph_fits_every_letter(snapshot: Snapshot) -> None:
+    paragraph = (
+        "Guten Tag,\n\ndieses Schreiben richte ich als Elternteil und gesetzliche Vertretung "
+        "im Namen von Erika Mustermann an Sie. Einen Nachweis der Vertretung reiche ich auf "
+        "Anfrage nach. Angaben in der ersten Person beziehen sich im Folgenden auf "
+        "Erika Mustermann.\n\n"
+    )
+    request, admonition, complaint = _three_letters(snapshot, CHILD)
+    for letter in (request, admonition, complaint):
+        assert paragraph in letter.body, letter.kind
+        assert letter.body.endswith(
+            "Mit freundlichen Grüßen\nMax Mustermann\n"
+            "(gesetzliche Vertretung von Erika Mustermann)\n"
+        ), letter.kind
+        assert "Vertreter" not in letter.body, letter.kind  # not masculine only
+        assert "Anfrage stelle ich" not in letter.body, letter.kind
+        assert "„ich“" not in letter.body, letter.kind
+    assert f"{paragraph}Ich stelle hiermit Antrag" in request.body  # capitalized after it
+    assert f"{paragraph}Am 07.12.2026 hatte ich" in admonition.body
+    assert f"{paragraph}Hiermit möchte ich Beschwerde" in complaint.body
+
+
+def test_attorney_paragraph_fits_every_letter(snapshot: Snapshot) -> None:
+    paragraph = (
+        "Guten Tag,\n\ndieses Schreiben richte ich mit Vollmacht im Namen von Erika Mustermann "
+        "an Sie. Die Vollmacht reiche ich auf Anfrage nach. Angaben in der ersten Person "
+        "beziehen sich im Folgenden auf Erika Mustermann.\n\n"
+    )
+    for letter in _three_letters(snapshot, GRANTOR):
+        assert paragraph in letter.body, letter.kind
+        assert letter.body.endswith(
+            "Mit freundlichen Grüßen\nMax Mustermann\n(mit Vollmacht für Erika Mustermann)\n"
+        ), letter.kind
+
+
+def test_own_letters_have_no_representation(snapshot: Snapshot) -> None:
+    for letter in _three_letters(snapshot, IDENTITY):
+        assert "im Namen von" not in letter.body, letter.kind
+        assert "ersten Person" not in letter.body, letter.kind
+        assert letter.body.endswith(f"Mit freundlichen Grüßen\n{NAME}\n"), letter.kind
+
+
+def test_signature() -> None:
+    assert letters.signature(IDENTITY) == NAME
+    assert letters.signature(CHILD) == (
+        "Max Mustermann\n(gesetzliche Vertretung von Erika Mustermann)"
+    )
+    assert letters.signature(GRANTOR) == "Max Mustermann\n(mit Vollmacht für Erika Mustermann)"
+
+
+def test_represent_without_greeting_capitalizes_the_paragraph() -> None:
+    text = letters.represent("Hiermit …", CHILD)
+    assert text.startswith("Dieses Schreiben richte ich als Elternteil")
+    assert text.endswith("\n\nHiermit …")
+
+
+def test_power_of_attorney_names_who_grants_and_who_gets_it() -> None:
+    assert letters.power_of_attorney(GRANTOR) == (
+        "Vollmacht\n\n"
+        "Ich, Erika Mustermann,\n"
+        "geboren am 02.02.1950,\n"
+        f"wohnhaft {ADDRESS},\n\n"
+        "bevollmächtige hiermit\n\n"
+        "Max Mustermann,\n"
+        "wohnhaft ______________________________,\n\n"
+        "mich gegenüber Unternehmen und Behörden in Angelegenheiten nach der\n"
+        "Datenschutz-Grundverordnung (DSGVO) zu vertreten.\n\n"
+        "Die bevollmächtigte Person darf in meinem Namen insbesondere Auskunft\n"
+        "(Art. 15 DSGVO) und Löschung (Art. 17 DSGVO) verlangen, Widerspruch gegen\n"
+        "Werbung (Art. 21 DSGVO) einlegen, Antworten und Auskünfte entgegennehmen,\n"
+        "Mahnungen schreiben und Beschwerden bei einer Aufsichtsbehörde\n"
+        "(Art. 77 DSGVO) einreichen.\n\n"
+        "Die Vollmacht gilt bis auf Widerruf.\n\n\n"
+        "Ort, Datum: ______________________________\n\n\n"
+        "Unterschrift von Erika Mustermann: ______________________________\n"
+    )
+
+
+def test_power_of_attorney_leaves_unknown_details_blank() -> None:
+    text = letters.power_of_attorney(replace(GRANTOR, birth_date=None, representative=""))
+    assert "geboren am ______________________________,\n" in text
+    assert "bevollmächtige hiermit\n\n______________________________,\nwohnhaft ___" in text
+
+
+def test_docs_show_the_same_power_of_attorney() -> None:
+    blank = replace(
+        GRANTOR,
+        name="<Vorname Nachname>",
+        address="<Anschrift>",
+        birth_date=date(1999, 9, 9),
+        representative="<Name der bevollmächtigten Person>",
+    )
+    expected = letters.power_of_attorney(blank).replace("09.09.1999", "<TT.MM.JJJJ>")
+    section = DOCS.read_text(encoding="utf-8").split("### Writing for someone else", 1)[1]
+    shown = section.split("```text\n", 1)[1].split("```", 1)[0]
+    assert shown == expected
+
+
+# previous addresses follow the person's own packs ---------------------------------
+
+
+def test_previous_addresses_only_for_a_person_who_wants_the_address_traders() -> None:
+    both = broker(
+        packs=(PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES),
+        elements=(Element("name", "Name"), Element("address", "Adresse")),
+    )
+    credit_only = replace(IDENTITY, packs=(PACK_CREDIT_AGENCIES,))
+    data, _ = letters.id_data(both, credit_only)
+    assert OLD_ADDRESS not in data
+    assert data == f"Name: {NAME}\nAdresse: {ADDRESS}\n"
+    for packs in ((PACK_ADDRESS_BROKERS,), (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)):
+        data, _ = letters.id_data(both, replace(IDENTITY, packs=packs))
+        assert f"Frühere Adressen: {OLD_ADDRESS}" in data, packs
+
+
+def test_previous_addresses_where_the_record_asks_regardless_of_packs(
+    snapshot: Snapshot,
+) -> None:
+    credit_only = replace(IDENTITY, packs=(PACK_CREDIT_AGENCIES,))
+    data, _ = letters.id_data(_broker(snapshot, "infoscore"), credit_only)
+    assert f"Vorherige Adresse: {OLD_ADDRESS}" in data
+    data, _ = letters.id_data(_broker(snapshot, "crifbuergel"), credit_only)
+    assert OLD_ADDRESS not in data
+    data, _ = letters.id_data(_broker(snapshot, "crifbuergel"), IDENTITY)
+    assert f"Frühere Adressen: {OLD_ADDRESS}" in data
+
+
+def test_custom_brokers_still_get_previous_addresses() -> None:
+    own = broker(source="custom", requests=("access",), elements=(Element("name", "Name"),))
+    for packs in ((PACK_CREDIT_AGENCIES,), ()):
+        data, _ = letters.id_data(own, replace(IDENTITY, packs=packs))
+        assert f"Frühere Adressen: {OLD_ADDRESS}" in data, packs

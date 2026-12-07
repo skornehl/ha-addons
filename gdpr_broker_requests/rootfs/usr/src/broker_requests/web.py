@@ -141,8 +141,9 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
     snap = app.snapshot()
     if person is not None and cfg.person(person) is None:
         person = None
-    many = len(cfg.persons) > 1
+    many = tracker.several_persons()
     summary = tracker.summary(person)
+    stay = {"person": person} if person is not None else {}  # keep the filter after a post
     parts = ["<h1>GDPR Broker Requests</h1>"]
     parts.append(
         "<p class=muted>Requests to data brokers under the GDPR, by e-mail. Broker list: "
@@ -191,8 +192,8 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
         parts.append(f"<h2>New, held until you release them ({len(held)})</h2>")
         parts.append(
             "<p class=muted>These brokers are new: from a broker list update or a new app "
-            "version, or they had no e-mail address before. Nothing goes to them until you "
-            "have read the mails and release them.</p>"
+            "version, they had no e-mail address before, or the person was just added. "
+            "Nothing goes to them until you have read the mails and release them.</p>"
         )
         parts.append(
             _action_form(
@@ -202,6 +203,7 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
                 "Send these at the next run",
                 confirm=f"Send {len(held)} mails to the new brokers?",
                 keys=",".join(sorted({p.hold_key for p in held})),
+                **stay,
             )
         )
         parts.append(_due_list(tracker, held, many))
@@ -237,9 +239,9 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
         f"{' (updated ' + _e(snap.fetched) + ')' if snap.fetched else ''}; "
         f"{len(tracker.brokers)} brokers, {len(tracker.email_brokers())} by e-mail.</p>"
     )
-    parts.append(_action_form(app, base, "update", "Update broker list"))
+    parts.append(_action_form(app, base, "update", "Update broker list", **stay))
     if cfg.imap is not None and not cfg.dry_run:
-        parts.append(" " + _action_form(app, base, "check", "Check mailbox now"))
+        parts.append(" " + _action_form(app, base, "check", "Check mailbox now", **stay))
     parts.append("</div>")
     return _page("GDPR Broker Requests", "".join(parts))
 
@@ -517,6 +519,8 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
             target = self._base() + "/"
             if reference:
                 target += "?ref=" + urllib.parse.quote(reference)
+            elif form.get("person"):
+                target += "?person=" + urllib.parse.quote(form["person"])
             self.send_response(HTTPStatus.SEE_OTHER)
             self.send_header("Location", target)
             self.send_header("Content-Length", "0")

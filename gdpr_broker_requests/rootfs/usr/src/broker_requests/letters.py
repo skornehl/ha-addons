@@ -42,22 +42,23 @@ NO_FINAL_ANSWER = (
 )
 PREVIOUS_ADDRESSES_LABEL = "Frühere Adressen"
 # For a person someone else writes for: after "Guten Tag," and under the signature.
+# The same paragraph goes into requests, admonitions and complaint drafts.
+FIRST_PERSON = "Angaben in der ersten Person beziehen sich im Folgenden auf {name}."
 REPRESENTATION_TEXT = {
     "guardian": (
-        "ich schreibe Ihnen als gesetzlicher Vertreter von {name}. Die folgende Anfrage "
-        "stelle ich im Namen von {name}; „ich“, „mich“ und „meine Daten“ meinen im Folgenden "
-        "{name}. Einen Nachweis der Vertretung reiche ich auf Anfrage nach."
+        "dieses Schreiben richte ich als Elternteil und gesetzliche Vertretung im Namen von "
+        "{name} an Sie. Einen Nachweis der Vertretung reiche ich auf Anfrage nach. " + FIRST_PERSON
     ),
     "attorney": (
-        "ich schreibe Ihnen mit Vollmacht von {name}. Die folgende Anfrage stelle ich im "
-        "Namen von {name}; „ich“, „mich“ und „meine Daten“ meinen im Folgenden {name}. Die "
-        "Vollmacht reiche ich auf Anfrage nach."
+        "dieses Schreiben richte ich mit Vollmacht im Namen von {name} an Sie. Die Vollmacht "
+        "reiche ich auf Anfrage nach. " + FIRST_PERSON
     ),
 }
 SIGNATURE_ROLE = {
-    "guardian": "gesetzlicher Vertreter von {name}",
+    "guardian": "gesetzliche Vertretung von {name}",
     "attorney": "mit Vollmacht für {name}",
 }
+BLANK = "______________________________"
 GREETING = "Guten Tag,\n\n"
 
 REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -105,8 +106,10 @@ def german_date(day: date) -> str:
 def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
     """The identification block, limited to what the broker's record asks for.
 
-    Previous addresses go to address traders and to companies whose record asks
-    for them; the birth date only to companies whose record asks for it.
+    Previous addresses go to companies whose record asks for them, to custom
+    brokers, and to address traders if the person wants that pack (so not to a
+    credit agency that also trades addresses, for a person who only asked the
+    credit agencies). The birth date only goes where the record asks for it.
     """
     lines: list[str] = []
     missing: list[str] = []
@@ -131,11 +134,8 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
             lines.append(f"{desc}: {identity.email}")
         elif not element.optional:
             missing.append(desc)
-    if (
-        (PACK_ADDRESS_BROKERS in broker.packs or broker.source == "custom")
-        and identity.previous_addresses
-        and not had_previous
-    ):
+    trader = PACK_ADDRESS_BROKERS in broker.packs and PACK_ADDRESS_BROKERS in identity.packs
+    if (trader or broker.source == "custom") and identity.previous_addresses and not had_previous:
         lines.append(f"{PREVIOUS_ADDRESSES_LABEL}: " + "; ".join(identity.previous_addresses))
     return "\n".join(lines) + ("\n" if lines else ""), tuple(missing)
 
@@ -160,22 +160,30 @@ def represent(text: str, identity: Identity) -> str:
 
 
 def power_of_attorney(identity: Identity) -> str:
-    """A Vollmacht for a represented adult, to print and sign (companies may ask for it)."""
-    born = f"geboren am {german_date(identity.birth_date)}\n" if identity.birth_date else ""
+    """A Vollmacht for a represented adult, to print and sign (companies may ask for it).
+
+    The person grants it to their ``representative``, whose own address the app
+    does not know: that line stays blank, like any other unknown detail.
+    """
+    born = german_date(identity.birth_date) if identity.birth_date else BLANK
     return (
         "Vollmacht\n\n"
-        f"Hiermit bevollmächtige ich\n\n{identity.name}\n{identity.address}\n{born}\n"
-        f"{identity.representative or '______________________'}\n"
-        "Anschrift: ______________________________\n\n"
-        "mich gegenüber Unternehmen und Behörden in Angelegenheiten nach der "
-        "Datenschutz-Grundverordnung (DSGVO) zu vertreten. Das umfasst insbesondere, in meinem "
-        "Namen Auskunft (Art. 15 DSGVO), Löschung (Art. 17 DSGVO) und den Widerspruch gegen "
-        "Werbung (Art. 21 DSGVO) zu verlangen, Antworten und Auskünfte entgegenzunehmen, "
-        "Mahnungen zu schreiben und Beschwerden bei einer Aufsichtsbehörde (Art. 77 DSGVO) "
-        "einzureichen.\n\n"
+        f"Ich, {identity.name},\n"
+        f"geboren am {born},\n"
+        f"wohnhaft {identity.address or BLANK},\n\n"
+        "bevollmächtige hiermit\n\n"
+        f"{identity.representative or BLANK},\n"
+        f"wohnhaft {BLANK},\n\n"
+        "mich gegenüber Unternehmen und Behörden in Angelegenheiten nach der\n"
+        "Datenschutz-Grundverordnung (DSGVO) zu vertreten.\n\n"
+        "Die bevollmächtigte Person darf in meinem Namen insbesondere Auskunft\n"
+        "(Art. 15 DSGVO) und Löschung (Art. 17 DSGVO) verlangen, Widerspruch gegen\n"
+        "Werbung (Art. 21 DSGVO) einlegen, Antworten und Auskünfte entgegennehmen,\n"
+        "Mahnungen schreiben und Beschwerden bei einer Aufsichtsbehörde\n"
+        "(Art. 77 DSGVO) einreichen.\n\n"
         "Die Vollmacht gilt bis auf Widerruf.\n\n\n"
-        "______________________________\n(Ort, Datum)\n\n\n"
-        f"______________________________\n{identity.name}\n"
+        f"Ort, Datum: {BLANK}\n\n\n"
+        f"Unterschrift von {identity.name}: {BLANK}\n"
     )
 
 

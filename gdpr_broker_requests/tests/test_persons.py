@@ -131,6 +131,14 @@ def test_redact_hides_everybody_and_names_the_id() -> None:
     assert "<kind1>" in text and "<oma>" in text
 
 
+def test_redact_hides_a_shared_address_and_birth_dates() -> None:
+    cfg = config.from_mapping(options(persons=[ME, {**CHILD, "address": ADDRESS}]))
+    text = cfg.redact(f"Bounce for {ADDRESS}, born {CHILD_BIRTH} / 05.05.2015")
+    assert ADDRESS not in text and CHILD_BIRTH not in text and "05.05.2015" not in text
+    assert "<address>" in text and "<birth date>" in text
+    assert "<max>" not in text and "<kind1>" not in text  # a shared address names nobody
+
+
 # letters --------------------------------------------------------------------------
 
 
@@ -152,11 +160,12 @@ def test_a_letter_for_a_minor_says_who_writes(snapshot: Snapshot) -> None:
     )  # fmt: skip
     body = letter.body
     assert (
-        "Guten Tag,\n\nich schreibe Ihnen als gesetzlicher Vertreter von Erika Mustermann." in body
+        "Guten Tag,\n\ndieses Schreiben richte ich als Elternteil und gesetzliche Vertretung "
+        "im Namen von Erika Mustermann an Sie." in body
     )
     assert "\n\nIch stelle hiermit Antrag auf unverzügliche Löschung" in body  # capitalized
     assert body.endswith(
-        "Mit freundlichen Grüßen\nMax Mustermann\n(gesetzlicher Vertreter von Erika Mustermann)\n"
+        "Mit freundlichen Grüßen\nMax Mustermann\n(gesetzliche Vertretung von Erika Mustermann)\n"
     )
     assert "Name: Erika Mustermann" in body
     message = letters.to_message(letter, child, EMAIL, letters_now())
@@ -171,7 +180,10 @@ def test_a_letter_with_a_power_of_attorney(snapshot: Snapshot) -> None:
         snapshot.templates, broker(), adult, kind="access", reference="2026-ABCDEFGH",
         sent=date(2026, 11, 1), replied=False, today=date(2026, 12, 7),
     )  # fmt: skip
-    assert "ich schreibe Ihnen mit Vollmacht von Gisela Mustermann." in letter.body
+    assert (
+        "dieses Schreiben richte ich mit Vollmacht im Namen von Gisela Mustermann an Sie."
+        in letter.body
+    )
     assert "Die Vollmacht reiche ich auf Anfrage nach." in letter.body
     assert "\n\nAm 01.11.2026 hatte ich" in letter.body
     assert letter.body.endswith("Max Mustermann\n(mit Vollmacht für Gisela Mustermann)\n")
@@ -182,7 +194,7 @@ def test_a_letter_with_a_power_of_attorney(snapshot: Snapshot) -> None:
         sent=date(2026, 11, 1), admonished=None, admonition_deadline=None,
         today=date(2026, 12, 7),
     )  # fmt: skip
-    assert "mit Vollmacht von Gisela Mustermann" in complaint.body
+    assert "mit Vollmacht im Namen von Gisela Mustermann" in complaint.body
     assert "per E-Mail unter gisela@example.net" in complaint.body
 
 
@@ -200,8 +212,11 @@ def test_power_of_attorney_text() -> None:
     adult = config.from_mapping(options(persons=[ME, ADULT])).person("oma")
     assert adult is not None
     text = letters.power_of_attorney(adult)
-    assert text.startswith("Vollmacht\n\nHiermit bevollmächtige ich\n\nGisela Mustermann\n")
-    assert "Max Mustermann\nAnschrift:" in text
+    assert text.startswith("Vollmacht\n\nIch, Gisela Mustermann,\n")
+    assert (
+        "bevollmächtige hiermit\n\nMax Mustermann,\nwohnhaft ______________________________,\n"
+        in text
+    )
     assert "Art. 15 DSGVO" in text and "Art. 77 DSGVO" in text
 
 
@@ -282,10 +297,43 @@ def test_a_reply_without_reference_naming_nobody_closes_nothing(two: Rig) -> Non
     assert {r.status for r in touched} == {"reply_received"}
 
 
+def test_a_reply_naming_the_writer_closes_nobody(two: Rig) -> None:
+    # brokers write to whoever signed: the writer's name points at both persons
+    count = _without_reference(
+        two,
+        "Sehr geehrter Herr Max Mustermann, anbei die Auskunft zu Ihrer Tochter. "
+        "Ihre Daten wurden gelöscht.",
+    )
+    assert count == 4
+    touched = [r for r in two.store.all() if r.status != "sent"]
+    assert {r.person_id for r in touched} == {"max", "kind1"}
+    assert {r.status for r in touched} == {"reply_received"}
+
+
+def test_a_reply_by_domain_never_closes_with_several_persons(two: Rig) -> None:
+    two.tracker.send_due()
+    target = next(r for r in two.store.all() if r.person_id == "kind1")
+    for request in two.store.all():
+        if request.person_id == "kind1" and request.broker_slug == target.broker_slug:
+            two.tracker.set_status(request.reference, "done")
+    mail = IncomingMail(
+        uid=9,
+        subject="Ihre Anfrage",
+        sender=target.recipient,
+        message_id="<late@broker.example>",
+        text="Anbei die Datenkopie zu Erika Mustermann. Ihre Daten wurden gelöscht.",
+    )
+    assert two.tracker.apply_mail(mail) == 2  # only the adult's requests are open
+    mine = [
+        r for r in two.store.all() if r.person_id == "max" and r.broker_slug == target.broker_slug
+    ]
+    assert {r.status for r in mine} == {"reply_received"}  # a guess closes nothing
+
+
 def test_a_new_person_is_held_until_released(snapshot: Snapshot, clock: Clock) -> None:
     rig = Rig(snapshot, config.from_mapping(options()), clock)
     assert rig.tracker.send_due() == 28
-    rig.tracker.cfg = family()  # Sebastian adds the child and restarts
+    rig.tracker.cfg = family()  # the child is added and the app restarts
     rig.tracker.sync_brokers(hold_new=True)
     assert rig.tracker.due() == []
     held = rig.tracker.held_due()
@@ -293,6 +341,27 @@ def test_a_new_person_is_held_until_released(snapshot: Snapshot, clock: Clock) -
     names = rig.tracker.release({p.hold_key for p in held})
     assert names and all(n.endswith("[kind1]") for n in names)
     assert rig.tracker.send_due() == len(held)
+
+
+def test_your_own_brokers_are_held_for_a_new_person(snapshot: Snapshot, clock: Clock) -> None:
+    own = broker("lokal", "datenschutz@lokal.example", source="custom", requests=("erasure",))
+    rig = Rig(snapshot, config.from_mapping(options()), clock, brokers=[own])
+    assert rig.tracker.send_due() == 1
+    rig.tracker.set_brokers([own], hold_new=True)
+    assert rig.tracker.due() == []  # known for max: not held, already sent
+    rig.tracker.cfg = family()
+    assert rig.tracker.sync_brokers(hold_new=True) == [("kind1", own)]
+    assert rig.tracker.due() == []
+    assert [p.hold_key for p in rig.tracker.held_due()] == ["kind1/lokal"]
+
+
+def test_the_dry_run_placeholder_keeps_the_known_brokers(snapshot: Snapshot, clock: Clock) -> None:
+    rig = Rig(snapshot, family(), clock)
+    known = rig.store.get_meta("known_brokers")
+    rig.tracker.cfg = config.from_mapping(options(persons=[], mode="dry_run"))
+    assert rig.tracker.cfg.persons[0].placeholder
+    assert rig.tracker.sync_brokers(hold_new=False) == []
+    assert rig.store.get_meta("known_brokers") == known
 
 
 def test_old_held_slugs_belong_to_the_first_person(snapshot: Snapshot, clock: Clock) -> None:
@@ -335,6 +404,28 @@ def test_requests_of_a_removed_person_stay_but_get_no_letters(
         child[0].reference,
     )
     assert page is not None and "no longer in the app options" in page
+
+
+def test_a_removed_persons_requests_leave_the_totals(snapshot: Snapshot, clock: Clock) -> None:
+    rig = Rig(snapshot, family(), clock)
+    rig.tracker.send_due()
+    rig.tracker.cfg = config.from_mapping(options())  # the child is removed from the options
+    total = rig.tracker.summary()
+    assert total.open == len([r for r in rig.store.all() if r.person_id == "max"])
+    assert not any("kind1" in label for labels in total.by_status.values() for label in labels)
+    clock.set_day(date(2027, 6, 1))
+    rig.tracker.check_deadlines()
+    assert rig.tracker.summary().next_deadline is None  # the adult's are overdue now
+    # still two persons among the requests: the page keeps the person column
+    assert rig.tracker.several_persons()
+    child = next(r for r in rig.store.all() if r.person_id == "kind1")
+    page = web.render_index(
+        App(tracker=rig.tracker, snapshot=lambda: snapshot, update_directory=list), ""
+    )
+    assert "<th>Person</th>" in page
+    # setting it overdue by hand works, without an admonition draft
+    updated = rig.tracker.set_status(child.reference, "overdue")
+    assert (updated.status, updated.admonition_text) == ("overdue", None)
 
 
 def test_requests_from_before_persons_go_to_the_first_person() -> None:
@@ -386,6 +477,33 @@ def test_sensors_per_person_by_id(two: Rig) -> None:
     child_open = int(topics["gdpr_broker_requests/kind1/open"])
     mine_open = int(topics["gdpr_broker_requests/max/open"])
     assert int(topics["gdpr_broker_requests/open"]) == child_open + mine_open
+
+
+def test_a_removed_persons_sensors_and_states_are_deleted(two: Rig) -> None:
+    gone: list[bool] = []
+    bridge = HaBridge(
+        two.tracker.summary, "send", core=None, caller=None,
+        persons=["max"], retired=["old"], retired_gone=lambda: gone.append(True),
+    )  # fmt: skip
+    bridge.publish_discovery()  # no MQTT yet: nothing deleted, nothing forgotten
+    assert gone == []
+    publisher = Publisher()
+    bridge.attach(publisher)
+    bridge.publish_discovery()
+    for key in ("open", "overdue", "action_needed", "done"):
+        assert publisher.published[f"gdpr_broker_requests/old/{key}"] == ""
+        assert publisher.published[f"gdpr_broker_requests/old/{key}/attributes"] == ""
+    assert gone == [True]
+
+
+def test_letter_only_brokers_are_announced_per_person(two: Rig) -> None:
+    two.tracker.send_due()
+    letter_only = [e for k, e in two.reporter.events if e.get("reason") == "letter_only"]
+    assert letter_only and all("person" in e for e in letter_only)
+    for event in letter_only:
+        person = two.tracker.cfg.person(event["person"])
+        target = two.tracker.brokers[event["broker_slug"]]
+        assert person is not None and letters.plan(target, person.packs)
 
 
 # status page --------------------------------------------------------------------------
@@ -451,3 +569,33 @@ def test_names_and_data_never_reach_logs_events_or_mqtt(
         for secret in SECRETS:
             assert secret not in text
     assert any(data.get("person") == "kind1" for _, data in rig.reporter.events)
+
+
+def test_posting_from_a_filtered_page_keeps_the_filter(two: Rig, snapshot: Snapshot) -> None:
+    import http.client
+    import urllib.parse
+
+    app = App(tracker=two.tracker, snapshot=lambda: snapshot, update_directory=list)
+    srv = web.serve(app, host="127.0.0.1", port=0, allowed=frozenset({"127.0.0.1"}))
+    try:
+        assert 'name="person" value="kind1"' in web.render_index(app, "", "kind1")
+        form = {"token": app.token, "action": "update", "person": "kind1"}
+        conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/action",
+            body=urllib.parse.urlencode(form),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert conn.getresponse().getheader("Location") == "/?person=kind1"
+    finally:
+        srv.shutdown()
+
+
+def test_held_brokers_are_named_once_with_their_persons() -> None:
+    from broker_requests.__main__ import _held_names
+
+    acme, other = broker(), broker("other", "dsb@other.example", name="Other GmbH")
+    held = [("max", acme), ("kind1", acme), ("kind1", other)]
+    assert _held_names(held, family()) == "ACME Adress GmbH (max, kind1), Other GmbH (kind1)"
+    assert _held_names([("max", acme)], config.from_mapping(options())) == "ACME Adress GmbH"

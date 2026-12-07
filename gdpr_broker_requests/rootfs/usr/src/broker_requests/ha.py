@@ -164,11 +164,13 @@ class HaBridge:
         notify_service: str | None = None,
         persons: Sequence[str] = (),
         retired: Sequence[str] = (),
+        retired_gone: Callable[[], None] | None = None,
     ) -> None:
         self._summary = summary
         self._mode = mode
         self._persons = tuple(persons)
         self._retired = tuple(retired)  # persons removed from the options: sensors go
+        self._retired_gone = retired_gone  # called once their sensors are deleted
         self._core = core
         self._caller = caller
         self._notify_service = notify_service
@@ -298,11 +300,17 @@ class HaBridge:
         return messages
 
     def retired_messages(self) -> list[str]:
-        """Discovery topics of removed persons: an empty retained payload deletes them."""
+        """Topics of removed persons: an empty retained payload deletes the sensor
+        (discovery) and the retained states."""
         return [
-            f"{DISCOVERY_PREFIX}/sensor/{SLUG}/{person}_{key}/config"
+            topic
             for person in self._retired
             for key, _name, _icon in COUNTERS
+            for topic in (
+                f"{DISCOVERY_PREFIX}/sensor/{SLUG}/{person}_{key}/config",
+                f"{BASE_TOPIC}/{person}/{key}",
+                f"{BASE_TOPIC}/{person}/{key}/attributes",
+            )
         ]
 
     def state_messages(self) -> list[tuple[str, str]]:
@@ -329,6 +337,8 @@ class HaBridge:
             return
         for topic in self.retired_messages():
             publisher.publish(topic, "", retain=True)
+        if self._retired and self._retired_gone is not None:
+            self._retired_gone()
         for topic, payload in self.discovery_messages():
             publisher.publish(topic, json.dumps(payload), retain=True)
 

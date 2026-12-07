@@ -36,8 +36,8 @@ and `complaint`.
 Each letter only carries what that company's database record asks for:
 
 - name and current address always,
-- previous addresses for address traders and for companies whose record asks
-  for them (AZ Direct, infoscore, Besurance HIS); SCHUFA only wants them after
+- previous addresses for address traders (if the person wants that pack) and
+  for companies whose record asks for them (AZ Direct, infoscore, Besurance HIS); SCHUFA only wants them after
   a move in the last 12 months and does not get them,
 - the birth date only where the record asks for it (Regis24, infoscore,
   Besurance HIS). Without a birth date those companies may ask back; the
@@ -118,13 +118,16 @@ persons:
 - `id` is a short name you choose (a–z, 0–9 and `_`, up to 24 characters).
   Logs, events, notifications, MQTT topics and entity IDs use it instead of
   the name, so pick one that does not give the name away (`kind1`, not a
-  child's first name).
+  child's first name). Keep it once requests are out: the requests belong to
+  the id, so a new id counts as a new person and all mails would go out again.
 - Requests, deadlines, reminders and status run per person and company. Every
   mail has its own reference, so a reply that quotes it belongs to exactly
   one person. A reply without the reference is matched by the company's
-  domain. If that company has open requests for several persons, the app
-  looks for one person's full name in the reply; if it finds none or more than
-  one, it adds the reply to all of them, closes none, and you set the status.
+  domain. With several persons such a reply never closes a request: the app
+  adds it as "reply received" and you set the status. If the company has open
+  requests for several persons, it looks for one person's full name in the
+  reply to pick where to add it; the name of whoever writes for others counts
+  for all of them. If it finds none or more than one, the reply goes to all.
 - `address_brokers` and `credit_agencies` choose the packs for each person
   (default: both). `custom_brokers` get requests for every person.
 - All mails go out from the shared mailbox and replies come back to it.
@@ -133,58 +136,63 @@ persons:
   status by hand.
 - A person added later is held like a new company: the page shows their
   mails, and nothing goes out for them until you press **Send these at the
-  next run**. If you remove a person, their requests stay on the page without
-  reminders or drafts.
+  next run**. That includes your `custom_brokers`. If you remove a person,
+  their requests stay on the page without reminders or drafts, no longer count
+  in the totals, and their sensors are deleted.
 
 ### Writing for someone else
 
 With `representation: guardian` (a parent for a minor) or `attorney` (an
 adult who gave you a power of attorney), the mails come from `sender_name`
-(default: the first person with `representation: self`) and say so right
-after the greeting:
+(default: the first person with `representation: self`). Requests,
+admonitions and complaint drafts say so right after the greeting:
 
-> ich schreibe Ihnen als gesetzlicher Vertreter von Erika Mustermann. Die
-> folgende Anfrage stelle ich im Namen von Erika Mustermann; „ich“, „mich“
-> und „meine Daten“ meinen im Folgenden Erika Mustermann. Einen Nachweis der
-> Vertretung reiche ich auf Anfrage nach.
+> dieses Schreiben richte ich als Elternteil und gesetzliche Vertretung im
+> Namen von Erika Mustermann an Sie. Einen Nachweis der Vertretung reiche ich
+> auf Anfrage nach. Angaben in der ersten Person beziehen sich im Folgenden
+> auf Erika Mustermann.
 
-With `attorney` it reads "mit Vollmacht von …" and ends with "Die Vollmacht
-reiche ich auf Anfrage nach." The writer signs, with "(gesetzlicher
-Vertreter von …)" or "(mit Vollmacht für …)" below the name. Name, address
-and birth date in the letter are the represented person's.
+With `attorney` it starts "dieses Schreiben richte ich mit Vollmacht im Namen
+von … an Sie. Die Vollmacht reiche ich auf Anfrage nach." The writer signs,
+with "(gesetzliche Vertretung von …)" or "(mit Vollmacht für …)" below the
+name. Name, address and birth date in the letter are the represented
+person's.
 
 Companies may ask for proof before they answer: a power of attorney signed by
 the person, or for a child, proof that you have custody (for example the
 birth certificate). The request then shows "Needs ID/action"; send the proof
 and set the status back. For `attorney` persons the app's page has a
-filled-in power of attorney to print and sign. The general text:
+filled-in power of attorney to print and sign. The app does not know your
+own address, so fill in that line by hand. The general text:
 
 ```text
 Vollmacht
 
-Hiermit bevollmächtige ich
+Ich, <Vorname Nachname>,
+geboren am <TT.MM.JJJJ>,
+wohnhaft <Anschrift>,
 
-<Vorname Nachname>
-<Anschrift>
-geboren am <TT.MM.JJJJ>
+bevollmächtige hiermit
 
-<Name der bevollmächtigten Person>
-Anschrift: <Anschrift>
+<Name der bevollmächtigten Person>,
+wohnhaft ______________________________,
 
 mich gegenüber Unternehmen und Behörden in Angelegenheiten nach der
-Datenschutz-Grundverordnung (DSGVO) zu vertreten. Das umfasst insbesondere,
-in meinem Namen Auskunft (Art. 15 DSGVO), Löschung (Art. 17 DSGVO) und den
-Widerspruch gegen Werbung (Art. 21 DSGVO) zu verlangen, Antworten und
-Auskünfte entgegenzunehmen, Mahnungen zu schreiben und Beschwerden bei einer
-Aufsichtsbehörde (Art. 77 DSGVO) einzureichen.
+Datenschutz-Grundverordnung (DSGVO) zu vertreten.
+
+Die bevollmächtigte Person darf in meinem Namen insbesondere Auskunft
+(Art. 15 DSGVO) und Löschung (Art. 17 DSGVO) verlangen, Widerspruch gegen
+Werbung (Art. 21 DSGVO) einlegen, Antworten und Auskünfte entgegennehmen,
+Mahnungen schreiben und Beschwerden bei einer Aufsichtsbehörde
+(Art. 77 DSGVO) einreichen.
 
 Die Vollmacht gilt bis auf Widerruf.
 
-______________________________
-(Ort, Datum)
 
-______________________________
-<Vorname Nachname>
+Ort, Datum: ______________________________
+
+
+Unterschrift von <Vorname Nachname>: ______________________________
 ```
 
 ### Upgrading from 0.1.0
@@ -270,7 +278,8 @@ filters by person.
 Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `_deadline` (deadline day), `_overdue`, `_admonition_sent` and
 `_admonition_expired`, each with `person` (the id), `broker`, `broker_slug`,
-`kind`, `reference`, `deadline` and `status`. Needing action, deadlines and the
+`kind`, `reference`, `deadline` and `status` (an `_action_needed` for a
+letter-only company has `person`, `broker`, `broker_slug` and `reason`). Needing action, deadlines and the
 letter-only companies also create a notification in Home Assistant, and with
 `notify_service` (e.g. `notify.mobile_app_phone`) a push message.
 

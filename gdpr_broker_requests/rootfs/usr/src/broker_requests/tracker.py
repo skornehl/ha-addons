@@ -177,15 +177,18 @@ class Tracker:
 
     # planning ---------------------------------------------------------------------
 
-    def set_brokers(self, brokers: list[Broker], *, hold_new: bool = False) -> list[Broker]:
-        """Replace the broker list (after an update). Returns the newly held brokers."""
+    def set_brokers(
+        self, brokers: list[Broker], *, hold_new: bool = False
+    ) -> list[tuple[str, Broker]]:
+        """Replace the broker list (after an update). Returns the newly held
+        (person id, broker) pairs."""
         with self.lock:
             self.brokers = {b.slug: b for b in brokers}
             # The address may have changed: try refused recipients again.
             self._blocked = {k: v for k, v in self._blocked.items() if v.retry_at is not None}
         return self.sync_brokers(hold_new=hold_new)
 
-    def sync_brokers(self, *, hold_new: bool) -> list[Broker]:
+    def sync_brokers(self, *, hold_new: bool) -> list[tuple[str, Broker]]:
         """Hold brokers that can be mailed now but could not be before, per person.
 
         That is a broker new in the list (a list update, a new app version, a
@@ -195,8 +198,11 @@ class Tracker:
         mails there. Your ``custom_brokers`` are not held, nor is a broker that
         only got a new slug (its address already has these requests under the old
         one). The first start takes the list as it is. Returns the newly held
-        brokers.
+        (person id, broker) pairs. The dry-run placeholder person changes nothing
+        here, so the first real person starts from the stored list.
         """
+        if self.cfg.persons[0].placeholder:
+            return []
         with self.lock:
             mailable = {
                 f"{person.key}/{b.slug}": (person, b)
@@ -206,18 +212,20 @@ class Tracker:
             }
             known_raw = self.store.get_meta(META_KNOWN)
             held = self.held() & set(mailable)
-            new: list[Broker] = []
+            new: list[tuple[str, Broker]] = []
             if known_raw is not None and hold_new:
                 known = self._keys(known_raw)
+                known_persons = {k.split("/", 1)[0] for k in known}
                 for key, (person, b) in mailable.items():
                     if (
                         key not in known
                         and key not in held
-                        and b.source != "custom"
+                        # your own brokers are not held, except for a person just added
+                        and (b.source != "custom" or person.key not in known_persons)
                         and not self._renamed(person, b)
                     ):
                         held.add(key)
-                        new.append(b)
+                        new.append((person.key, b))
             self._set_held(held)
             self.store.set_meta(META_KNOWN, ",".join(sorted(mailable)))
         return new
@@ -490,11 +498,12 @@ class Tracker:
             else f"trying again at {retry_at.astimezone():%H:%M}",
         )
         if err.permanent:
+            label = self._label(planned.broker.name, planned.person.key)
             self._reporter.notify(
-                f"refused_{planned.broker.slug}",
-                f"GDPR request: {planned.broker.name} refused the mail",
+                f"refused_{planned.person.key}_{planned.broker.slug}",
+                f"GDPR request: {label} refused the mail",
                 f"The mail server refused the {planned.kind} request to "
-                f"{self._label(planned.broker.name, planned.person.key)} ({reason}). The address "
+                f"{label} ({reason}). The address "
                 "may be outdated: update the broker list or write to them another way.",
             )
             self._reporter.event(
@@ -625,15 +634,19 @@ class Tracker:
             + ", ".join(names)
             + ". Their postal addresses are on the app's page.",
         )
-        for broker in self.letter_only():
-            self._reporter.event(
-                "action_needed",
-                {
-                    "broker": broker.name,
-                    "broker_slug": broker.slug,
-                    "reason": "letter_only",
-                },
-            )
+        for person in self.cfg.persons:
+            for broker in self.letter_only():
+                if not letters.plan(broker, person.packs):
+                    continue
+                self._reporter.event(
+                    "action_needed",
+                    {
+                        "person": person.key,
+                        "broker": broker.name,
+                        "broker_slug": broker.slug,
+                        "reason": "letter_only",
+                    },
+                )
 
     def send_admonition(self, reference: str) -> Request:
         """Send the admonition draft of an overdue request (status page button)."""
@@ -914,9 +927,9 @@ class Tracker:
             threaded = self._threaded(mail)
             if not threaded:
                 requests = self._named_person(requests, mail)
-            # Found only by the sender's domain, for several requests: which one it
-            # answers is a guess, so it closes none of them.
-            guessed = len(requests) > 1 and not threaded
+            # Found only by the sender's domain, for several requests or with several
+            # persons: which one it answers is a guess, so it closes none of them.
+            guessed = not threaded and (len(requests) > 1 or len(self.cfg.persons) > 1)
             count = 0
             for request in requests:
                 if mail.message_id and self.store.has_message(request.id, mail.message_id):
@@ -926,16 +939,19 @@ class Tracker:
         return count
 
     def _named_person(self, requests: list[Request], mail: IncomingMail) -> list[Request]:
-        """Of requests for several persons, those of the one person the mail names."""
+        """Of requests for several persons, those of the one person the mail names.
+
+        Only picks where a guessed reply is shown. Naming whoever writes for others
+        names everyone they write for too: brokers answer whoever signed.
+        """
         if len({r.person_id for r in requests}) <= 1:
             return requests
         text = f"{mail.subject}\n{mail.text}"
         named = set()
         for person in self.cfg.persons:
-            parts = person.name.split()
-            if parts and all(
-                re.search(rf"(?<!\w){re.escape(part)}(?!\w)", text, re.IGNORECASE) for part in parts
-            ):
+            if _mentions(person.name, text):
+                named.add(person.key)
+            if person.represented and _mentions(person.representative, text):
                 named.add(person.key)
         found = [r for r in requests if r.person_id in named]
         return found if len({r.person_id for r in found}) == 1 else requests
@@ -1027,7 +1043,11 @@ class Tracker:
                 values["closed_at"] = now.isoformat(timespec="seconds")
             elif request.status == "done":
                 values["closed_at"] = None
-            if status == "overdue" and not request.admonition_text:
+            if (
+                status == "overdue"
+                and not request.admonition_text
+                and self.cfg.person(request.person_id) is not None  # none for a removed one
+            ):
                 values["admonition_text"] = self.admonition(request).body
             if status in WAITING_STATUSES and request.status not in WAITING_STATUSES:
                 # Back to waiting for the broker: a new month from today. After an
@@ -1060,13 +1080,20 @@ class Tracker:
 
     # labels -----------------------------------------------------------------------
 
-    def _label(self, text: str, person_id: str) -> str:
+    def several_persons(self) -> bool:
+        """More than one person in the options or among the stored requests."""
+        return len({p.key for p in self.cfg.persons} | set(self.store.person_ids())) > 1
+
+    def _label(self, text: str, person_id: str, many: bool | None = None) -> str:
         """``text``, with the person's id when there is more than one person."""
-        return f"{text} [{person_id}]" if len(self.cfg.persons) > 1 else text
+        if many is None:
+            many = self.several_persons()
+        return f"{text} [{person_id}]" if many else text
 
     def _names(self, requests: list[Request]) -> str:
+        many = self.several_persons()
         return ", ".join(
-            sorted(self._label(f"{r.broker_name} ({r.kind})", r.person_id) for r in requests)
+            sorted(self._label(f"{r.broker_name} ({r.kind})", r.person_id, many) for r in requests)
         )
 
     def _event_data(self, request: Request) -> dict[str, Any]:
@@ -1084,9 +1111,15 @@ class Tracker:
     # summary ----------------------------------------------------------------------
 
     def summary(self, person: str | None = None) -> Summary:
-        """Counts over the newest request per person, company and kind (one person or all)."""
+        """Counts over the newest request per person, company and kind (one person or
+        all). Requests of a person removed from the options are left out: they wait
+        for nothing anymore."""
+        configured = {p.key for p in self.cfg.persons}
+        many = self.several_persons()
         latest: dict[tuple[str, str, str], Request] = {}
         for request in self.store.all():
+            if request.person_id not in configured:
+                continue
             if person is not None and request.person_id != person:
                 continue
             key = (request.person_id, request.broker_slug, request.kind)
@@ -1096,7 +1129,7 @@ class Tracker:
         for request in latest.values():
             label = f"{request.broker_name} ({request.kind})"
             if person is None:
-                label = self._label(label, request.person_id)
+                label = self._label(label, request.person_id, many)
             out.by_status[request.status].append(label)
             if request.status in OPEN_STATUSES:
                 out.open += 1
@@ -1118,3 +1151,11 @@ class Tracker:
 
 def _key(planned: Planned) -> tuple[str, str, str]:
     return (planned.person.key, planned.broker.slug, planned.kind)
+
+
+def _mentions(name: str, text: str) -> bool:
+    """Whether every part of ``name`` appears in ``text`` as a whole word."""
+    parts = name.split()
+    return bool(parts) and all(
+        re.search(rf"(?<!\w){re.escape(part)}(?!\w)", text, re.IGNORECASE) for part in parts
+    )

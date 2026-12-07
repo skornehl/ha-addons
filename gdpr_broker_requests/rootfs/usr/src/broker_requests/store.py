@@ -306,6 +306,12 @@ class Store:
         """Requests whose mail was on its way when the app stopped."""
         return self._all("SELECT * FROM requests WHERE pending = 1", ())
 
+    def person_ids(self) -> list[str]:
+        """The persons that have requests."""
+        with self._lock:
+            rows = self._db.execute("SELECT DISTINCT person_id FROM requests").fetchall()
+        return [row[0] for row in rows]
+
     def all(self) -> list[Request]:
         return self._all("SELECT * FROM requests ORDER BY broker_name, kind, cycle DESC", ())
 

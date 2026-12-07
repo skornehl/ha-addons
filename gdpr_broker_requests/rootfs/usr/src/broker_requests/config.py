@@ -143,9 +143,17 @@ class Config:
         """
         out = str(text)
         secrets: dict[str, str] = {}
+        owners: dict[str, set[str]] = {}
         for person in self.persons:
-            for value in (person.name, person.address, *person.previous_addresses):
-                secrets[value] = f"<{person.key}>"
+            secrets[person.name] = f"<{person.key}>"
+            for value in (person.address, *person.previous_addresses):
+                owners.setdefault(value.lower(), set()).add(person.key)
+                # an address the family shares names nobody in particular
+                many = len(owners[value.lower()]) > 1
+                secrets[value] = "<address>" if many else f"<{person.key}>"
+            if person.birth_date is not None:
+                secrets[person.birth_date.isoformat()] = "<birth date>"
+                secrets[f"{person.birth_date:%d.%m.%Y}"] = "<birth date>"
             secrets[person.email] = "<you>"
             if person.reply_to:
                 secrets[person.reply_to] = "<you>"

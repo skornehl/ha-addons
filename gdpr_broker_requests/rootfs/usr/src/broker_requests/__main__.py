@@ -51,6 +51,16 @@ def build_brokers(snapshot: Snapshot, cfg: Config) -> list[Broker]:
     )
 
 
+def _held_names(held: list[tuple[str, Broker]], cfg: Config) -> str:
+    """Held brokers for the update message: each once, with the persons' ids if several."""
+    ids: dict[str, list[str]] = {}
+    for person, broker in held:
+        ids.setdefault(broker.name, []).append(person)
+    if len(cfg.persons) <= 1:
+        return ", ".join(sorted(ids))
+    return ", ".join(f"{name} ({', '.join(keys)})" for name, keys in sorted(ids.items()))
+
+
 def connection_checks(cfg: Config) -> list[str]:
     """Log in to SMTP and IMAP without sending or reading anything."""
     problems = []
@@ -137,14 +147,16 @@ def run(cfg: Config) -> int:
     def summary(person: str | None = None) -> Summary:
         return tracker_ref[0].summary(person)
 
-    adopted = store.adopt(cfg.persons[0].key)
+    first = cfg.persons[0]
+    # The dry-run placeholder takes nothing over: that is for the first real person.
+    adopted = 0 if first.placeholder else store.adopt(first.key)
     if adopted:
-        _LOGGER.info(
-            "%d requests from before persons now belong to %s", adopted, cfg.persons[0].key
-        )
+        _LOGGER.info("%d requests from before persons now belong to %s", adopted, first.key)
     persons = [p.key for p in cfg.persons]
     before = [k for k in (store.get_meta(META_SENSOR_PERSONS) or "").split(",") if k]
-    store.set_meta(META_SENSOR_PERSONS, ",".join(persons))
+    retired = [k for k in before if k not in persons]
+    # Removed persons stay listed until their sensors are deleted (MQTT may be down now).
+    store.set_meta(META_SENSOR_PERSONS, ",".join([*persons, *retired]))
     bridge = HaBridge(
         summary,
         cfg.mode,
@@ -152,7 +164,8 @@ def run(cfg: Config) -> int:
         caller=caller,
         notify_service=cfg.notify_service,
         persons=persons,
-        retired=[k for k in before if k not in persons],
+        retired=retired,
+        retired_gone=lambda: store.set_meta(META_SENSOR_PERSONS, ",".join(persons)),
     )
     reader = ImapReader(cfg.imap) if cfg.imap is not None else None
     wake = threading.Event()
@@ -188,9 +201,7 @@ def run(cfg: Config) -> int:
         held = tracker.set_brokers(build_brokers(holder["snapshot"], cfg), hold_new=not cfg.dry_run)
         changes = directory.email_changes(old, new)
         if held:
-            changes.append(
-                "held until you release them on this page: " + ", ".join(b.name for b in held)
-            )
+            changes.append("held until you release them on this page: " + _held_names(held, cfg))
         _LOGGER.info("Broker list updated to %s: %s", new.ref[:10], changes or "no e-mail changes")
         bridge.changed()
         return changes
