@@ -45,6 +45,7 @@ PACK_OPTIONS = (
 _EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
 _NOTIFY_RE = re.compile(r"^notify\.[a-z0-9_]+$")
+_TODO_RE = re.compile(r"^todo\.[a-z0-9_]+$")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 PERSON_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,23}$")
 
@@ -127,6 +128,7 @@ class Config:
     send_pause_seconds: int = 20
     ha_mqtt_discovery: bool = True
     notify_service: str | None = None
+    todo_entity: str | None = None  # the to-do list for the steps you have to take
     log_level: str = "info"
     warnings: tuple[str, ...] = ()
 
@@ -252,6 +254,9 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     notify_service = str(options.get("notify_service") or "").strip() or None
     if notify_service is not None and not _NOTIFY_RE.match(notify_service):
         problems.append("notify_service must look like notify.mobile_app_phone")
+    todo_entity = str(options.get("todo_entity") or "").strip() or None
+    if todo_entity is not None and not _TODO_RE.match(todo_entity):
+        problems.append("todo_entity must look like todo.gdpr_requests")
     log_level = str(options.get("log_level") or "info").lower()
     if log_level not in LOG_LEVELS:
         problems.append(f"log_level must be one of {', '.join(LOG_LEVELS)}")
@@ -271,6 +276,7 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         send_pause_seconds=pause,
         ha_mqtt_discovery=discovery,
         notify_service=notify_service,
+        todo_entity=todo_entity,
         log_level=log_level,
         warnings=tuple(warnings),
     )

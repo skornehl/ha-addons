@@ -1,6 +1,6 @@
 # https://developers.home-assistant.io/docs/apps/configuration
 name: "GDPR Data Broker Requests"
-version: "0.4.0"
+version: "0.5.0"
 slug: gdpr_broker_requests
 description: "Sends GDPR erasure, objection and access requests to German data brokers by e-mail, for several persons, and tracks answers."
 url: "https://github.com/skornehl/ha-addons/tree/main/gdpr_broker_requests"
@@ -79,4 +79,5 @@ schema:
   send_pause_seconds: "int(1,600)?"
   ha_mqtt_discovery: bool
   notify_service: "match(^notify\\.[a-z0-9_]+$)?"
+  todo_entity: "match(^todo\\.[a-z0-9_]+$)?"
   log_level: "list(debug|info|warning|error)"

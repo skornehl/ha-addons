@@ -22,9 +22,10 @@ from typing import Any
 from . import __version__, config, directory, letters
 from .config import Config
 from .directory import Broker, Snapshot
-from .ha import BackgroundCaller, HaBridge, HaMqtt, SupervisorApi
+from .ha import BackgroundCaller, Caller, HaBridge, HaMqtt, SupervisorApi
 from .mailbox import ImapReader, SmtpSender
 from .store import Store
+from .todo import TodoApi, TodoList, TodoSync, tracker_steps
 from .tracker import Summary, Tracker
 from .web import App, serve
 
@@ -33,6 +34,7 @@ _LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
 _DATE_FORMAT = "%H:%M:%S"
 TICK_SECONDS = 60
 PUBLISH_EVERY = timedelta(minutes=15)
+STOP_WAIT_SECONDS = 5
 META_SENSOR_PERSONS = "sensor_persons"  # person ids with MQTT sensors (to remove old ones)
 
 
@@ -91,6 +93,26 @@ def connection_checks(cfg: Config) -> list[str]:
             _LOGGER.warning("IMAP login failed: %s", cfg.redact(err))
             problems.append(f"IMAP login failed: {cfg.redact(err)}")
     return problems
+
+
+def todo_sync(
+    cfg: Config, store: Store, tracker: Tracker, caller: Caller | None
+) -> TodoSync | None:
+    """The to-do list for the steps you have to take, if ``todo_entity`` is set."""
+    if cfg.todo_entity is None:
+        return None
+    if caller is None:
+        _LOGGER.info("todo_entity is set, but Home Assistant cannot be reached: no to-do items")
+        return None
+    _LOGGER.info(
+        "To-do list %s%s", cfg.todo_entity, " (dry run: checked only)" if cfg.dry_run else ""
+    )
+    return TodoSync(
+        TodoList(TodoApi(), store, cfg.todo_entity),
+        lambda: tracker_steps(tracker),
+        caller,
+        active=not cfg.dry_run,
+    )
 
 
 class Loop:
@@ -196,6 +218,10 @@ def run(cfg: Config) -> int:
     tracker_ref.append(tracker)
     tracker.recover_pending()
     tracker.sync_brokers(hold_new=not cfg.dry_run)  # a new app version may bring new brokers
+    todos = todo_sync(cfg, store, tracker, caller)
+    if todos is not None:
+        bridge.add_listener(todos.wake)
+        todos.start()
 
     mqtt_link: HaMqtt | None = None
     if cfg.ha_mqtt_discovery and supervisor.available:
@@ -226,6 +252,7 @@ def run(cfg: Config) -> int:
         update_directory=update_directory,
         wake=wake.set,
         warnings=tuple(warnings),
+        problems=todos.problems if todos is not None else list,
     )
     server = serve(app)
 
@@ -252,7 +279,12 @@ def run(cfg: Config) -> int:
     if cfg.dry_run:
         _LOGGER.info("Dry run: nothing is sent. Open the app page to read the %d mails.", len(due))
 
-    loop = Loop(cfg, tracker, reader, bridge.publish_states)
+    def publish() -> None:
+        bridge.publish_states()
+        if todos is not None:
+            todos.wake()  # also tries again after Home Assistant was away
+
+    loop = Loop(cfg, tracker, reader, publish)
     while not stop.is_set():
         loop.tick(datetime.now(UTC), checking=wake.is_set())
         wake.clear()
@@ -263,6 +295,7 @@ def run(cfg: Config) -> int:
         mqtt_link.stop()
     if caller is not None:
         caller.stop()
+        caller.join(STOP_WAIT_SECONDS)  # a to-do list run still uses the store
     store.close()
     return 0
 
