@@ -32,8 +32,8 @@ configuration:
   custom_brokers:
     name: Own brokers
     description: >-
-      More companies: name, email and requests (comma list of erasure, objection,
-      access; default erasure,objection).
+      More companies: name, email, requests (comma list of erasure, objection,
+      access; default erasure,objection) and optionally address, the postal address for letters.
   smtp_host:
     name: SMTP server
     description: Outgoing mail server, e.g. smtp.example.org.

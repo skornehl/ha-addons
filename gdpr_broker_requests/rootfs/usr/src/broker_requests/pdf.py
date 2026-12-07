@@ -10,6 +10,7 @@ PDF core fonts only know Latin-1 (no German quotes, en dash or euro sign).
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -19,11 +20,21 @@ from pathlib import Path
 from fpdf import FPDF
 from fpdf.enums import Align, XPos, YPos
 
+from . import letters
+from .config import Identity
+from .directory import Broker
+
+# fontTools reports every font subset at INFO level and fpdf2 its output sizes at
+# DEBUG level; neither is news for the app log.
+for _name in ("fontTools", "fpdf"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
+
 FONT_DIR = Path(__file__).with_name("fonts")
 FONT_FAMILY = "LiberationSans"
 FONT_FILES = {"": "LiberationSans-Regular.ttf", "B": "LiberationSans-Bold.ttf"}
 
 CLOSING = "Mit freundlichen Grüßen"
+REFERENCE_LABEL = "Mein Zeichen"
 DOMESTIC_COUNTRIES = frozenset({"deutschland", "germany", "de", "bundesrepublik deutschland"})
 
 # Geometry in mm, DIN 5008 form B on A4.
@@ -86,6 +97,8 @@ class PostalLetter:
     closing: str = CLOSING
     place: str = ""
     info: tuple[tuple[str, str], ...] = ()
+    # The line above the recipient; None: the sender lines without e-mail addresses.
+    return_address: tuple[str, ...] | None = None
 
 
 def address_lines(address: str) -> tuple[str, ...]:
@@ -116,12 +129,47 @@ def place_of(lines: Sequence[str]) -> str:
     return ""
 
 
-def split_closing(text: str, closing: str = CLOSING) -> str:
-    """The text without a trailing closing line, which the letter sets itself."""
+def split_closing(text: str, closing: str = CLOSING) -> tuple[str, str]:
+    """The text without a trailing closing line, and that line ('' if it has none)."""
     stripped = text.rstrip()
     if stripped.endswith(closing):
-        return stripped[: -len(closing)].rstrip()
-    return stripped
+        return stripped[: -len(closing)].rstrip(), closing
+    return stripped, ""
+
+
+def from_letter(
+    letter: letters.Letter, broker: Broker, identity: Identity, day: date
+) -> PostalLetter:
+    """The paper version of a request or admonition from ``letters``.
+
+    The text is the same as in the e-mail, with the "im Namen von" paragraph and
+    the signature of a represented person; the reference and the date move into
+    the information block. The sender is whoever signs, at the person's address.
+    """
+    text = letter.body
+    head = f"{REFERENCE_LABEL}: {letter.reference}\n"
+    if text.startswith(head):
+        text = text.partition("\n\n")[2]
+    signature = letters.signature(identity)
+    text = text.rstrip("\n")
+    if text.endswith(signature):
+        text = text[: -len(signature)]
+    body, closing = split_closing(text)
+    address = address_lines(identity.address)
+    sender = (identity.sender, *address, identity.email)
+    subject = letter.subject.replace(f" ({REFERENCE_LABEL}: {letter.reference})", "")
+    return PostalLetter(
+        sender=tuple(line for line in sender if line),
+        recipient=recipient_lines(broker.name, broker.postal_address or ""),
+        day=day,
+        subject=subject,
+        body=body,
+        signature=tuple(signature.splitlines()),
+        closing=closing,
+        place=place_of(address),
+        info=((REFERENCE_LABEL, letter.reference),),
+        return_address=tuple(line for line in (identity.sender, *address) if line),
+    )
 
 
 def german_date(day: date) -> str:
@@ -178,8 +226,8 @@ def _header(pdf: _Document, sender: list[str]) -> None:
         pdf.cell(TEXT_WIDTH, 4, line, align=Align.R, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
 
-def _return_address(pdf: _Document, sender: list[str]) -> None:
-    text = " · ".join(line for line in sender if "@" not in line)
+def _return_address(pdf: _Document, lines: list[str]) -> None:
+    text = " · ".join(lines)
     if not text:
         return
     size = 7.0
@@ -250,7 +298,10 @@ def render(letter: PostalLetter) -> bytes:
     pdf.add_page()
     _marks(pdf)
     _header(pdf, sender)
-    _return_address(pdf, sender)
+    if letter.return_address is None:
+        _return_address(pdf, [line for line in sender if "@" not in line])
+    else:
+        _return_address(pdf, _split(letter.return_address))
     _recipient(pdf, _split(letter.recipient))
     _info(pdf, letter)
     pdf.font(bold=True)

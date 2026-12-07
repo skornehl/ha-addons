@@ -492,6 +492,8 @@ def _custom_brokers(items: list[Any], problems: list[str]) -> tuple[Broker, ...]
                 elements=(Element("name", "Name"), Element("address", "Adresse")),
                 source="custom",
                 requests=tuple(dict.fromkeys(kinds)),
+                # for a letter by post; one line with commas or several lines
+                postal_address=str(item.get("address") or "").strip() or None,
             )
         )
     return tuple(out)

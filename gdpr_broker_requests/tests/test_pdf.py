@@ -245,8 +245,11 @@ def test_address_helpers() -> None:
     assert pdf.recipient_lines("C", "Weg 1, 10115 Berlin") == ("C", "Weg 1", "10115 Berlin")
     assert pdf.place_of(("Max Mustermann", "Musterstraße 1", "12345 Musterstadt")) == "Musterstadt"
     assert pdf.place_of(("Max Mustermann", "max@example.org")) == ""
-    assert pdf.split_closing("Danke.\n\nMit freundlichen Grüßen\n") == "Danke."
-    assert pdf.split_closing("Danke.\n") == "Danke."
+    assert pdf.split_closing("Danke.\n\nMit freundlichen Grüßen\n") == (
+        "Danke.",
+        "Mit freundlichen Grüßen",
+    )
+    assert pdf.split_closing("Danke.\n") == ("Danke.", "")
 
 
 def test_letter_only_broker_has_a_postal_address() -> None:

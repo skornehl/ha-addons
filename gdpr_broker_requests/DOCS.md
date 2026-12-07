@@ -25,8 +25,8 @@ its own:
 
 A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
 and the objection to direct marketing, but no erasure request. Ikadis
-Finance has no e-mail address in the database; the app lists its postal
-address and does not write to it. With both packs on (the default), the
+Finance has no e-mail address in the database: the page has its letters to
+print and post (see [Letters by post](#letters-by-post)). With both packs on (the default), the
 first send is 28 mails to 16 companies per person; `more_address_brokers`
 adds 56 mails to 28 more companies.
 
@@ -122,7 +122,8 @@ Leave a company out for everybody with `exclude_brokers` (its slug, e.g.
 it does not know). To stop writing to a company for a while, or for one
 person only, pause it instead: see [Pausing a company](#pausing-a-company).
 Add companies with `custom_brokers`, each with `name`, `email` and optionally
-`requests` (e.g. `erasure,objection` or `access`).
+`requests` (e.g. `erasure,objection` or `access`) and `address`, the postal
+address for a letter (one line with commas, e.g. `Postfach 1, 10115 Berlin`).
 
 ### Pausing a company
 
@@ -271,7 +272,7 @@ original below it:
 | --- | --- |
 | Sent | Mail sent, no answer yet |
 | Reply received | An answer that is neither of the two below, or an acknowledgement or auto-reply |
-| Needs ID/action | The company asks for an ID, a form, a signature or more data, or the mail bounced |
+| Needs ID/action | The company asks for an ID, a form, a signature, more data or a letter by post, or the mail bounced |
 | Done | "deleted", "advertising block", "objection noted", "no data stored", or for access requests an answer with an attachment. Shown as "Deletion confirmed", "Objection confirmed" or "Answered" |
 | Overdue | No final answer one month after sending |
 
@@ -297,6 +298,32 @@ status back to "Sent" or "Reply received", a new month starts. The same
 happens when you set an overdue request back (the company asked for the
 extension of Art. 12(3)) or reopen a done one: a new month from that day, and
 a new admonition draft if that one passes too.
+
+### Letters by post
+
+Some companies take requests only by letter, others answer a mail with
+"please write to us by post". The page has a **Letter (PDF)** button for:
+
+- every request due to a company without an e-mail address, under **By post**
+  on the overview,
+- a request whose reply asks for a letter by post, or whose mail bounced, on
+  the request's page,
+- an admonition, next to **Send admonition**.
+
+The letter has the same text as the mail, including the paragraph and the
+two-line signature when you write for someone else, with the reference
+("Mein Zeichen") and today's date at the top right. The layout is DIN 5008
+form B: folded twice, it fits a DL envelope with a window (return address
+and recipient show through it). Sign it and post it.
+
+Then press **Mark as posted** with the day it went out (today unless you
+change it). A letter to a company without e-mail becomes a request like a
+mail; a request that went by post after a mail waits for the company again.
+Either way the deadline is a month after that day, with the reminder, the
+overdue status and the admonition draft as usual; a posted admonition gives
+the company two weeks. Replies by e-mail are matched by the reference. Answers
+that come by post you enter yourself: set the status on the request's page.
+In `dry_run` mode the letters can be printed but not marked as posted.
 
 ### Re-send cycle
 
@@ -327,7 +354,9 @@ Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `_deadline` (deadline day), `_overdue`, `_admonition_sent` and
 `_admonition_expired`, each with `person` (the id), `broker`, `broker_slug`,
 `kind`, `reference`, `deadline` and `status` (an `_action_needed` for a
-letter-only company has `person`, `broker`, `broker_slug` and `reason`). Needing action, deadlines and the
+letter-only company has `person`, `broker`, `broker_slug` and `reason`; a
+letter marked as posted fires `_sent` or `_admonition_sent` with `by_post:
+true`). Needing action, deadlines and the
 letter-only companies also create a notification in Home Assistant, and with
 `notify_service` (e.g. `notify.mobile_app_phone`) a push message.
 
@@ -364,7 +393,7 @@ privacy mailbox each get their own.
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
 | `persons` → `more_address_brokers` | off | The 28 more address brokers for this person |
 | `exclude_brokers` | | Slugs to leave out for everybody (pausing is on the page) |
-| `custom_brokers` | | Own companies: `name`, `email`, `requests` |
+| `custom_brokers` | | Own companies: `name`, `email`, `requests`, `address` (for letters) |
 | `smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` | port 587, `starttls` | Outgoing mail |
 | `from_address` | your e-mail | Sender address, if it differs |
 | `imap_host`, `imap_port`, `imap_security`, `imap_username`, `imap_password` | port 993, `ssl` | Incoming mail; login defaults to the SMTP login |

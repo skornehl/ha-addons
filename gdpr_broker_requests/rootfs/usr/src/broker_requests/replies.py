@@ -31,6 +31,8 @@ BOUNCE_NOTE = "The mail bounced; the address may be outdated."
 ACK_NOTE = "Acknowledgement or auto-reply."
 # A delay report or read receipt: not an answer, the request's status stays.
 NOTICE_NOTE = "Delivery notice (delayed or read), no answer yet."
+POST_ASK = "a letter by post"
+POST_NOTE = f"The broker asks for {POST_ASK}."
 
 
 def _words(most: int) -> str:
@@ -86,7 +88,7 @@ _ASKS: dict[str, list[str]] = {
         r"\bplease\s+sign\b",
     ],
     # you have to write by post; not "wir senden Ihnen die Auskunft postalisch zu"
-    "a letter by post": [
+    POST_ASK: [
         rf"\b(?:wenden|senden|schicken|richten|stellen)\s+sie{_words(6)}\s+"
         r"(?:postalisch|auf\s+dem\s+postweg|per\s+post)",
         rf"\b(?:postalisch|auf\s+dem\s+postweg|per\s+post){_words(3)}\s+zukommen\s+zu\s+lassen",
@@ -372,6 +374,7 @@ _CLAUSE_SEP = re.compile(r"[,:()\[\]\u2013\u2014]|\s-\s")  # en and em dash too
 class Verdict:
     status: str
     note: str
+    by_post: bool = False  # the broker wants a letter by post (maybe next to other asks)
 
 
 def _compiled(patterns: list[str]) -> re.Pattern[str]:
@@ -472,18 +475,22 @@ def _clause(sentence: str, found: re.Match[str]) -> str:
     return sentence[_clause_start(sentence, found.start()) : sep.start() if sep else None]
 
 
-def _ask(sentences: list[str]) -> str | None:
-    for label, regex in _ASK_RES:
-        exception = _ASK_EXCEPTION_RES.get(label)
-        for sentence in sentences:
-            for found in _matches(regex, sentence):
-                clause = _clause(sentence, found)
-                if _NOT_REQUIRED_RE.search(clause):
-                    continue
-                if exception is not None and exception.search(clause):
-                    continue
-                return label
-    return None
+def _asks(sentences: list[str]) -> list[str]:
+    """What the broker asks for, most specific first."""
+    return [label for label, regex in _ASK_RES if _asked(label, regex, sentences)]
+
+
+def _asked(label: str, regex: re.Pattern[str], sentences: list[str]) -> bool:
+    exception = _ASK_EXCEPTION_RES.get(label)
+    for sentence in sentences:
+        for found in _matches(regex, sentence):
+            clause = _clause(sentence, found)
+            if _NOT_REQUIRED_RE.search(clause):
+                continue
+            if exception is not None and exception.search(clause):
+                continue
+            return True
+    return False
 
 
 def _completed(sentence: str, found: re.Match[str], *, no_data: bool) -> bool:
@@ -529,9 +536,9 @@ def classify(mail: IncomingMail, kind: str) -> Verdict:
         )
     text = own_text(mail.text)
     sentences = _sentences(mail.subject, text)
-    ask = _ask(sentences)
-    if ask:
-        return Verdict(ACTION, f"The broker asks for {ask}.")
+    asks = _asks(sentences)
+    if asks:
+        return Verdict(ACTION, f"The broker asks for {asks[0]}.", by_post=POST_ASK in asks)
     done = _done(sentences)
     if done:
         return Verdict(DONE, f"Looks done ({done}).")

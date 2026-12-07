@@ -19,6 +19,9 @@ _ADDED_COLUMNS = {
     "sent_on": "TEXT NOT NULL DEFAULT ''",
     "pending": "INTEGER NOT NULL DEFAULT 0",
     "person_id": "TEXT NOT NULL DEFAULT ''",
+    "posted_on": "TEXT",
+    "post_asked": "INTEGER NOT NULL DEFAULT 0",
+    "admonition_posted_on": "TEXT",
 }
 
 # sent -> reply_received / action_needed / done; sent or reply_received -> overdue
@@ -51,7 +54,10 @@ CREATE TABLE IF NOT EXISTS requests (
     closed_at TEXT,
     updated_at TEXT NOT NULL,
     pending INTEGER NOT NULL DEFAULT 0,
-    person_id TEXT NOT NULL DEFAULT ''
+    person_id TEXT NOT NULL DEFAULT '',
+    posted_on TEXT,
+    post_asked INTEGER NOT NULL DEFAULT 0,
+    admonition_posted_on TEXT
 );
 CREATE INDEX IF NOT EXISTS requests_broker ON requests (broker_slug, kind, cycle);
 CREATE TABLE IF NOT EXISTS messages (
@@ -96,6 +102,9 @@ class Request:
     updated_at: str
     pending: int = 0  # 1 while the mail is on its way to the server
     person_id: str = ""  # the person's chosen id (config.Identity.key)
+    posted_on: str | None = None  # the local date the request went by post (last time)
+    post_asked: int = 0  # 1 once a reply asked for a letter by post
+    admonition_posted_on: str | None = None  # the local date the admonition went by post
 
     @property
     def sent_date(self) -> date:
@@ -104,6 +113,10 @@ class Request:
     @property
     def deadline_date(self) -> date:
         return date.fromisoformat(self.deadline)
+
+    @property
+    def posted_date(self) -> date | None:
+        return date.fromisoformat(self.posted_on) if self.posted_on else None
 
     @property
     def admonition_deadline_date(self) -> date | None:

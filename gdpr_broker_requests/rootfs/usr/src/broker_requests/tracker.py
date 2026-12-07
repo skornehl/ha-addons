@@ -8,6 +8,7 @@ are only ever drafts.
 from __future__ import annotations
 
 import calendar
+import json
 import logging
 import re
 import sqlite3
@@ -20,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 
-from . import letters, replies
+from . import letters, pdf, replies
 from .config import Config, Identity
 from .directory import Broker
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
@@ -37,6 +38,11 @@ META_HELD = "held_brokers"
 META_KNOWN = "mailable_brokers"
 # Paused companies: "slug" (for every person) or "person/slug". Nothing new goes to them.
 META_PAUSED = "paused_brokers"
+# References of letters by post printed but not yet marked as posted:
+# JSON {"person/slug/kind/cycle": reference}, so the paper and the request agree.
+META_POST_REFERENCES = "post_references"
+# How far back the day a letter was posted may be.
+POST_DAYS_BACK = 60
 # After a failed login or connection, sending pauses 5 min, then 10, 20, ... up to 6 h.
 SERVER_BACKOFF = (timedelta(minutes=5), timedelta(hours=6))
 # A recipient the server refused for now (4xx): 30 min, then 1 h, 2 h, ... up to 12 h.
@@ -67,6 +73,7 @@ INTERRUPTED_NOTE = (
     "The app stopped while sending this mail. It may not have gone out and is not sent "
     "again; if the company never answers, the admonition follows as usual."
 )
+POSTED_NOTE = "Sent by post on {day}."
 
 
 class Reporter(Protocol):
@@ -111,6 +118,10 @@ class Planned:
     @property
     def hold_key(self) -> str:
         return f"{self.person.key}/{self.broker.slug}"
+
+    @property
+    def post_key(self) -> str:
+        return f"{self.person.key}/{self.broker.slug}/{self.kind}/{self.cycle}"
 
 
 @dataclass
@@ -176,6 +187,10 @@ class Tracker:
         self._undeleted: set[int] = set()  # unsent requests the store could not delete
         self._apply_failures: dict[int, int] = {}
         self._skipped: deque[str] = deque(maxlen=MAX_SKIPPED)
+
+    def today(self) -> date:
+        """The local day (letters are dated with it)."""
+        return self._today()
 
     # planning ---------------------------------------------------------------------
 
@@ -352,11 +367,11 @@ class Tracker:
         paused = self.paused()
         return [p for p in self._due() if self.is_paused(p.person.key, p.broker.slug, paused)]
 
-    def _due(self) -> list[Planned]:
+    def _due(self, brokers: list[Broker] | None = None) -> list[Planned]:
         today = self._today()
         out = []
         for person in self.cfg.persons:
-            for broker in self.email_brokers():
+            for broker in self.email_brokers() if brokers is None else brokers:
                 for kind in letters.plan(broker, person.packs):
                     latest = self.store.latest(broker.slug, kind, person.key)
                     if latest is None and broker.email:
@@ -372,6 +387,12 @@ class Tracker:
                     ):
                         out.append(Planned(broker, kind, latest.cycle + 1, person))
         return out
+
+    def post_due(self) -> list[Planned]:
+        """Letters to companies that take requests only by post: never posted, or
+        done and older than the re-send cycle. The app cannot send them; you print
+        them and mark them as posted."""
+        return self._due(self.letter_only())
 
     def preview(self, planned: Planned, reference: str | None = None) -> letters.Letter:
         today = self._today()
@@ -596,9 +617,7 @@ class Tracker:
             raise RuntimeError("no SMTP server set")
         now = self._clock()
         today = self._today()
-        reference = letters.new_reference(today)
-        while self.store.by_reference(reference) is not None:
-            reference = letters.new_reference(today)
+        reference = self._free_reference(today)
         letter = self.preview(planned, reference)
         message = letters.to_message(letter, planned.person, self.cfg.smtp.from_address, now)
         with self.lock:
@@ -652,6 +671,14 @@ class Tracker:
         self._reporter.event("sent", self._event_data(request))
         return request
 
+    def _free_reference(self, today: date) -> str:
+        """A new reference, not used by a request or a printed letter."""
+        printed = set(self._post_references().values())
+        while True:
+            reference = letters.new_reference(today)
+            if reference not in printed and self.store.by_reference(reference) is None:
+                return reference
+
     def _delete_unsent(self, request_id: int | None = None) -> None:
         """Remove requests whose mail did not go out (kept for later if the store fails)."""
         if request_id is not None:
@@ -704,9 +731,9 @@ class Tracker:
         self._reporter.notify(
             "letter_only",
             "GDPR requests: send by letter",
-            "These brokers take requests only by letter, the app does not write to them: "
+            "These brokers take requests only by letter, the app cannot send them: "
             + ", ".join(names)
-            + ". Their postal addresses are on the app's page.",
+            + ". Print the letters on the app's page and mark them as posted there.",
         )
         for person in self.cfg.persons:
             for broker in self.letter_only():
@@ -734,6 +761,11 @@ class Tracker:
                 raise ValueError("the admonition was already sent")
             if self.cfg.dry_run or self._sender is None or self.cfg.smtp is None:
                 raise ValueError("dry run: nothing is sent")
+            if not request.recipient:
+                raise ValueError(
+                    f"{request.broker_name} takes letters only: print the admonition and mark "
+                    "it as posted"
+                )
             person = self.cfg.person(request.person_id)
             if person is None:
                 raise ValueError(f"person {request.person_id} is no longer in the options")
@@ -784,6 +816,247 @@ class Tracker:
         self._reporter.event("admonition_sent", self._event_data(request))
         self._reporter.changed()
         return self._reload(request)
+
+    # letters by post ----------------------------------------------------------------
+
+    def _post_references(self) -> dict[str, str]:
+        try:
+            raw = json.loads(self.store.get_meta(META_POST_REFERENCES) or "{}")
+        except ValueError:
+            return {}
+        return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+    def _set_post_references(self, references: dict[str, str]) -> None:
+        self.store.set_meta(
+            META_POST_REFERENCES, json.dumps(references, sort_keys=True) if references else None
+        )
+
+    def _post_planned(self, person: str, slug: str, kind: str) -> Planned:
+        found = [
+            p
+            for p in self.post_due()
+            if p.person.key == person and p.broker.slug == slug and p.kind == kind
+        ]
+        if not found:
+            raise KeyError(f"no letter by post due for {person}/{slug} ({kind})")
+        return found[0]
+
+    def post_reference(self, planned: Planned) -> str:
+        """The reference of a letter by post that is not posted yet; the same each time
+        it is printed, and the request gets it when you mark the letter as posted."""
+        with self.lock:
+            references = self._post_references()
+            reference = references.get(planned.post_key)
+            if reference is None or self.store.by_reference(reference) is not None:
+                reference = self._free_reference(self._today())
+                references[planned.post_key] = reference
+                self._set_post_references(references)
+        return reference
+
+    def post_letter(self, person: str, slug: str, kind: str) -> letters.Letter:
+        """The letter for a company that takes letters only, with its reference."""
+        planned = self._post_planned(person, slug, kind)
+        return self.preview(planned, self.post_reference(planned))
+
+    def post_offered(self, request: Request) -> bool:
+        """Whether the page offers this request as a letter by post: the company takes
+        letters only, asked for one, or the mail bounced; or it went by post before."""
+        if self.cfg.person(request.person_id) is None:
+            return False
+        return bool(
+            request.posted_on
+            or request.post_asked
+            or not request.recipient
+            or request.status_note in (replies.POST_NOTE, replies.BOUNCE_NOTE)
+        )
+
+    def letter_pdf(self, letter: letters.Letter, broker: Broker, person: Identity) -> bytes:
+        return pdf.render(pdf.from_letter(letter, broker, person, self._today()))
+
+    def post_pdf(self, person: str, slug: str, kind: str) -> tuple[str, bytes]:
+        """File name and PDF of a due letter to a company that takes letters only."""
+        planned = self._post_planned(person, slug, kind)
+        letter = self.preview(planned, self.post_reference(planned))
+        return _pdf_name(letter), self.letter_pdf(letter, planned.broker, planned.person)
+
+    def request_pdf(self, reference: str, *, admonition: bool = False) -> tuple[str, bytes]:
+        """File name and PDF of a sent request (dated today) or of its admonition."""
+        request = self.store.by_reference(reference)
+        if request is None:
+            raise KeyError(reference)
+        person = self.person_of(request)
+        if admonition:
+            if request.status != "overdue" or not request.admonition_text:
+                raise ValueError("only overdue requests have an admonition")
+            letter = self.admonition(request)
+        else:
+            letter = self.request_letter(request)
+        return _pdf_name(letter), self.letter_pdf(letter, self._broker_for(request), person)
+
+    def request_letter(self, request: Request) -> letters.Letter:
+        """The request again, with its reference and today's date (for the paper copy)."""
+        return letters.request_letter(
+            self.templates,
+            self._broker_for(request),
+            self.person_of(request),
+            kind=request.kind,
+            reference=request.reference,
+            today=self._today(),
+        )
+
+    def _posted_day(self, day: date, not_before: date | None = None) -> date:
+        today = self._today()
+        if self.cfg.dry_run:
+            raise ValueError("dry run: set mode to send to track letters by post")
+        if day > today:
+            raise ValueError("the day the letter was posted cannot be in the future")
+        if day < today - timedelta(days=POST_DAYS_BACK):
+            raise ValueError(
+                f"the day the letter was posted is more than {POST_DAYS_BACK} days ago"
+            )
+        if not_before is not None and day < not_before:
+            raise ValueError(f"the letter cannot be posted before {not_before:%d.%m.%Y}")
+        return day
+
+    def mark_posted(self, person: str, slug: str, kind: str, day: date) -> Request:
+        """Record a letter to a company that takes letters only as posted on ``day``.
+
+        It becomes a request like one sent by e-mail: the deadline is a month from
+        ``day``, with the reminder, overdue status and admonition draft as usual.
+        """
+        with self.lock:
+            day = self._posted_day(day)
+            planned = self._post_planned(person, slug, kind)
+            reference = self.post_reference(planned)
+            letter = self.preview(planned, reference)
+            now = self._clock()
+            with self.store.transaction():
+                request = self.store.add_request(
+                    reference=reference,
+                    broker_slug=planned.broker.slug,
+                    broker_name=planned.broker.name,
+                    kind=planned.kind,
+                    recipient="",
+                    cycle=planned.cycle,
+                    message_id=None,
+                    sent_at=now,
+                    sent_on=day,
+                    deadline=add_months(day, 1),
+                    body=letter.body,
+                    subject=letter.subject,
+                    person_id=planned.person.key,
+                )
+                self.store.update(
+                    request.id,
+                    now,
+                    posted_on=day.isoformat(),
+                    status_note=POSTED_NOTE.format(day=f"{day:%d.%m.%Y}"),
+                )
+                references = self._post_references()
+                references.pop(planned.post_key, None)
+                self._set_post_references(references)
+            request = self._reload(request)
+        _LOGGER.info(
+            "Posted the %s letter to %s for %s (%s), deadline %s",
+            kind,
+            request.broker_name,
+            request.person_id,
+            reference,
+            request.deadline,
+        )
+        self._reporter.event("sent", {**self._event_data(request), "by_post": True})
+        self._reporter.changed()
+        return request
+
+    def mark_request_posted(self, reference: str, day: date) -> Request:
+        """Record that a request went (again) by post, e.g. because the company asked.
+
+        The broker has to act again: the request waits, with a new month from ``day``.
+        """
+        with self.lock:
+            request = self.store.by_reference(reference)
+            if request is None:
+                raise KeyError(reference)
+            if not request.is_open:
+                raise ValueError("only open requests can be posted")
+            day = self._posted_day(day, request.sent_date)
+            letter = self.request_letter(request)
+            now = self._clock()
+            with self.store.transaction():
+                self.store.update(
+                    request.id,
+                    now,
+                    posted_on=day.isoformat(),
+                    status="sent",
+                    status_note=POSTED_NOTE.format(day=f"{day:%d.%m.%Y}"),
+                    deadline=add_months(day, 1).isoformat(),
+                    reminded_at=None,
+                    overdue_at=None,
+                    admonition_text=None,
+                    admonition_sent_at=None,
+                    admonition_deadline=None,
+                    admonition_reminded_at=None,
+                    admonition_posted_on=None,
+                )
+                self.store.add_message(
+                    request.id,
+                    direction="out",
+                    at=now,
+                    subject=letter.subject,
+                    sender=None,
+                    message_id=None,
+                    body=letter.body,
+                    classification=f"{request.kind}, by post",
+                )
+            request = self._reload(request)
+        _LOGGER.info(
+            "Posted the %s request to %s (%s), deadline %s",
+            request.kind,
+            request.broker_name,
+            reference,
+            request.deadline,
+        )
+        self._reporter.event("sent", {**self._event_data(request), "by_post": True})
+        self._reporter.changed()
+        return request
+
+    def mark_admonition_posted(self, reference: str, day: date) -> Request:
+        """Record the admonition of an overdue request as posted on ``day``."""
+        with self.lock:
+            request = self.store.by_reference(reference)
+            if request is None:
+                raise KeyError(reference)
+            if request.status != "overdue" or not request.admonition_text:
+                raise ValueError("only overdue requests with an admonition draft")
+            if request.admonition_sent_at:
+                raise ValueError("the admonition was already sent")
+            day = self._posted_day(day, request.sent_date)
+            letter = self.admonition(request)
+            now = self._clock()
+            with self.store.transaction():
+                self.store.update(
+                    request.id,
+                    now,
+                    admonition_text=letter.body,
+                    admonition_sent_at=now.isoformat(timespec="seconds"),
+                    admonition_deadline=(day + timedelta(days=ADMONITION_DAYS)).isoformat(),
+                    admonition_posted_on=day.isoformat(),
+                )
+                self.store.add_message(
+                    request.id,
+                    direction="out",
+                    at=now,
+                    subject=letter.subject,
+                    sender=None,
+                    message_id=None,
+                    body=letter.body,
+                    classification="admonition, by post",
+                )
+            request = self._reload(request)
+        _LOGGER.info("Posted the admonition to %s (%s)", request.broker_name, reference)
+        self._reporter.event("admonition_sent", {**self._event_data(request), "by_post": True})
+        self._reporter.changed()
+        return request
 
     # drafts -----------------------------------------------------------------------
 
@@ -1096,6 +1369,8 @@ class Tracker:
         if verdict.note == replies.NOTICE_NOTE:
             return  # a delay report or read receipt is kept, but it is no answer
         values: dict[str, Any] = {"reply_at": (mail.date or now).isoformat(timespec="seconds")}
+        if verdict.by_post:
+            values["post_asked"] = 1
         if request.status != "done":
             status = self._reply_status(request, verdict)
             if status == "done":
@@ -1223,6 +1498,11 @@ class Tracker:
         for names in out.by_status.values():
             names.sort()
         return out
+
+
+def _pdf_name(letter: letters.Letter) -> str:
+    """The file name: reference and kind only, no name of a person."""
+    return f"{letter.reference}-{letter.kind}.pdf"
 
 
 def _key(planned: Planned) -> tuple[str, str, str]:
