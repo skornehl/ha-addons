@@ -41,6 +41,25 @@ NO_FINAL_ANSWER = (
     "von einem Monat nach Art. 12 Abs. 3 S. 1 DSGVO überschritten."
 )
 PREVIOUS_ADDRESSES_LABEL = "Frühere Adressen"
+# For a person someone else writes for: after "Guten Tag," and under the signature.
+# The same paragraph goes into requests, admonitions and complaint drafts.
+FIRST_PERSON = "Angaben in der ersten Person beziehen sich im Folgenden auf {name}."
+REPRESENTATION_TEXT = {
+    "guardian": (
+        "dieses Schreiben richte ich als Elternteil und gesetzliche Vertretung im Namen von "
+        "{name} an Sie. Einen Nachweis der Vertretung reiche ich auf Anfrage nach. " + FIRST_PERSON
+    ),
+    "attorney": (
+        "dieses Schreiben richte ich mit Vollmacht im Namen von {name} an Sie. Die Vollmacht "
+        "reiche ich auf Anfrage nach. " + FIRST_PERSON
+    ),
+}
+SIGNATURE_ROLE = {
+    "guardian": "gesetzliche Vertretung von {name}",
+    "attorney": "mit Vollmacht für {name}",
+}
+BLANK = "______________________________"
+GREETING = "Guten Tag,\n\n"
 
 REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 REFERENCE_RE = re.compile(r"\b20\d\d-[A-HJ-NP-Z2-9]{8}\b")
@@ -56,8 +75,8 @@ class Letter:
     missing: tuple[str, ...] = ()
 
 
-def plan(broker: Broker) -> tuple[str, ...]:
-    """Requests for one broker.
+def plan(broker: Broker, packs: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    """Requests for one broker (for a person who wants ``packs``; None: all).
 
     Address traders get an erasure request and an objection to direct marketing.
     Credit agencies get an access request only: valid credit entries cannot be
@@ -65,11 +84,12 @@ def plan(broker: Broker) -> tuple[str, ...]:
     """
     if broker.source == "custom":
         return broker.requests
+    member = [p for p in broker.packs if packs is None or p in packs]
     kinds: list[str] = []
-    if PACK_CREDIT_AGENCIES in broker.packs:
+    if PACK_CREDIT_AGENCIES in member:
         kinds.append("access")
-    if PACK_ADDRESS_BROKERS in broker.packs:
-        if PACK_CREDIT_AGENCIES not in broker.packs:
+    if PACK_ADDRESS_BROKERS in member:
+        if PACK_CREDIT_AGENCIES not in member:
             kinds.append("erasure")
         kinds.append("objection")
     return tuple(kinds)
@@ -86,8 +106,10 @@ def german_date(day: date) -> str:
 def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
     """The identification block, limited to what the broker's record asks for.
 
-    Previous addresses go to address traders and to companies whose record asks
-    for them; the birth date only to companies whose record asks for it.
+    Previous addresses go to companies whose record asks for them, to custom
+    brokers, and to address traders if the person wants that pack (so not to a
+    credit agency that also trades addresses, for a person who only asked the
+    credit agencies). The birth date only goes where the record asks for it.
     """
     lines: list[str] = []
     missing: list[str] = []
@@ -112,17 +134,64 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
             lines.append(f"{desc}: {identity.email}")
         elif not element.optional:
             missing.append(desc)
-    if (
-        (PACK_ADDRESS_BROKERS in broker.packs or broker.source == "custom")
-        and identity.previous_addresses
-        and not had_previous
-    ):
+    trader = PACK_ADDRESS_BROKERS in broker.packs and PACK_ADDRESS_BROKERS in identity.packs
+    if (trader or broker.source == "custom") and identity.previous_addresses and not had_previous:
         lines.append(f"{PREVIOUS_ADDRESSES_LABEL}: " + "; ".join(identity.previous_addresses))
     return "\n".join(lines) + ("\n" if lines else ""), tuple(missing)
 
 
+def signature(identity: Identity) -> str:
+    """The name under the letter; for a represented person, who signs and for whom."""
+    if not identity.represented:
+        return identity.name
+    role = SIGNATURE_ROLE[identity.representation].format(name=identity.name)
+    return f"{identity.representative}\n({role})"
+
+
+def represent(text: str, identity: Identity) -> str:
+    """Say right after the greeting who writes in whose name."""
+    if not identity.represented:
+        return text
+    paragraph = REPRESENTATION_TEXT[identity.representation].format(name=identity.name)
+    head, greeting, rest = text.partition(GREETING)
+    if not greeting:
+        return f"{paragraph[:1].upper()}{paragraph[1:]}\n\n{text}"
+    return f"{head}{greeting}{paragraph}\n\n{rest[:1].upper()}{rest[1:]}"
+
+
+def power_of_attorney(identity: Identity) -> str:
+    """A Vollmacht for a represented adult, to print and sign (companies may ask for it).
+
+    The person grants it to their ``representative``, whose own address the app
+    does not know: that line stays blank, like any other unknown detail.
+    """
+    born = german_date(identity.birth_date) if identity.birth_date else BLANK
+    return (
+        "Vollmacht\n\n"
+        f"Ich, {identity.name},\n"
+        f"geboren am {born},\n"
+        f"wohnhaft {identity.address or BLANK},\n\n"
+        "bevollmächtige hiermit\n\n"
+        f"{identity.representative or BLANK},\n"
+        f"wohnhaft {BLANK},\n\n"
+        "mich gegenüber Unternehmen und Behörden in Angelegenheiten nach der\n"
+        "Datenschutz-Grundverordnung (DSGVO) zu vertreten.\n\n"
+        "Die bevollmächtigte Person darf in meinem Namen insbesondere Auskunft\n"
+        "(Art. 15 DSGVO) und Löschung (Art. 17 DSGVO) verlangen, Widerspruch gegen\n"
+        "Werbung (Art. 21 DSGVO) einlegen, Antworten und Auskünfte entgegennehmen,\n"
+        "Mahnungen schreiben und Beschwerden bei einer Aufsichtsbehörde\n"
+        "(Art. 77 DSGVO) einreichen.\n\n"
+        "Die Vollmacht gilt bis auf Widerruf.\n\n\n"
+        f"Ort, Datum: {BLANK}\n\n\n"
+        f"Unterschrift von {identity.name}: {BLANK}\n"
+    )
+
+
 def _frame(reference: str, today: date, text: str, identity: Identity) -> str:
-    return f"Mein Zeichen: {reference}\nDatum: {german_date(today)}\n\n{text}{identity.name}\n"
+    return (
+        f"Mein Zeichen: {reference}\nDatum: {german_date(today)}\n\n"
+        f"{represent(text, identity)}{signature(identity)}\n"
+    )
 
 
 def request_letter(
@@ -238,7 +307,9 @@ def to_message(
         raise ValueError("letter has no recipient")
     domain = from_address.rsplit("@", 1)[-1]
     message = EmailMessage()
-    message["From"] = formataddr((identity.name, from_address))
+    message["From"] = formataddr((identity.sender, from_address))
+    if identity.reply_to and identity.reply_to.lower() != from_address.lower():
+        message["Reply-To"] = identity.reply_to
     message["To"] = letter.to
     message["Subject"] = letter.subject
     message["Date"] = format_datetime(now)

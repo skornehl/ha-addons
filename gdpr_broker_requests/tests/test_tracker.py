@@ -45,6 +45,7 @@ def test_first_send(rig: Rig) -> None:
     assert rig.reporter.events[0] == (
         "action_needed",
         {
+            "person": "max",
             "broker": "Ikadis Finance GmbH",
             "broker_slug": "universum-business",
             "reason": "letter_only",
@@ -84,7 +85,7 @@ def test_permanent_refusal_waits_for_a_list_update(snapshot: Snapshot, cfg, cloc
     rig.sender.fail_for = set()
     rig.clock.advance(days=3)
     assert rig.tracker.send_due() == 0
-    assert ("refused_schufa", "GDPR request: SCHUFA Holding AG refused the mail") in [
+    assert ("refused_max_schufa", "GDPR request: SCHUFA Holding AG refused the mail") in [
         n[:2] for n in rig.reporter.notifications
     ]
     assert ("action_needed", "refused") in [(k, d.get("reason")) for k, d in rig.reporter.events]
@@ -553,7 +554,7 @@ def test_new_brokers_after_an_update_are_held(snapshot, cfg, clock) -> None:  # 
     rig.tracker.send_due()
     newcomer = broker("newco", "privacy@newco.example", name="NewCo", packs=("address-brokers",))
     held = rig.tracker.set_brokers([*rig.tracker.brokers.values(), newcomer], hold_new=True)
-    assert [b.slug for b in held] == ["newco"]
+    assert [b.slug for _, b in held] == ["newco"]
     assert rig.tracker.due() == []
     assert [p.broker.slug for p in rig.tracker.held_due()] == ["newco", "newco"]
     assert rig.tracker.send_due() == 0
@@ -740,7 +741,7 @@ def test_a_renamed_broker_with_a_new_kind_is_held(snapshot, cfg, clock) -> None:
     rig.tracker.send_due()
     # same address under a new slug, now also a credit agency: access was never sent
     renamed = broker("acme-adress", packs=("address-brokers", "credit-agencies"))
-    assert [b.slug for b in rig.tracker.set_brokers([renamed], hold_new=True)] == ["acme-adress"]
+    assert [b.slug for _, b in rig.tracker.set_brokers([renamed], hold_new=True)] == ["acme-adress"]
     assert rig.tracker.due() == []
     assert [p.kind for p in rig.tracker.held_due()] == ["access"]
 
@@ -750,11 +751,11 @@ def test_release_frees_only_what_the_page_showed(snapshot, cfg, clock) -> None: 
     rig.tracker.send_due()
     first = broker("newco", "privacy@newco.example", name="NewCo", packs=("address-brokers",))
     rig.tracker.set_brokers([*rig.tracker.brokers.values(), first], hold_new=True)
-    shown = {p.broker.slug for p in rig.tracker.held_due()}
+    shown = {p.hold_key for p in rig.tracker.held_due()}
     later = broker("late", "privacy@late.example", name="Late", packs=("address-brokers",))
     rig.tracker.set_brokers([*rig.tracker.brokers.values(), later], hold_new=True)
     assert rig.tracker.release(shown) == ["NewCo"]
-    assert rig.tracker.held() == {"late"}
+    assert rig.tracker.held() == {"max/late"}
 
 
 def test_a_renamed_broker_is_not_held_and_not_mailed_again(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
@@ -773,7 +774,7 @@ def test_a_letter_only_broker_that_gets_an_address_is_held(snapshot, cfg, clock)
     mailable = broker(
         "ikadis", "datenschutz@ikadis.example", name="Ikadis", packs=("address-brokers",)
     )
-    assert [b.slug for b in rig.tracker.set_brokers([mailable], hold_new=True)] == ["ikadis"]
+    assert [b.slug for _, b in rig.tracker.set_brokers([mailable], hold_new=True)] == ["ikadis"]
     assert rig.tracker.send_due() == 0
     assert rig.tracker.release() == ["Ikadis"]
     assert rig.tracker.send_due() == 2
@@ -786,7 +787,7 @@ def test_new_brokers_from_an_app_update_are_held_at_start(snapshot, cfg, clock) 
         "mine", "privacy@mine.example", name="Mine", source="custom", requests=("erasure",)
     )
     rig.tracker.brokers.update({"newco": newcomer, "mine": own})  # as built at the next start
-    assert [b.slug for b in rig.tracker.sync_brokers(hold_new=True)] == ["newco"]
+    assert [b.slug for _, b in rig.tracker.sync_brokers(hold_new=True)] == ["newco"]
     assert {p.broker.slug for p in rig.tracker.due()} == {"acme", "mine"}
 
 
@@ -861,7 +862,7 @@ def test_dead_addresses_first_do_not_stop_sending_for_good(snapshot, cfg, clock)
     rig.clock.advance(minutes=5)
     assert rig.tracker.send_due() == 6  # the others go first now
     assert rig.tracker._server_block is None
-    blocked = {slug for slug, _ in rig.tracker._blocked}
+    blocked = {slug for _, slug, _ in rig.tracker._blocked}
     assert blocked == {"dead0", "dead1", "dead2"}
     assert rig.tracker._suspects == set()
     rig.clock.advance(minutes=5)
@@ -881,7 +882,7 @@ def test_refusals_after_a_recent_mail_are_the_recipients(snapshot, cfg, clock) -
     rig.clock.advance(hours=1)
     assert rig.tracker.send_due() == 0
     assert rig.tracker._server_block is None  # the server took mail an hour ago
-    assert {slug for slug, _ in rig.tracker._blocked} == {"dead0", "dead1", "dead2"}
+    assert {slug for _, slug, _ in rig.tracker._blocked} == {"dead0", "dead1", "dead2"}
 
 
 def test_refusals_before_a_server_failure_are_not_blamed(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]

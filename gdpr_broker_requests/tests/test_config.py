@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from broker_requests import config
-from conftest import ADDRESS, EMAIL, NAME, OLD_ADDRESS, options
+from conftest import ADDRESS, EMAIL, ME, NAME, OLD_ADDRESS, options, person_options
 
 
 def test_full_options() -> None:
@@ -41,7 +41,7 @@ def test_dry_run_without_identity_uses_placeholders() -> None:
 
 def test_send_needs_identity_and_smtp() -> None:
     with pytest.raises(config.ConfigError) as err:
-        config.from_mapping(options(full_name="", smtp_host=""))
+        config.from_mapping(options(persons=[{**ME, "full_name": ""}], smtp_host=""))
     assert "full_name" in str(err.value)
     assert "smtp_host" in str(err.value)
 
@@ -54,18 +54,18 @@ def test_send_without_imap_warns() -> None:
 
 @pytest.mark.parametrize("value", ["1970-01-31", "31.01.1970"])
 def test_birth_date_formats(value: str) -> None:
-    cfg = config.from_mapping(options(birth_date=value))
+    cfg = config.from_mapping(person_options(birth_date=value))
     assert cfg.identity.birth_date == date(1970, 1, 31)
 
 
 def test_birth_date_optional_in_send_mode() -> None:
-    assert config.from_mapping(options(birth_date="")).identity.birth_date is None
+    assert config.from_mapping(person_options(birth_date="")).identity.birth_date is None
 
 
 @pytest.mark.parametrize(
     ("overrides", "fragment"),
     [
-        ({"birth_date": "31/01/1970"}, "birth_date"),
+        ({"persons": [{**ME, "birth_date": "31/01/1970"}]}, "persons max: birth_date"),
         ({"email": "not-an-address"}, "email"),
         ({"mode": "fire"}, "mode"),
         ({"smtp_security": "tls13"}, "smtp_security"),
@@ -102,7 +102,12 @@ def test_custom_brokers() -> None:
 
 
 def test_packs_and_excludes() -> None:
-    cfg = config.from_mapping(options(address_brokers=False, exclude_brokers=["SCHUFA", " "]))
+    cfg = config.from_mapping(
+        options(
+            persons=[{**ME, "address_brokers": False}],
+            exclude_brokers=["SCHUFA", " "],
+        )
+    )
     assert cfg.packs == ("credit-agencies",)
     assert cfg.exclude_brokers == frozenset({"schufa"})
 

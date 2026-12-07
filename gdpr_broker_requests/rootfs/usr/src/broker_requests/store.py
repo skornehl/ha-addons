@@ -18,6 +18,7 @@ MAX_LOOKUP_IDS = 50  # Message-IDs looked up per mail (a hostile header can carr
 _ADDED_COLUMNS = {
     "sent_on": "TEXT NOT NULL DEFAULT ''",
     "pending": "INTEGER NOT NULL DEFAULT 0",
+    "person_id": "TEXT NOT NULL DEFAULT ''",
 }
 
 # sent -> reply_received / action_needed / done; sent or reply_received -> overdue
@@ -49,7 +50,8 @@ CREATE TABLE IF NOT EXISTS requests (
     admonition_reminded_at TEXT,
     closed_at TEXT,
     updated_at TEXT NOT NULL,
-    pending INTEGER NOT NULL DEFAULT 0
+    pending INTEGER NOT NULL DEFAULT 0,
+    person_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS requests_broker ON requests (broker_slug, kind, cycle);
 CREATE TABLE IF NOT EXISTS messages (
@@ -93,6 +95,7 @@ class Request:
     closed_at: str | None
     updated_at: str
     pending: int = 0  # 1 while the mail is on its way to the server
+    person_id: str = ""  # the person's chosen id (config.Identity.key)
 
     @property
     def sent_date(self) -> date:
@@ -148,6 +151,18 @@ class Store:
                 self._db.execute(f"ALTER TABLE requests ADD COLUMN {name} {ddl}")
                 if name == "sent_on":
                     self._fill_sent_on()
+        self._db.execute(
+            "CREATE INDEX IF NOT EXISTS requests_person ON requests"
+            " (person_id, broker_slug, kind, cycle)"
+        )
+
+    def adopt(self, person_id: str) -> int:
+        """Give requests from before persons existed to ``person_id``. Returns how many."""
+        with self.transaction():
+            cursor = self._db.execute(
+                "UPDATE requests SET person_id = ? WHERE person_id = ''", (person_id,)
+            )
+        return cursor.rowcount
 
     def _fill_sent_on(self) -> None:
         """The local day each request went out (sent_at is UTC)."""
@@ -200,13 +215,14 @@ class Store:
         body: str,
         subject: str,
         pending: bool = False,
+        person_id: str = "",
     ) -> Request:
         now = sent_at.isoformat(timespec="seconds")
         with self.transaction():
             cursor = self._db.execute(
                 "INSERT INTO requests (reference, broker_slug, broker_name, kind, recipient, cycle,"
-                " status, message_id, sent_at, sent_on, deadline, updated_at, pending)"
-                " VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?, ?)",
+                " status, message_id, sent_at, sent_on, deadline, updated_at, pending, person_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?, ?, ?)",
                 (
                     reference,
                     broker_slug,
@@ -220,6 +236,7 @@ class Store:
                     deadline.isoformat(),
                     now,
                     int(pending),
+                    person_id,
                 ),
             )
             request_id = int(cursor.lastrowid or 0)
@@ -262,30 +279,38 @@ class Store:
             (*ids, *ids),
         )
 
-    def latest(self, broker_slug: str, kind: str) -> Request | None:
+    def latest(self, broker_slug: str, kind: str, person_id: str | None = None) -> Request | None:
+        """The newest request of this kind to this broker (for this person; None: anyone)."""
+        where, params = _person_filter(person_id)
         return self._one(
-            "SELECT * FROM requests WHERE broker_slug = ? AND kind = ? ORDER BY cycle DESC, id DESC"
-            " LIMIT 1",
-            (broker_slug, kind),
+            f"SELECT * FROM requests WHERE broker_slug = ? AND kind = ?{where}"  # noqa: S608
+            " ORDER BY cycle DESC, id DESC LIMIT 1",
+            (broker_slug, kind, *params),
         )
 
-    def latest_to(self, recipient: str, kind: str | None = None) -> Request | None:
-        """The newest request (of this kind) to this address, whatever the broker."""
-        if kind is None:
-            return self._one(
-                "SELECT * FROM requests WHERE lower(recipient) = ? ORDER BY sent_at DESC, id DESC"
-                " LIMIT 1",
-                (recipient.lower(),),
-            )
+    def latest_to(
+        self, recipient: str, kind: str | None = None, person_id: str | None = None
+    ) -> Request | None:
+        """The newest request (of this kind, for this person) to this address, any broker."""
+        where, params = _person_filter(person_id)
+        if kind is not None:
+            where += " AND kind = ?"
+            params = (*params, kind)
         return self._one(
-            "SELECT * FROM requests WHERE lower(recipient) = ? AND kind = ?"
+            f"SELECT * FROM requests WHERE lower(recipient) = ?{where}"  # noqa: S608
             " ORDER BY sent_at DESC, id DESC LIMIT 1",
-            (recipient.lower(), kind),
+            (recipient.lower(), *params),
         )
 
     def pending(self) -> list[Request]:
         """Requests whose mail was on its way when the app stopped."""
         return self._all("SELECT * FROM requests WHERE pending = 1", ())
+
+    def person_ids(self) -> list[str]:
+        """The persons that have requests."""
+        with self._lock:
+            rows = self._db.execute("SELECT DISTINCT person_id FROM requests").fetchall()
+        return [row[0] for row in rows]
 
     def all(self) -> list[Request]:
         return self._all("SELECT * FROM requests ORDER BY broker_name, kind, cycle DESC", ())
@@ -384,3 +409,7 @@ class Store:
             names = [d[0] for d in cursor.description]
             rows = cursor.fetchall()
         return [Request(**{k: v for k, v in zip(names, row, strict=True)}) for row in rows]
+
+
+def _person_filter(person_id: str | None) -> tuple[str, tuple[str, ...]]:
+    return ("", ()) if person_id is None else (" AND person_id = ?", (person_id,))

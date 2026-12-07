@@ -1,7 +1,8 @@
 # Home Assistant App: GDPR Data Broker Requests
 
-Sends GDPR requests to German address traders and credit agencies by e-mail
-and keeps track of them until they are answered: erasure (Art. 17) and an
+Sends GDPR requests to German address traders and credit agencies by e-mail,
+for you and for people you write for (children as their guardian, adults with
+a power of attorney), and keeps track of them until they are answered: erasure (Art. 17) and an
 objection to direct marketing (Art. 21(2)) to address traders, an access
 request (Art. 15) to credit agencies. Replies are matched over IMAP by the
 reference in the subject; deadlines, reminders, admonition drafts and a

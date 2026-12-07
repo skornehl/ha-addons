@@ -1,7 +1,9 @@
 """Load and validate the app options from /data/options.json.
 
-The options hold personal data (name, addresses, birth date, e-mail) and the
-mailbox passwords. None of it is logged; ``repr`` of the dataclasses hides it.
+The options hold personal data of one or more persons (name, addresses, birth
+date, e-mail) and the mailbox passwords. None of it is logged; ``repr`` of the
+dataclasses hides it. Each person has a short ``id`` of their own choosing: that
+id, never the name, is what logs, events, MQTT topics and entity IDs carry.
 """
 
 from __future__ import annotations
@@ -9,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -23,17 +25,22 @@ KINDS = ("erasure", "objection", "access")
 LOG_LEVELS = ("debug", "info", "warning", "error")
 SMTP_SECURITY = ("starttls", "ssl", "none")
 IMAP_SECURITY = ("ssl", "starttls")
+# self: the person writes; guardian: a parent for a minor; attorney: with a power of attorney.
+REPRESENTATIONS = ("self", "guardian", "attorney")
+PACKS = (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)
 
 _EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
 _NOTIFY_RE = re.compile(r"^notify\.[a-z0-9_]+$")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+PERSON_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,23}$")
 
 # Shown instead of missing personal data while the app only previews mails.
 PLACEHOLDER_NAME = "Max Mustermann"
 PLACEHOLDER_EMAIL = "max.mustermann@example.org"
 PLACEHOLDER_ADDRESS = "Musterstraße 1, 12345 Musterstadt"
 PLACEHOLDER_BIRTH_DATE = date(1970, 1, 1)
+PLACEHOLDER_ID = "max"
 
 
 class ConfigError(ValueError):
@@ -42,15 +49,35 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True, repr=False)
 class Identity:
+    """One person requests are made for.
+
+    ``email`` is where the person is reached: their own ``reply_to`` or the
+    shared mailbox. ``representative`` writes and signs for a represented person.
+    """
+
     name: str
     email: str
     address: str
     previous_addresses: tuple[str, ...] = ()
     birth_date: date | None = None
     placeholder: bool = False
+    key: str = PLACEHOLDER_ID
+    representation: str = "self"
+    representative: str = ""
+    reply_to: str | None = None
+    packs: tuple[str, ...] = PACKS
+
+    @property
+    def represented(self) -> bool:
+        return self.representation != "self"
+
+    @property
+    def sender(self) -> str:
+        """The name the mails come from: the person, or who writes for them."""
+        return self.representative if self.represented and self.representative else self.name
 
     def __repr__(self) -> str:
-        return "Identity(<personal data>)"
+        return f"Identity({self.key}, <personal data>)"
 
 
 @dataclass(frozen=True)
@@ -77,10 +104,9 @@ class Imap:
 @dataclass(frozen=True)
 class Config:
     mode: str
-    identity: Identity
+    persons: tuple[Identity, ...]
     smtp: Smtp | None = None
     imap: Imap | None = None
-    packs: tuple[str, ...] = (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)
     exclude_brokers: frozenset[str] = frozenset()
     custom_brokers: tuple[Broker, ...] = ()
     resend_months: int = 6
@@ -95,21 +121,51 @@ class Config:
     def dry_run(self) -> bool:
         return self.mode != "send"
 
+    @property
+    def identity(self) -> Identity:
+        """The first person (also the default signer)."""
+        return self.persons[0]
+
+    def person(self, key: str) -> Identity | None:
+        return next((p for p in self.persons if p.key == key), None)
+
+    @property
+    def packs(self) -> tuple[str, ...]:
+        """Packs any person wants (the broker list is built from these)."""
+        return tuple(pack for pack in PACKS if any(pack in p.packs for p in self.persons))
+
     def redact(self, text: object) -> str:
-        """``text`` without your name, address or logins (for logs and notifications).
+        """``text`` without names, addresses or logins (for logs and notifications).
 
         Server messages often repeat the sender address ("<max@...>: Sender
-        address rejected"); the log must not carry it.
+        address rejected"); the log must not carry it. A person's name becomes
+        their id.
         """
         out = str(text)
-        secrets = {self.identity.name, self.identity.email}
+        secrets: dict[str, str] = {}
+        owners: dict[str, set[str]] = {}
+        for person in self.persons:
+            secrets[person.name] = f"<{person.key}>"
+            for value in (person.address, *person.previous_addresses):
+                owners.setdefault(value.lower(), set()).add(person.key)
+                # an address the family shares names nobody in particular
+                many = len(owners[value.lower()]) > 1
+                secrets[value] = "<address>" if many else f"<{person.key}>"
+            if person.birth_date is not None:
+                secrets[person.birth_date.isoformat()] = "<birth date>"
+                secrets[f"{person.birth_date:%d.%m.%Y}"] = "<birth date>"
+            secrets[person.email] = "<you>"
+            if person.reply_to:
+                secrets[person.reply_to] = "<you>"
+            if person.representative:
+                secrets[person.representative] = "<you>"
         for server in (self.smtp, self.imap):
             if server is not None:
-                secrets.add(server.username)
+                secrets[server.username] = "<you>"
         if self.smtp is not None:
-            secrets.add(self.smtp.from_address)
+            secrets[self.smtp.from_address] = "<you>"
         for secret in sorted((s for s in secrets if s and len(s) >= 3), key=len, reverse=True):
-            out = re.sub(re.escape(secret), "<you>", out, flags=re.IGNORECASE)
+            out = re.sub(re.escape(secret), secrets[secret], out, flags=re.IGNORECASE)
         return out
 
 
@@ -149,19 +205,21 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         mode = "dry_run"
     sending = mode == "send"
 
-    identity = _identity(options, sending, problems, warnings)
-    smtp = _smtp(options, identity, problems, warnings)
+    email = _text(options, "email")
+    if email and not _EMAIL_RE.match(email):
+        problems.append("email is not an e-mail address")
+    if not email:
+        if sending:
+            problems.append("mode send needs email (the mailbox requests are sent from)")
+        else:
+            warnings.append("email not set: the preview uses a placeholder address")
+    persons = _persons(options, email or PLACEHOLDER_EMAIL, sending, problems, warnings)
+    smtp = _smtp(options, email, problems, warnings)
     if sending and smtp is None:
         problems.append("mode send needs smtp_host, smtp_username and smtp_password")
     imap = _imap(options, smtp, problems, warnings)
     if sending and imap is None:
         warnings.append("no IMAP mailbox set: replies are not matched, set the status by hand")
-
-    packs = []
-    if options.get("address_brokers", True) is True:
-        packs.append(PACK_ADDRESS_BROKERS)
-    if options.get("credit_agencies", True) is True:
-        packs.append(PACK_CREDIT_AGENCIES)
 
     exclude = frozenset(
         str(s).strip().lower()
@@ -190,10 +248,9 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         raise ConfigError("; ".join(problems))
     return Config(
         mode=mode,
-        identity=identity,
+        persons=persons,
         smtp=smtp,
         imap=imap,
-        packs=tuple(packs),
         exclude_brokers=exclude,
         custom_brokers=custom,
         resend_months=resend,
@@ -211,44 +268,134 @@ def _text(options: Mapping[str, Any], name: str) -> str:
     return "" if value is None else str(value).strip()
 
 
-def _identity(
-    options: Mapping[str, Any], sending: bool, problems: list[str], warnings: list[str]
-) -> Identity:
-    name = _text(options, "full_name")
-    email = _text(options, "email")
-    address = _text(options, "address")
-    previous = tuple(
-        str(a).strip() for a in _list(options, "previous_addresses", problems) if str(a).strip()
+def _persons(
+    options: Mapping[str, Any],
+    mailbox: str,
+    sending: bool,
+    problems: list[str],
+    warnings: list[str],
+) -> tuple[Identity, ...]:
+    """The ``persons`` list. Problems name the entry by number or id, never by name."""
+    out: list[Identity] = []
+    for index, item in enumerate(_list(options, "persons", problems), start=1):
+        if not isinstance(item, Mapping):
+            problems.append(f"persons entry {index} must have id, full_name and address")
+            continue
+        key = _text(item, "id")
+        if not PERSON_ID_RE.match(key):
+            problems.append(
+                f"persons entry {index}: id must be 1 to 24 of a-z, 0-9 and _ "
+                "(a short name you choose, not the real name)"
+            )
+            continue
+        if any(p.key == key for p in out):
+            problems.append(f"persons entry {index}: id {key} is used twice")
+            continue
+        person = _person(item, key, mailbox, sending=sending, problems=problems, warnings=warnings)
+        if person is not None:
+            out.append(person)
+    if not out and not problems:
+        if sending:
+            problems.append("mode send needs at least one entry in persons")
+        else:
+            warnings.append("persons is empty: the preview uses a placeholder person")
+            out.append(
+                Identity(
+                    PLACEHOLDER_NAME,
+                    mailbox,
+                    PLACEHOLDER_ADDRESS,
+                    birth_date=PLACEHOLDER_BIRTH_DATE,
+                    placeholder=True,
+                )
+            )
+    representative = _text(options, "sender_name") or next(
+        (p.name for p in out if not p.represented), ""
     )
-    birth_raw = _text(options, "birth_date")
+    if any(p.represented for p in out) and not representative:
+        if sending:
+            problems.append(
+                "persons with representation guardian or attorney need sender_name "
+                "(who writes for them) or a person with representation self"
+            )
+        else:
+            warnings.append("sender_name not set: the preview signs with a placeholder name")
+            representative = PLACEHOLDER_NAME
+    return tuple(replace(p, representative=representative) for p in out)
+
+
+def _person(
+    item: Mapping[str, Any],
+    key: str,
+    mailbox: str,
+    *,
+    sending: bool,
+    problems: list[str],
+    warnings: list[str],
+) -> Identity | None:
+    label = f"persons {key}"
+    name = _text(item, "full_name")
+    address = _text(item, "address")
+    previous_raw = item.get("previous_addresses") or []
+    if isinstance(previous_raw, str):  # also "old address 1; old address 2"
+        previous_raw = re.split(r"[;\n]", previous_raw)
+    if not isinstance(previous_raw, Iterable):
+        problems.append(f"{label}: previous_addresses must be a list")
+        previous_raw = []
+    previous = tuple(str(a).strip() for a in previous_raw if str(a).strip())
+    birth_raw = _text(item, "birth_date")
     birth: date | None = None
     if birth_raw:
         try:
             birth = parse_birth_date(birth_raw)
         except ValueError:
-            problems.append("birth_date must look like 1970-01-31 or 31.01.1970")
-    if email and not _EMAIL_RE.match(email):
-        problems.append("email is not an e-mail address")
+            problems.append(f"{label}: birth_date must look like 1970-01-31 or 31.01.1970")
+    reply_to = _text(item, "reply_to") or None
+    if reply_to is not None and not _EMAIL_RE.match(reply_to):
+        problems.append(f"{label}: reply_to is not an e-mail address")
+    representation = _text(item, "representation").lower() or "self"
+    if representation not in REPRESENTATIONS:
+        problems.append(f"{label}: representation must be one of {', '.join(REPRESENTATIONS)}")
+        representation = "self"
+    packs: list[str] = []
+    for option, pack in (
+        ("address_brokers", PACK_ADDRESS_BROKERS),
+        ("credit_agencies", PACK_CREDIT_AGENCIES),
+    ):
+        wanted = item.get(option, True)
+        if not isinstance(wanted, bool):
+            problems.append(f"{label}: {option} must be true or false")
+        elif wanted:
+            packs.append(pack)
 
-    missing = [n for n, v in (("full_name", name), ("email", email), ("address", address)) if not v]
-    if not missing:
-        return Identity(name, email, address, previous, birth)
-    if sending:
-        problems.append(f"mode send needs {', '.join(missing)}")
-        return Identity(name, email, address, previous, birth)
-    warnings.append(f"{', '.join(missing)} not set: the preview uses placeholder data")
-    return Identity(
-        name or PLACEHOLDER_NAME,
-        email or PLACEHOLDER_EMAIL,
-        address or PLACEHOLDER_ADDRESS,
+    person = Identity(
+        name,
+        reply_to or mailbox,
+        address,
         previous,
-        birth if birth_raw else PLACEHOLDER_BIRTH_DATE,
+        birth,
+        key=key,
+        representation=representation,
+        reply_to=reply_to,
+        packs=tuple(packs),
+    )
+    missing = [n for n, v in (("full_name", name), ("address", address)) if not v]
+    if not missing:
+        return person
+    if sending:
+        problems.append(f"{label}: mode send needs {', '.join(missing)}")
+        return None
+    warnings.append(f"{label}: {', '.join(missing)} not set, the preview uses placeholder data")
+    return replace(
+        person,
+        name=name or PLACEHOLDER_NAME,
+        address=address or PLACEHOLDER_ADDRESS,
+        birth_date=birth if birth_raw else PLACEHOLDER_BIRTH_DATE,
         placeholder=True,
     )
 
 
 def _smtp(
-    options: Mapping[str, Any], identity: Identity, problems: list[str], warnings: list[str]
+    options: Mapping[str, Any], mailbox: str, problems: list[str], warnings: list[str]
 ) -> Smtp | None:
     host = _text(options, "smtp_host")
     if not host:
@@ -265,7 +412,7 @@ def _smtp(
     password = str(options.get("smtp_password") or "")
     if not username or not password:
         problems.append("smtp_username and smtp_password are needed with smtp_host")
-    from_address = _text(options, "from_address") or identity.email
+    from_address = _text(options, "from_address") or mailbox
     if from_address and not _EMAIL_RE.match(from_address):
         problems.append("from_address is not an e-mail address")
     return Smtp(host, port, security, username, password, from_address)

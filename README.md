@@ -19,7 +19,7 @@ expects one integration per repository).
 | [DLS Mein Essen Bridge](dls_mein_essen_bridge) | [ha-dls-mein-essen](https://github.com/skornehl/ha-dls-mein-essen) |
 | [Kleinanzeigen Bridge](kleinanzeigen_bridge) | [ha-kleinanzeigen](https://github.com/skornehl/ha-kleinanzeigen) |
 | [Bambu Lab BMCU Helper](bambulab_bmcu_watcher) | standalone, watches a Bambu Lab printer with BMCU |
-| [GDPR Data Broker Requests](gdpr_broker_requests) | standalone, GDPR requests to data brokers by e-mail |
+| [GDPR Data Broker Requests](gdpr_broker_requests) | standalone, GDPR requests to data brokers by e-mail, for several persons |
 
 ## Installation
 

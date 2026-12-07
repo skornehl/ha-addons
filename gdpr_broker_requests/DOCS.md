@@ -3,8 +3,9 @@
 Address traders and credit agencies collect and sell addresses. Under the
 GDPR you can ask them what they store (Art. 15), have it erased (Art. 17)
 and object to its use for advertising (Art. 21(2)). This app writes those
-requests by e-mail, follows the answers and reminds you when a company does
-not answer in time.
+requests by e-mail, for you and for people you write for (your children, or
+adults who gave you a power of attorney), follows the answers and reminds you
+when a company does not answer in time.
 
 It only handles e-mail requests to companies in Germany and the EU. It does
 not fill in web forms, scan websites for profiles or solve CAPTCHAs.
@@ -30,27 +31,30 @@ The letters are the German Datenanfragen.de templates `erasure-default`,
 `objection-default` and `access-default`; overdue requests use `admonition`
 and `complaint`.
 
-### What the letters contain about you
+### What the letters contain about a person
 
 Each letter only carries what that company's database record asks for:
 
 - name and current address always,
-- previous addresses for address traders and for companies whose record asks
-  for them (AZ Direct, infoscore, Besurance HIS); SCHUFA only wants them after
+- previous addresses for address traders (if the person wants that pack) and
+  for companies whose record asks for them (AZ Direct, infoscore, Besurance HIS); SCHUFA only wants them after
   a move in the last 12 months and does not get them,
 - the birth date only where the record asks for it (Regis24, infoscore,
   Besurance HIS). Without a birth date those companies may ask back; the
   preview says so.
 
-Your personal data stays in the app options and in the app's `/data` folder
-(which is part of Home Assistant backups). It is never logged, and events and
-sensors only carry company names, request types and references.
+Personal data stays in the app options and in the app's `/data` folder
+(which is part of Home Assistant backups). It is never logged. Logs, events,
+notifications, MQTT topics and entity IDs carry the person's `id`, company
+names, request types and references, never a name, address or birth date.
 
 ## Getting started
 
 1. Install the app and open its options. Leave `mode` at `dry_run`.
-2. Fill in name, e-mail address, current address, previous addresses and
-   (optional) birth date.
+2. Fill in `email` (the mailbox the requests go out from and replies come
+   back to) and add yourself under `persons`: an `id` you choose, name,
+   current address, previous addresses and (optional) birth date. More
+   persons: see [Several persons](#several-persons).
 3. Fill in the mailbox: SMTP server, port, security, user name and password
    (an app password is best), and the IMAP server for replies. The IMAP login
    defaults to the SMTP login. On start the app logs in to both once, sends
@@ -87,6 +91,117 @@ Leave a company out with `exclude_brokers` (its slug, e.g. `schufa`; the
 slugs are in the preview). Add companies with `custom_brokers`, each with
 `name`, `email` and optionally `requests` (e.g. `erasure,objection` or
 `access`).
+
+## Several persons
+
+Each entry in `persons` is one person the app writes for. Example with
+invented data:
+
+```yaml
+email: familie@example.org
+persons:
+  - id: max
+    full_name: Max Mustermann
+    address: Musterstraße 1, 12345 Musterstadt
+    previous_addresses:
+      - Altweg 2, 54321 Altstadt
+    birth_date: "1970-01-01"
+    representation: self
+  - id: kind1
+    full_name: Erika Mustermann
+    address: Musterstraße 1, 12345 Musterstadt
+    birth_date: "2015-05-05"
+    representation: guardian
+    credit_agencies: false
+```
+
+- `id` is a short name you choose (a–z, 0–9 and `_`, up to 24 characters).
+  Logs, events, notifications, MQTT topics and entity IDs use it instead of
+  the name, so pick one that does not give the name away (`kind1`, not a
+  child's first name). Keep it once requests are out: the requests belong to
+  the id, so a new id counts as a new person and all mails would go out again.
+- Requests, deadlines, reminders and status run per person and company. Every
+  mail has its own reference, so a reply that quotes it belongs to exactly
+  one person. A reply without the reference is matched by the company's
+  domain. With several persons such a reply never closes a request: the app
+  adds it as "reply received" and you set the status. If the company has open
+  requests for several persons, it looks for one person's full name in the
+  reply to pick where to add it; the name of whoever writes for others counts
+  for all of them. If it finds none or more than one, the reply goes to all.
+- `address_brokers` and `credit_agencies` choose the packs for each person
+  (default: both). `custom_brokers` get requests for every person.
+- All mails go out from the shared mailbox and replies come back to it.
+  `reply_to` gives one person a different reply address. The app does not
+  read that mailbox, so forward the replies to the shared one or set the
+  status by hand.
+- A person added later is held like a new company: the page shows their
+  mails, and nothing goes out for them until you press **Send these at the
+  next run**. That includes your `custom_brokers`. If you remove a person,
+  their requests stay on the page without reminders or drafts, no longer count
+  in the totals, and their sensors are deleted.
+
+### Writing for someone else
+
+With `representation: guardian` (a parent for a minor) or `attorney` (an
+adult who gave you a power of attorney), the mails come from `sender_name`
+(default: the first person with `representation: self`). Requests,
+admonitions and complaint drafts say so right after the greeting:
+
+> dieses Schreiben richte ich als Elternteil und gesetzliche Vertretung im
+> Namen von Erika Mustermann an Sie. Einen Nachweis der Vertretung reiche ich
+> auf Anfrage nach. Angaben in der ersten Person beziehen sich im Folgenden
+> auf Erika Mustermann.
+
+With `attorney` it starts "dieses Schreiben richte ich mit Vollmacht im Namen
+von … an Sie. Die Vollmacht reiche ich auf Anfrage nach." The writer signs,
+with "(gesetzliche Vertretung von …)" or "(mit Vollmacht für …)" below the
+name. Name, address and birth date in the letter are the represented
+person's.
+
+Companies may ask for proof before they answer: a power of attorney signed by
+the person, or for a child, proof that you have custody (for example the
+birth certificate). The request then shows "Needs ID/action"; send the proof
+and set the status back. For `attorney` persons the app's page has a
+filled-in power of attorney to print and sign. The app does not know your
+own address, so fill in that line by hand. The general text:
+
+```text
+Vollmacht
+
+Ich, <Vorname Nachname>,
+geboren am <TT.MM.JJJJ>,
+wohnhaft <Anschrift>,
+
+bevollmächtige hiermit
+
+<Name der bevollmächtigten Person>,
+wohnhaft ______________________________,
+
+mich gegenüber Unternehmen und Behörden in Angelegenheiten nach der
+Datenschutz-Grundverordnung (DSGVO) zu vertreten.
+
+Die bevollmächtigte Person darf in meinem Namen insbesondere Auskunft
+(Art. 15 DSGVO) und Löschung (Art. 17 DSGVO) verlangen, Widerspruch gegen
+Werbung (Art. 21 DSGVO) einlegen, Antworten und Auskünfte entgegennehmen,
+Mahnungen schreiben und Beschwerden bei einer Aufsichtsbehörde
+(Art. 77 DSGVO) einreichen.
+
+Die Vollmacht gilt bis auf Widerruf.
+
+
+Ort, Datum: ______________________________
+
+
+Unterschrift von <Vorname Nachname>: ______________________________
+```
+
+### Upgrading from 0.1.0
+
+0.2.0 moves `full_name`, `address`, `previous_addresses`, `birth_date`,
+`address_brokers` and `credit_agencies` into `persons`. Home Assistant drops
+the old fields when the app updates, so add yourself as the first entry of
+`persons` before you start it again. Requests sent with 0.1.0 belong to that
+first person.
 
 ## After sending
 
@@ -154,13 +269,17 @@ With the Mosquitto app and the MQTT integration, the app creates the device
 | `sensor.gdpr_broker_requests_done` | Done requests |
 | `sensor.gdpr_broker_requests_next_deadline` | Earliest deadline of the requests waiting for an answer |
 | `sensor.gdpr_broker_requests_mode` | `dry_run` or `send` |
+| `sensor.gdpr_broker_requests_<id>_open`, `_overdue`, `_action_needed`, `_done` | The same counts for one person |
 
-Counts follow the latest cycle per company and request type.
+Counts follow the latest cycle per person, company and request type. The
+totals list each request with the person's id in brackets. The status page
+filters by person.
 
 Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `_deadline` (deadline day), `_overdue`, `_admonition_sent` and
-`_admonition_expired`, each with `broker`, `broker_slug`, `kind`,
-`reference`, `deadline` and `status`. Needing action, deadlines and the
+`_admonition_expired`, each with `person` (the id), `broker`, `broker_slug`,
+`kind`, `reference`, `deadline` and `status` (an `_action_needed` for a
+letter-only company has `person`, `broker`, `broker_slug` and `reason`). Needing action, deadlines and the
 letter-only companies also create a notification in Home Assistant, and with
 `notify_service` (e.g. `notify.mobile_app_phone`) a push message.
 
@@ -184,10 +303,16 @@ privacy mailbox each get their own.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `mode` | `dry_run` | `dry_run` shows the mails, `send` sends them |
-| `full_name`, `email`, `address` | | Needed for `send`; the preview uses placeholders while they are empty |
-| `previous_addresses` | | Older addresses, one per entry |
-| `birth_date` | | `1970-01-31` or `31.01.1970` |
-| `address_brokers`, `credit_agencies` | on | Which packs to use |
+| `email` | | The mailbox requests go out from and replies come to; needed for `send` |
+| `sender_name` | first `self` person | Who writes and signs for represented persons |
+| `persons` | | One entry per person, at least one for `send`; the preview uses a placeholder person while it is empty |
+| `persons` → `id` | | Short name you choose, used instead of the name in logs, events, topics and entity IDs |
+| `persons` → `full_name`, `address` | | Needed |
+| `persons` → `previous_addresses` | | Older addresses, one per entry |
+| `persons` → `birth_date` | | `1970-01-31` or `31.01.1970` |
+| `persons` → `reply_to` | the mailbox | Own reply address (not read by the app) |
+| `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |
+| `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
 | `exclude_brokers` | | Slugs to leave out |
 | `custom_brokers` | | Own companies: `name`, `email`, `requests` |
 | `smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` | port 587, `starttls` | Outgoing mail |

@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from broker_requests import __main__ as main
-from conftest import options
+from conftest import ME, options
 
 
 def test_preview_with_placeholders(tmp_path: Path) -> None:
@@ -14,7 +14,7 @@ def test_preview_with_placeholders(tmp_path: Path) -> None:
     lines: list[str] = []
     assert main.preview(path, out=lines.append, today=date(2026, 12, 7)) == 0
     text = "\n".join(lines)
-    assert "NOTE: full_name, email, address not set" in text
+    assert "NOTE: persons is empty: the preview uses a placeholder person" in text
     assert "28 mails to 16 brokers" in text
     # 28 requests, the example admonition and the example complaint
     assert text.count("Mein Zeichen: 2026-XXXXXXXX\nDatum: 07.12.2026") == 30
@@ -31,7 +31,7 @@ def test_preview_respects_packs_and_custom(tmp_path: Path) -> None:
         json.dumps(
             options(
                 mode="dry_run",
-                address_brokers=False,
+                persons=[{**ME, "address_brokers": False}],
                 exclude_brokers=["schufa"],
                 custom_brokers=[{"name": "Muster AG", "email": "dsb@muster.example"}],
             )

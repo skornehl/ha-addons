@@ -33,6 +33,7 @@ _LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
 _DATE_FORMAT = "%H:%M:%S"
 TICK_SECONDS = 60
 PUBLISH_EVERY = timedelta(minutes=15)
+META_SENSOR_PERSONS = "sensor_persons"  # person ids with MQTT sensors (to remove old ones)
 
 
 def setup_logging(level: str = "info") -> None:
@@ -48,6 +49,16 @@ def build_brokers(snapshot: Snapshot, cfg: Config) -> list[Broker]:
     return directory.brokers(
         snapshot, packs=cfg.packs, exclude=cfg.exclude_brokers, custom=cfg.custom_brokers
     )
+
+
+def _held_names(held: list[tuple[str, Broker]], cfg: Config) -> str:
+    """Held brokers for the update message: each once, with the persons' ids if several."""
+    ids: dict[str, list[str]] = {}
+    for person, broker in held:
+        ids.setdefault(broker.name, []).append(person)
+    if len(cfg.persons) <= 1:
+        return ", ".join(sorted(ids))
+    return ", ".join(f"{name} ({', '.join(keys)})" for name, keys in sorted(ids.items()))
 
 
 def connection_checks(cfg: Config) -> list[str]:
@@ -133,15 +144,28 @@ def run(cfg: Config) -> int:
         caller.start()
     tracker_ref: list[Tracker] = []
 
-    def summary() -> Summary:
-        return tracker_ref[0].summary()
+    def summary(person: str | None = None) -> Summary:
+        return tracker_ref[0].summary(person)
 
+    first = cfg.persons[0]
+    # The dry-run placeholder takes nothing over: that is for the first real person.
+    adopted = 0 if first.placeholder else store.adopt(first.key)
+    if adopted:
+        _LOGGER.info("%d requests from before persons now belong to %s", adopted, first.key)
+    persons = [p.key for p in cfg.persons]
+    before = [k for k in (store.get_meta(META_SENSOR_PERSONS) or "").split(",") if k]
+    retired = [k for k in before if k not in persons]
+    # Removed persons stay listed until their sensors are deleted (MQTT may be down now).
+    store.set_meta(META_SENSOR_PERSONS, ",".join([*persons, *retired]))
     bridge = HaBridge(
         summary,
         cfg.mode,
         core=supervisor if supervisor.available else None,
         caller=caller,
         notify_service=cfg.notify_service,
+        persons=persons,
+        retired=retired,
+        retired_gone=lambda: store.set_meta(META_SENSOR_PERSONS, ",".join(persons)),
     )
     reader = ImapReader(cfg.imap) if cfg.imap is not None else None
     wake = threading.Event()
@@ -177,9 +201,7 @@ def run(cfg: Config) -> int:
         held = tracker.set_brokers(build_brokers(holder["snapshot"], cfg), hold_new=not cfg.dry_run)
         changes = directory.email_changes(old, new)
         if held:
-            changes.append(
-                "held until you release them on this page: " + ", ".join(b.name for b in held)
-            )
+            changes.append("held until you release them on this page: " + _held_names(held, cfg))
         _LOGGER.info("Broker list updated to %s: %s", new.ref[:10], changes or "no e-mail changes")
         bridge.changed()
         return changes
@@ -204,8 +226,9 @@ def run(cfg: Config) -> int:
 
     due = tracker.due()
     _LOGGER.info(
-        "config ok: mode %s, %d brokers (%d by e-mail), %d requests due, snapshot %s",
+        "config ok: mode %s, persons %s, %d brokers (%d by e-mail), %d requests due, snapshot %s",
         cfg.mode,
+        ", ".join(persons),
         len(tracker.brokers),
         len(tracker.email_brokers()),
         len(due),
@@ -256,7 +279,10 @@ def preview(
     )
     for index, planned in enumerate(due, start=1):
         letter = tracker.preview(planned)
-        out(f"===== {index}/{len(due)}: {planned.broker.name} ({planned.broker.slug}) =====")
+        out(
+            f"===== {index}/{len(due)}: {planned.broker.name} ({planned.broker.slug}) "
+            f"for {planned.person.key} ====="
+        )
         out(f"To: {letter.to}")
         out(f"Subject: {letter.subject}")
         if letter.missing:
@@ -274,7 +300,7 @@ def preview(
         admonition = letters.admonition_letter(
             snapshot.templates,
             first.broker,
-            cfg.identity,
+            first.person,
             kind=first.kind,
             reference=reference,
             sent=sent,
@@ -286,7 +312,7 @@ def preview(
         complaint = letters.complaint_draft(
             snapshot.templates,
             first.broker,
-            cfg.identity,
+            first.person,
             kind=first.kind,
             reference=reference,
             sent=sent,
