@@ -19,7 +19,9 @@ configuration:
     description: >-
       One entry per person. id: a short name you choose (a-z, 0-9, _), shown in logs,
       events and sensor names instead of the real name. full_name, address,
-      previous_addresses, birth_date (1970-01-31 or 31.01.1970, optional). reply_to:
+      previous_addresses, birth_date (1970-01-31 or 31.01.1970, optional). other_emails:
+      more e-mail addresses of the person (work, old ones) that traders can search by.
+      reply_to:
       optional own address for replies (not read by the app). representation: self,
       guardian (a parent for a minor) or attorney (with a power of attorney).
       address_brokers and credit_agencies: which packs apply (default both).

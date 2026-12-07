@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+
+- New per-person option `other_emails`: more e-mail addresses of the person, for example a work address or an old one. Contact data traders such as Apollo.io search by e-mail address; with only the app's mailbox in the letter they find nothing. The letter lists them as "Weitere E-Mail-Adressen" next to the e-mail the company asks for, else for the address and marketing traders the person wants and for custom brokers. Credit agencies that do not ask for an e-mail do not get them. Logs and notifications hide them like the other personal data.
+
 ## 0.7.0
 
 - Optional list "marketing traders" (`marketing-traders`): 22 lead and marketing data traders that keep data of people who are not their customers (sweepstakes, co-registration, sponsor newsletters, own mailing lists, consumer databases, LiveRamp). Each was checked on its own website; the snapshot names the page and the day. Five privacy e-mail addresses and four postal addresses differ from the Datenanfragen.de records. Switch it on per person with `marketing_traders` (off by default); in `send` mode the companies are held until you release them on the page.
