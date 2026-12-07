@@ -217,7 +217,7 @@ CHECKED: dict[str, dict[str, Any]] = {
     },
     "hcc-gmbh": {
         "required-elements": NAME_EMAIL_ADDRESS,
-        "note": "a freemail address: replies only count with the reference",
+        "note": "a freemail address: replies count with the reference or as an answer",
         "source": "https://www.hcc-gmbh.net/datenschutz",
         "checked": "2026-12-07",
     },

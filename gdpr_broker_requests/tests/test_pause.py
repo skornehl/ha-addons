@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from broker_requests import config, directory, web
+from broker_requests import config, directory, letters, web
 from broker_requests.__main__ import build_brokers, option_warnings
 from broker_requests.directory import PACK_MORE_ADDRESS_BROKERS, Snapshot
 from broker_requests.tracker import META_HELD, META_PAUSED, Tracker
@@ -277,3 +277,17 @@ def test_switching_marketing_traders_on_holds_them(snapshot: Snapshot, clock: Cl
     held_due = rig.tracker.held_due()
     assert len(held_due) == 2 * 22
     assert {p.kind for p in held_due} == {"erasure", "objection"}
+
+
+def test_the_paper_copy_of_a_marketing_erasure_keeps_the_blocklist_sentence(
+    snapshot: Snapshot, clock: Clock
+) -> None:
+    cfg = config.from_mapping(options(persons=[{**ME, "marketing_traders": True}]))
+    rig = Rig(snapshot, cfg, clock, brokers=build_brokers(snapshot, cfg))
+    rig.tracker.send_due()
+    request = next(
+        r for r in rig.store.all() if r.broker_slug == "geminidirect" and r.kind == "erasure"
+    )
+    body = rig.tracker.request_letter(request).body
+    assert letters.KEEP_BLOCKLIST in body
+    assert "Adresse: " in body  # GEMINI DIRECT works with postal data

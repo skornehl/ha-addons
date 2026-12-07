@@ -553,3 +553,16 @@ def test_blocklist_exception_without_the_usual_sentence() -> None:
         "Guten Tag,\n\nich beantrage die Löschung.\n\n"
         f"{letters.KEEP_BLOCKLIST}\n\nMit freundlichen Grüßen\n"
     )
+
+
+def test_no_blocklist_exception_for_a_person_without_the_list(snapshot: Snapshot) -> None:
+    both = broker(
+        "listco",
+        packs=(directory.PACK_ADDRESS_BROKERS, PACK_MARKETING_TRADERS),
+        elements=(Element("name", "Name"), Element("address", "Adresse")),
+    )
+    for person, expected in ((IDENTITY, False), (MORE, True)):
+        letter = letters.request_letter(
+            snapshot.templates, both, person, kind="erasure", reference="2026-ABCDEFGH", today=TODAY
+        )
+        assert (letters.KEEP_BLOCKLIST in letter.body) == expected

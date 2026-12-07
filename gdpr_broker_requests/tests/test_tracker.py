@@ -524,6 +524,32 @@ class FakeReader:
         return out
 
 
+def test_the_inbox_check_skips_strangers_at_shared_mail_providers(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = Rig(
+        snapshot,
+        cfg,
+        clock,
+        brokers=[broker(email="info-acme@email.de", requests=("erasure",), source="custom")],
+    )
+    rig.tracker.send_due()
+    (request,) = rig.store.all()
+    reader = FakeReader([])
+    rig.tracker.check_inbox(reader)  # the first check only takes the position
+    stranger = IncomingMail(uid=1, subject="Hallo", sender="someone@email.de", text="Gelöscht.")
+    answer = IncomingMail(
+        uid=2,
+        subject="Re: Ihr Antrag",
+        sender="info-acme@email.de",
+        message_id="<a@email.de>",
+        in_reply_to=(request.message_id or "",),
+        text="Ihre Daten wurden gelöscht.",
+    )
+    reader.mails = [stranger, answer]
+    assert rig.tracker.check_inbox(reader) == 1
+    assert reader.looked_at == [False, True]
+    assert rig.store.all()[0].status == "done"
+
+
 def test_check_inbox_keeps_the_position(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = _one_broker_rig(snapshot, cfg, clock)
     rig.tracker.send_due()

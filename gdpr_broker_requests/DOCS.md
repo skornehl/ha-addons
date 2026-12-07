@@ -118,23 +118,27 @@ that page for every company.
 
 - These companies keep leads under the e-mail address, so every letter gives
   the address requests come from (the person's `reply_to` or the shared
-  mailbox). If the person signed up somewhere with another address, add the
-  company with that address as a `custom_brokers` entry or answer its reply.
-- The postal address and previous addresses only go to the companies that
-  work with postal data, so that a letter does not hand a trader an address
-  it did not have.
+  mailbox). If the person signed up somewhere with another address, the
+  company may answer that it has no data; reply to it with that address.
+- The postal address and previous addresses only go by mail to the companies
+  that work with postal data, so that a mail does not hand a trader an
+  address it did not have. A printed letter always shows your address as the
+  sender.
 - The erasure request lets the company keep an entry on its advertising
   blocklist. Otherwise it would delete the person everywhere, the blocklist
   included, and could take the same data from a partner again.
 - Several of them belong together and may answer for each other: Performance
-  Profis, Zarenga, vitalox and Trusted Traffic share an address and a privacy
-  policy text with Green Heads, Best Relations Digital and Digital Dialog Lab;
-  Aventura Post and MyGimi answer through Talk2 GmbH. Such answers come from
-  another domain and are only matched by the reference or as a reply to the
-  request; otherwise set the status by hand.
-- HCC only has an address at a mail provider anybody can use
-  (`email.de`), so its replies only count with the reference (see
-  [After sending](#after-sending)).
+  Profis, Zarenga, vitalox and Trusted Traffic are linked (a shared address in
+  Bonn, the same management), Green Heads, Best Relations Digital and Digital
+  Dialog Lab use the same privacy policy text, and Aventura Post and MyGimi
+  answer through Talk2 GmbH. Aventura Post, MyGimi and Traffego may also
+  answer from another domain than their privacy address. Such answers are
+  matched by the reference or as a reply to the request; one that comes from
+  the domain of another company in the list may be added to that company's
+  request instead. Check those and set the status by hand.
+- HCC only has an address at a mail provider anybody can use (`email.de`),
+  so its replies only count with the reference or as a reply to the request
+  (see [After sending](#after-sending)).
 
 Left out: shops, publishers, comparison sites and loyalty programmes such as
 PAYBACK and DeutschlandCard (an erasure would end your account there), ad
@@ -142,9 +146,10 @@ tech that only knows cookie IDs (a letter would give it your name and
 address), agencies that only work on their clients' data, and companies
 that are gone or could not be checked.
 
-The letters are the German Datenanfragen.de templates `erasure-default`,
+All letters are the German Datenanfragen.de templates `erasure-default`,
 `objection-default` and `access-default`; overdue requests use `admonition`
-and `complaint`.
+and `complaint`. Erasure letters to marketing traders add the sentence that
+allows a blocklist entry.
 
 ### What the letters contain about a person
 
