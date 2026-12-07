@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Optional list "more credit agencies" (`more-credit-agencies`): BFS finance, BFS health finance, DEMDA and Intrum Information Services get an access request (Art. 15) only, like the credit agencies. Switch it on per person with `more_credit_agencies` (off by default); in `send` mode the companies are held until you release them on the page.
+- Left out after checking the companies' own pages: CS Connect (company data only), the Creditreform association (no consumer database) and Creditreform Boniversum (merged into infoscore, which is in the credit agencies pack).
+- Checked corrections: where a company's own privacy policy names another privacy address than its Datenanfragen.de record, the app writes there (DEMDA: its privacy officer; also its birth date and previous addresses). Each correction names the page and the day it was read, and a broker list update does not undo it.
+- `scripts/update_datenanfragen.py` builds the new list and prints what the corrections change, and which are no longer needed.
+
 ## 0.5.0
 
 - To-do list: with the new option `todo_entity`, the steps that wait for you go on a Home Assistant to-do list (for example a Local To-do list) and are ticked off when they are resolved: reply to a company, send a request by post, send the admonition, consider a complaint. Items name the person by id only and carry the reference in the description.

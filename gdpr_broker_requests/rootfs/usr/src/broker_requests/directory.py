@@ -6,10 +6,17 @@ German request templates). "Update broker list" fetches newer records into
 ``/data/datenanfragen.json``; the templates always come from the snapshot in
 the image, so the legal text only changes with an app update.
 
-``more-address-brokers`` is the app's own pack, not one of Datenanfragen.de:
-``scripts/update_datenanfragen.py`` picks it from the records in category
-``addresses`` and leaves out what is no address trader. Which companies
-belong to it always comes from the image; an update refreshes their records.
+``more-address-brokers`` and ``more-credit-agencies`` are the app's own
+packs, not ones of Datenanfragen.de: ``scripts/update_datenanfragen.py`` picks
+the first from the records in category ``addresses`` and leaves out what is no
+address trader; the second is a hand-picked list of credit agencies. Which
+companies belong to them always comes from the image; an update refreshes
+their records.
+
+Where a company's own privacy policy gives a different privacy address than
+its Datenanfragen.de record, the snapshot carries a checked correction
+(``checked``: the fields, the source URL and the day it was read). Corrections
+come from the image and win over the records of an update.
 """
 
 from __future__ import annotations
@@ -36,14 +43,18 @@ PACKS_PATH = "company-packs/de.json"
 PACK_ADDRESS_BROKERS = "address-brokers"
 PACK_CREDIT_AGENCIES = "credit-agencies"
 PACK_MORE_ADDRESS_BROKERS = "more-address-brokers"
+PACK_MORE_CREDIT_AGENCIES = "more-credit-agencies"
 # Packs of the Datenanfragen.de company pack list.
 SOURCE_PACKS = (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)
 # The app's own packs, picked by scripts/update_datenanfragen.py.
-DERIVED_PACKS = (PACK_MORE_ADDRESS_BROKERS,)
+DERIVED_PACKS = (PACK_MORE_ADDRESS_BROKERS, PACK_MORE_CREDIT_AGENCIES)
 PACKS = SOURCE_PACKS + DERIVED_PACKS
 DEFAULT_PACKS = SOURCE_PACKS
 # Packs whose companies get an erasure request and the marketing objection.
 TRADER_PACKS = (PACK_ADDRESS_BROKERS, PACK_MORE_ADDRESS_BROKERS)
+# Packs whose companies get an access request only: valid credit entries
+# cannot be erased.
+ACCESS_PACKS = (PACK_CREDIT_AGENCIES, PACK_MORE_CREDIT_AGENCIES)
 TEMPLATES = ("erasure-default", "objection-default", "access-default", "admonition", "complaint")
 # Fields of a company record the app keeps; the rest of the record is not needed.
 RECORD_FIELDS = (
@@ -59,6 +70,9 @@ RECORD_FIELDS = (
     "comments",
     "quality",
 )
+
+# Record fields a checked correction may replace.
+CHECKED_FIELDS = ("name", "email", "address", "web", "required-elements")
 
 BUNDLED_PATH = Path(__file__).with_name("data") / "datenanfragen.json"
 UPDATED_PATH = Path("/data/datenanfragen.json")
@@ -111,6 +125,8 @@ class Snapshot:
     packs: dict[str, list[str]]
     companies: dict[str, dict[str, Any]]
     templates: dict[str, str]
+    # slug -> corrected record fields plus "source" (URL) and "checked" (day)
+    checked: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -122,7 +138,13 @@ class Snapshot:
             "packs": self.packs,
             "companies": self.companies,
             "templates": self.templates,
+            "checked": self.checked,
         }
+
+    def record(self, slug: str) -> dict[str, Any]:
+        """A company record with its checked correction applied."""
+        fix = self.checked.get(slug, {})
+        return {**self.companies[slug], **{k: v for k, v in fix.items() if k in CHECKED_FIELDS}}
 
 
 class SnapshotError(ValueError):
@@ -138,6 +160,7 @@ def parse(raw: Mapping[str, Any]) -> Snapshot:
         packs = {str(k): [str(s) for s in v] for k, v in dict(raw["packs"]).items()}
         companies = {str(k): dict(v) for k, v in dict(raw["companies"]).items()}
         templates = {str(k): str(v) for k, v in dict(raw.get("templates") or {}).items()}
+        checked = {str(k): dict(v) for k, v in dict(raw.get("checked") or {}).items()}
         snapshot = Snapshot(
             ref=str(raw["ref"]),
             ref_date=str(raw.get("ref_date") or ""),
@@ -145,9 +168,13 @@ def parse(raw: Mapping[str, Any]) -> Snapshot:
             packs=packs,
             companies=companies,
             templates=templates,
+            checked=checked,
         )
     except (KeyError, TypeError, ValueError) as err:
         raise SnapshotError(f"broken snapshot: {err}") from err
+    unsourced = [slug for slug, fix in checked.items() if not str(fix.get("source") or "")]
+    if unsourced:
+        raise SnapshotError(f"checked corrections without a source: {', '.join(sorted(unsourced))}")
     missing = [slug for pack in packs.values() for slug in pack if slug not in companies]
     if missing:
         raise SnapshotError(f"snapshot lacks records for {', '.join(sorted(set(missing)))}")
@@ -163,7 +190,7 @@ def load(bundled_path: Path = BUNDLED_PATH, updated_path: Path = UPDATED_PATH) -
 
     The members of the app's own packs come from the image (an update made by
     an older version does not know them); their records come from the update
-    where it has them.
+    where it has them. Checked corrections always come from the image.
     """
     bundled = load_bundled(bundled_path)
     try:
@@ -188,6 +215,7 @@ def load(bundled_path: Path = BUNDLED_PATH, updated_path: Path = UPDATED_PATH) -
         packs=packs,
         companies=companies,
         templates=bundled.templates,
+        checked=bundled.checked,
     )
 
 
@@ -204,6 +232,7 @@ def derived_members(path: Path = BUNDLED_PATH) -> dict[str, list[str]]:
 def save_update(snapshot: Snapshot, path: Path = UPDATED_PATH) -> None:
     data = snapshot.to_json()
     data["templates"] = {}  # templates always come from the image
+    data["checked"] = {}  # and so do the checked corrections
     tmp = path.with_suffix(".tmp")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True), "utf-8")
@@ -290,11 +319,14 @@ def fetch(
 
 
 def email_changes(old: Snapshot, new: Snapshot) -> list[str]:
-    """Human-readable list of brokers whose e-mail changed, appeared or vanished."""
+    """Human-readable list of brokers whose e-mail changed, appeared or vanished.
+
+    Compares the addresses the app writes to, with checked corrections applied.
+    """
     lines = []
     for slug in sorted(set(old.companies) | set(new.companies)):
-        before = old.companies.get(slug, {}).get("email")
-        after = new.companies.get(slug, {}).get("email")
+        before = old.record(slug).get("email") if slug in old.companies else None
+        after = new.record(slug).get("email") if slug in new.companies else None
         if before != after:
             lines.append(f"{slug}: {before or '-'} -> {after or '-'}")
     return lines
@@ -333,7 +365,7 @@ def brokers(
     for slug, member_of in in_packs.items():
         if slug in excluded:
             continue
-        record = snapshot.companies[slug]
+        record = snapshot.record(slug)
         out.append(
             Broker(
                 slug=slug,

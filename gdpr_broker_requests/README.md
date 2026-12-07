@@ -38,9 +38,9 @@ echo '{"mode": "dry_run"}' > /tmp/options.json
 PYTHONPATH=rootfs/usr/src .venv/bin/python -m broker_requests preview /tmp/options.json
 ```
 
-Update the bundled broker snapshot (prints e-mail changes and which address
-companies it picked or left out for `more-address-brokers`; bump the version
-and add a CHANGELOG entry afterwards):
+Update the bundled broker snapshot (prints e-mail changes, which companies it
+picked or left out for the app's own lists and what the checked corrections
+change; bump the version and add a CHANGELOG entry afterwards):
 
 ```bash
 .venv/bin/python scripts/update_datenanfragen.py [--clone DIR] [commit or branch]

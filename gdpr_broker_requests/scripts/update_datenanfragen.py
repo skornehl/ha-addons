@@ -9,12 +9,20 @@ master). With ``--clone`` the files come from a local clone of that
 repository instead of GitHub.
 
 Besides the packs address-brokers and credit-agencies the script picks the
-app's own pack more-address-brokers: companies in category ``addresses``
-that are relevant for Germany, take requests by e-mail and are in neither
-pack, minus the MISFITS below and records that are unverified or ask for
-requests in another language. It prints e-mail changes, the picked and the
-dropped companies. Review them, bump the app version and add a CHANGELOG
-entry.
+app's own packs:
+
+- more-address-brokers: companies in category ``addresses`` that are
+  relevant for Germany, take requests by e-mail and are in neither pack,
+  minus the MISFITS below and records that are unverified or ask for requests
+  in another language;
+- more-credit-agencies: the hand-picked MORE_CREDIT_AGENCIES below, as long
+  as their records still take requests by e-mail and are in no other pack.
+
+CHECKED holds corrections from the companies' own privacy policies; they go
+into the snapshot next to the records and win over them in the app.
+
+It prints e-mail changes, the picked and the dropped companies. Review them,
+bump the app version and add a CHANGELOG entry.
 """
 
 from __future__ import annotations
@@ -60,6 +68,54 @@ MISFITS = {
     "yourdata-de": "customer-data services on its clients' data",
 }
 
+# Credit agencies for more-credit-agencies, picked by hand from the records in
+# category "credit agency" relevant for Germany and checked against the
+# companies' own pages (2026-12-07, snapshot 19bf3b5). Each keeps data on
+# consumers; an access request shows what is stored. Left out: CS Connect
+# (company and officer data only, sends private persons to SCHUFA), the
+# Creditreform association (umbrella body, no consumer database) and
+# Creditreform Boniversum (merged into infoscore Consumer Data, which is in
+# credit-agencies).
+MORE_CREDIT_AGENCIES = {
+    "bfs-finance": "BFS finance: factoring, keeps data of the customers who owe its clients",
+    "bfs-health-finance": "BFS health finance: buys and collects the bills of doctors and dentists",
+    "demda": "DEMDA: tenant database that landlords query",
+    "intrum-information-services-deutschland-gmbh": "Intrum Information Services: credit agency",
+}
+
+# Corrections from the companies' own privacy policies, for records of the
+# app's packs that are out of date at Datenanfragen.de. Every entry names the
+# page ("source") and the day it was read ("checked"); an entry with only
+# those two confirms the record as it is.
+CHECKED: dict[str, dict[str, Any]] = {
+    "bfs-finance": {
+        "address": "Gütersloher Straße 123\n33415 Verl\nDeutschland",
+        "source": "https://www.bfs-finance.com/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "bfs-health-finance": {
+        "source": "https://www.meinebfs.de/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "demda": {
+        "email": "koehler@demda.de",
+        "address": "Am Wandrahm 2\n28195 Bremen\nDeutschland",
+        "required-elements": [
+            {"type": "name", "desc": "Name"},
+            {"type": "birthdate", "desc": "Geburtsdatum", "optional": True},
+            {"type": "address", "desc": "Adresse"},
+            {"type": "address", "desc": "Frühere Adressen (letzte fünf Jahre)", "optional": True},
+        ],
+        "note": "the privacy officer takes access requests; info@demda.de is for products",
+        "source": "https://www.demda.de/datenschutzerklaerung.php",
+        "checked": "2026-12-07",
+    },
+    "intrum-information-services-deutschland-gmbh": {
+        "source": "https://www.intrum.de/business-losungen/uber-intrum/datenschutz/",
+        "checked": "2026-12-07",
+    },
+}
+
 Records = Callable[[str], list[dict[str, Any]]]
 
 
@@ -102,6 +158,33 @@ def pick_more_address_brokers(
             picked.append(slug)
     stale = sorted(s for s in misfits if s not in dropped)
     return Pick(sorted(picked), dict(sorted(dropped.items())), stale)
+
+
+def pick_chosen(
+    records: Iterable[Mapping[str, Any]],
+    taken: Iterable[str],
+    chosen: Mapping[str, str],
+) -> Pick:
+    """The hand-picked companies that can be part of a pack of the app.
+
+    A company is dropped when its record is gone, has no e-mail address any
+    more or is in another pack already.
+    """
+    taken = set(taken)
+    by_slug = {str(r.get("slug") or ""): r for r in records}
+    picked: list[str] = []
+    dropped: dict[str, str] = {}
+    for slug in chosen:
+        record = by_slug.get(slug)
+        if slug in taken:
+            dropped[slug] = "in another pack already"
+        elif record is None:
+            dropped[slug] = "no record in the data any more"
+        elif not str(record.get("email") or "").strip():
+            dropped[slug] = "no e-mail address any more"
+        else:
+            picked.append(slug)
+    return Pick(sorted(picked), dict(sorted(dropped.items())), [])
 
 
 def records_from_tar(data: bytes) -> list[dict[str, Any]]:
@@ -161,19 +244,58 @@ def build(
     ref: str,
     get: directory.Fetcher,
     all_records: Records,
+    *,
     misfits: Mapping[str, str] | None = None,
-) -> tuple[directory.Snapshot, Pick]:
-    """The snapshot to bundle: both packs, templates and more-address-brokers."""
+    credit_agencies: Mapping[str, str] | None = None,
+    checked: Mapping[str, Mapping[str, Any]] | None = None,
+) -> tuple[directory.Snapshot, dict[str, Pick]]:
+    """The snapshot to bundle: both packs, templates, the app's own packs and
+    the checked corrections of their members."""
     base = directory.fetch(ref, with_templates=True, derived={}, get=get)
     records = all_records(base.ref)
     taken = {slug for members in base.packs.values() for slug in members}
-    pick = pick_more_address_brokers(records, taken, misfits)
+    more = pick_more_address_brokers(records, taken, misfits)
+    chosen = MORE_CREDIT_AGENCIES if credit_agencies is None else credit_agencies
+    credit = pick_chosen(records, taken | set(more.picked), chosen)
+    picks = {
+        directory.PACK_MORE_ADDRESS_BROKERS: more,
+        directory.PACK_MORE_CREDIT_AGENCIES: credit,
+    }
     by_slug = {str(r.get("slug")): r for r in records}
     companies = dict(base.companies)
-    for slug in pick.picked:
-        companies[slug] = directory.keep_fields(by_slug[slug])
-    packs = {**base.packs, directory.PACK_MORE_ADDRESS_BROKERS: pick.picked}
-    return replace(base, packs=packs, companies=companies), pick
+    packs = dict(base.packs)
+    for pack, pick in picks.items():
+        for slug in pick.picked:
+            companies[slug] = directory.keep_fields(by_slug[slug])
+        packs[pack] = pick.picked
+    members = {slug for pack in packs.values() for slug in pack}
+    fixes = CHECKED if checked is None else checked
+    kept = {slug: dict(fix) for slug, fix in sorted(fixes.items()) if slug in members}
+    return replace(base, packs=packs, companies=companies, checked=kept), picks
+
+
+def checked_lines(snapshot: directory.Snapshot, checked: Mapping[str, Any]) -> list[str]:
+    """What the checked corrections change, and which ones are no longer needed."""
+    lines = []
+    for slug in sorted(checked):
+        if slug not in snapshot.checked:
+            lines.append(f"CHECKED entry {slug} belongs to no pack")
+            continue
+        fix = snapshot.checked[slug]
+        record = snapshot.companies[slug]
+        changed = [k for k in directory.CHECKED_FIELDS if k in fix and fix[k] != record.get(k)]
+        same = [k for k in directory.CHECKED_FIELDS if k in fix and fix[k] == record.get(k)]
+        where = f"({fix['source']}, {fix['checked']})"
+        for key in changed:
+            if isinstance(fix[key], str):
+                lines.append(f"{slug} {key}: {record.get(key) or '-'} -> {fix[key]} {where}")
+            else:
+                lines.append(f"{slug} {key}: replaced {where}")
+        for key in same:
+            lines.append(f"{slug} {key}: Datenanfragen.de has the checked value now; drop it")
+        if not changed and not same:
+            lines.append(f"{slug}: record confirmed {where}")
+    return lines
 
 
 def main(argv: list[str]) -> int:
@@ -185,7 +307,7 @@ def main(argv: list[str]) -> int:
         get, all_records = clone_getter(args.clone), clone_records(args.clone)
     else:
         get, all_records = directory.http_get, github_records()
-    new, pick = build(args.ref, get, all_records)
+    new, picks = build(args.ref, get, all_records)
     target = directory.BUNDLED_PATH
     try:
         old = directory.load_bundled(target)
@@ -196,12 +318,15 @@ def main(argv: list[str]) -> int:
         json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True) + "\n", "utf-8"
     )
     print(f"Snapshot {new.ref} ({new.ref_date}) with {len(new.companies)} records written.")
-    print(f"{directory.PACK_MORE_ADDRESS_BROKERS}: {len(pick.picked)} companies")
-    print("  " + ", ".join(pick.picked))
-    for slug, reason in pick.dropped.items():
-        print(f"  left out {slug}: {reason}")
-    for slug in pick.stale:
-        print(f"  MISFITS entry {slug} matches no candidate any more")
+    for pack, pick in picks.items():
+        print(f"{pack}: {len(pick.picked)} companies")
+        print("  " + ", ".join(pick.picked))
+        for slug, reason in pick.dropped.items():
+            print(f"  left out {slug}: {reason}")
+        for slug in pick.stale:
+            print(f"  MISFITS entry {slug} matches no candidate any more")
+    for line in checked_lines(new, CHECKED):
+        print(line)
     if old is not None:
         for line in directory.email_changes(old, new) or ["no e-mail changes"]:
             print(line)

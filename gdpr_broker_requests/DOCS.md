@@ -15,21 +15,22 @@ forms, scan websites for profiles or solve CAPTCHAs.
 
 The list comes from the open [Datenanfragen.de](https://www.datenanfragen.de)
 database (CC0, see [Data source](#data-source)). The app ships a pinned
-snapshot and uses two of its company packs, plus an optional third list of
-its own:
+snapshot and uses two of its company packs, plus two optional lists of its
+own:
 
 | Pack | Companies (snapshot 2026-11-29) | Requests |
 | --- | --- | --- |
 | Address traders (`address-brokers`) | ABIS, Acxiom, adpublisher, AZ Direct, Capaneo (Schober), CRIF, Deutsche Post Adress, Deutsche Post Direkt, eGENTIC, EURO-PRO, Ikadis Finance (Universum), QUADRESS, Regis24 | Erasure (Art. 17) and objection to direct marketing (Art. 21(2)), as two mails |
 | Credit agencies (`credit-agencies`) | Besurance HIS, CRIF, EURO-PRO, IHD, infoscore, Regis24, SCHUFA | Access (Art. 15) only: valid credit entries cannot be erased |
 | More address brokers (`more-address-brokers`, off by default) | 28 companies, see [below](#more-address-brokers) | Erasure and objection to direct marketing, like the address traders |
+| More credit agencies (`more-credit-agencies`, off by default) | BFS finance, BFS health finance, DEMDA, Intrum Information Services, see [below](#more-credit-agencies) | Access (Art. 15) only, like the credit agencies |
 
 A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
 and the objection to direct marketing, but no erasure request. Ikadis
 Finance has no e-mail address in the database: the page has its letters to
 print and post (see [Letters by post](#letters-by-post)). With both packs on (the default), the
 first send is 28 mails to 16 companies per person; `more_address_brokers`
-adds 56 mails to 28 more companies.
+adds 56 mails to 28 more companies, `more_credit_agencies` 4 mails to 4 more.
 
 ### More address brokers
 
@@ -52,6 +53,32 @@ working on their customers' data, a recruiter, a phone book, a debt collector,
 market research, a face search engine, a US people-search site, a defunct
 one) and Lusha, which wants requests in English. The app writes German
 letters only. `scripts/update_datenanfragen.py` lists them with the reasons.
+
+### More credit agencies
+
+`more_credit_agencies` (per person, off by default) asks four more companies
+what they store about the person (access only, nothing is erased):
+
+| Company | What it keeps |
+| --- | --- |
+| BFS finance | Factoring: buys the invoices of companies and keeps data of the customers who owe them |
+| BFS health finance | Buys and collects the bills of doctors and dentists: data of their patients |
+| DEMDA | Tenant database that landlords query |
+| Intrum Information Services | Credit agency of the Intrum group |
+
+The answers show whether a company keeps wrong or old entries; have those
+corrected (Art. 16) or erased where they are no longer allowed. Left out are
+CS Connect (it keeps company and officer data only and sends private persons
+to SCHUFA), the Creditreform association (an umbrella body without a consumer
+database) and Creditreform Boniversum, which merged into infoscore Consumer
+Data; infoscore is in the credit agencies pack already.
+
+DEMDA's Datenanfragen.de record names its product address. The app writes to
+the privacy officer that DEMDA's own privacy policy names for access requests
+and adds the birth date and previous addresses it asks for, when the person
+has them. Such corrections come with the page they were read from and the day;
+they are part of the app (`checked` in the bundled snapshot) and an update of
+the broker list does not undo them.
 
 The letters are the German Datenanfragen.de templates `erasure-default`,
 `objection-default` and `access-default`; overdue requests use `admonition`
@@ -179,8 +206,8 @@ persons:
   reply to pick where to add it; the name of whoever writes for others counts
   for all of them. If it finds none or more than one, the reply goes to all.
 - `address_brokers` and `credit_agencies` choose the packs for each person
-  (default: both), `more_address_brokers` the optional third list (default:
-  off). `custom_brokers` get requests for every person.
+  (default: both), `more_address_brokers` and `more_credit_agencies` the two
+  optional lists (default: off). `custom_brokers` get requests for every person.
 - All mails go out from the shared mailbox and replies come back to it.
   `reply_to` gives one person a different reply address. The app does not
   read that mailbox, so forward the replies to the shared one or set the
@@ -398,9 +425,9 @@ missing or cannot take items, the app's page says so.
 
 **Update broker list** on the app's page fetches the current company records
 of the packs from GitHub and stores them in `/data`; the page lists changed
-e-mail addresses. Which companies belong to `more-address-brokers` and the
-letter templates always come from the app itself, so they only change with an
-app update.
+e-mail addresses. Which companies belong to the app's own lists, the checked
+corrections and the letter templates always come from the app itself, so they
+only change with an app update.
 
 In `send` mode, companies that can be mailed now but could not before are
 held: new in a list update or a new app version, from a pack you switched
@@ -426,6 +453,7 @@ privacy mailbox each get their own.
 | `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
 | `persons` → `more_address_brokers` | off | The 28 more address brokers for this person |
+| `persons` → `more_credit_agencies` | off | The 4 more credit agencies for this person |
 | `exclude_brokers` | | Slugs to leave out for everybody (pausing is on the page) |
 | `custom_brokers` | | Own companies: `name`, `email`, `requests`, `address` (for letters) |
 | `smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` | port 587, `starttls` | Outgoing mail |
@@ -446,5 +474,8 @@ privacy mailbox each get their own.
 Company records and letter templates: [Datenanfragen.de](https://www.datenanfragen.de),
 repository [datenanfragen/data](https://github.com/datenanfragen/data), released
 under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The app
-ships snapshot `19bf3b5` of 2026-11-29. The `more-address-brokers` list is the
-app's own selection from that data, not a Datenanfragen.de pack.
+ships snapshot `19bf3b5` of 2026-11-29. The `more-address-brokers` and
+`more-credit-agencies` lists are the app's own selection from that data, not
+Datenanfragen.de packs. Where a company's own privacy policy names a different
+privacy address, the app uses that one; the snapshot records the page and the
+day it was read.

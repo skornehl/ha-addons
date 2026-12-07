@@ -249,3 +249,17 @@ def test_switching_the_pack_on_holds_its_companies(snapshot: Snapshot, clock: Cl
     assert rig.tracker.due() == []
     assert len(rig.tracker.held_due()) == 2 * 28
     assert directory.PACK_MORE_ADDRESS_BROKERS in on.packs
+
+
+def test_switching_more_credit_agencies_on_holds_them(snapshot: Snapshot, clock: Clock) -> None:
+    cfg = config.from_mapping(options())
+    rig = Rig(snapshot, cfg, clock, brokers=build_brokers(snapshot, cfg))
+    assert rig.tracker.send_due() == 28
+    on = config.from_mapping(options(persons=[{**ME, "more_credit_agencies": True}]))
+    rig.tracker.cfg = on
+    held = rig.tracker.set_brokers(build_brokers(snapshot, on), hold_new=True)
+    assert len(held) == 4
+    assert rig.tracker.due() == []
+    held_due = rig.tracker.held_due()
+    assert len(held_due) == 4
+    assert {p.kind for p in held_due} == {"access"}
