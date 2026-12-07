@@ -39,6 +39,15 @@
    "suggested-transport-medium": "email",
    "web": "http://www.acxiom.de/"
   },
+  "addconti": {
+   "address": "Wiggenweg 3\n9404 Rorschacherberg\nSchweiz",
+   "email": "datenschutz@addconti.ch",
+   "name": "Add Conti GmbH",
+   "quality": "verified",
+   "slug": "addconti",
+   "suggested-transport-medium": "email",
+   "web": "https://addconti.ch/"
+  },
   "adpublisher": {
    "address": "Industriering 3\n9491 Ruggell\nLiechtenstein",
    "email": "datenschutz@adpublisher.com",
@@ -58,6 +67,90 @@
    "slug": "adpublisher",
    "suggested-transport-medium": "email",
    "web": "https://www.adpublisher.com"
+  },
+  "adressbar": {
+   "address": "Brehmstraße 3\n40239 Düsseldorf\nDeutschland",
+   "email": "datenschutz@adressbar.de",
+   "name": "Fabian Wolf – Data Services",
+   "quality": "verified",
+   "slug": "adressbar",
+   "suggested-transport-medium": "email",
+   "web": "https://adressbar.de"
+  },
+  "adressmonster": {
+   "address": "Am Mantel 4\n76646 Bruchsal\nDeutschland",
+   "email": "support@adressmonster.de",
+   "name": "B2B Monster UG haftungsbeschränkt",
+   "needs-id-document": false,
+   "quality": "verified",
+   "runs": [
+    "adressmonster.de"
+   ],
+   "slug": "adressmonster",
+   "suggested-transport-medium": "email",
+   "web": "https://adressmonster.de"
+  },
+  "amazinghiring": {
+   "address": "541 Jefferson Avenue\nSuite 100\nRedwood City\nCA 94063\nUnited States of America",
+   "comments": [
+    "Alternative UK phone no.: +44 14 51600787"
+   ],
+   "email": "dpo@amazinghiring.com",
+   "name": "AmazingHiring",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "E-mail",
+     "optional": false,
+     "type": "email"
+    },
+    {
+     "desc": "Name",
+     "optional": true,
+     "type": "name"
+    }
+   ],
+   "slug": "amazinghiring",
+   "suggested-transport-medium": "email",
+   "web": "https://amazinghiring.com/"
+  },
+  "apollo-io": {
+   "address": "440 N Barranca Ave #4750\nCovina\nCA 91723-1722\nUnited States of America",
+   "email": "privacy@apollo.io",
+   "name": "Apollo.io",
+   "quality": "verified",
+   "runs": [
+    "ZenLeads Inc.",
+    "ZenProspect (formerly)"
+   ],
+   "slug": "apollo-io",
+   "suggested-transport-medium": "email",
+   "web": "https://apollo.io"
+  },
+  "arnold-demmerer": {
+   "address": "Motorstr. 25\n70499 Stuttgart\nDeutschland",
+   "email": "datenschutz@arnold-demmerer.de",
+   "name": "Arnold, Demmerer & Partner GmbH",
+   "needs-id-document": true,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "optional": false,
+     "type": "address"
+    }
+   ],
+   "runs": [
+    "www.zielgruppenmarketing.de"
+   ],
+   "slug": "arnold-demmerer",
+   "suggested-transport-medium": "email",
+   "web": "http://www.arnold-demmerer.de"
   },
   "az-direct": {
    "address": "Carl-Bertelsmann-Straße 161S\n33311 Gütersloh\nDeutschland",
@@ -86,6 +179,48 @@
    "suggested-transport-medium": "email",
    "web": "https://www.az-direct.com"
   },
+  "b2b-datenbank-de": {
+   "address": "Hamburger Str. 180\n22083 Hamburg\nDeutschland",
+   "email": "datenschutz@b2b-datenbank.de",
+   "name": "b2b-datenbank.de",
+   "quality": "verified",
+   "slug": "b2b-datenbank-de",
+   "suggested-transport-medium": "email",
+   "web": "https://www.b2b-datenbank.de"
+  },
+  "bedirect": {
+   "address": "c/o Bertelsmann SE & Co. KGaA\nCarl-Bertelsmann-Straße 270\n33311 Gütersloh\nDeutschland",
+   "email": "datenschutz@bedirect.de",
+   "name": "beDirect GmbH & Co. KG",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "optional": false,
+     "type": "address"
+    }
+   ],
+   "runs": [
+    "beAddress.de"
+   ],
+   "slug": "bedirect",
+   "suggested-transport-medium": "email",
+   "web": "https://www.bedirect-online.de"
+  },
+  "contactout": {
+   "address": "23 Pokefield Road\nUnit B, 31F Tower 1\nUniversity Heights\nKennedy Town\nHong Kong 00000\nHong Kong",
+   "email": "support@contactout.com",
+   "name": "Contactout Limited",
+   "quality": "verified",
+   "slug": "contactout",
+   "web": "https://contactout.com/"
+  },
   "crifbuergel": {
    "address": "Leopoldstraße 244\n80807 München\nDeutschland",
    "email": "datenschutz.de@crif.com",
@@ -111,6 +246,15 @@
    "slug": "crifbuergel",
    "suggested-transport-medium": "email",
    "web": "https://www.crif.de"
+  },
+  "dealfront-group-gmbh": {
+   "address": "Durlacher Allee 73\n76131 Karlsruhe\nGermany",
+   "email": "privacy@dealfront.com",
+   "name": "Dealfront Group GmbH",
+   "quality": "verified",
+   "slug": "dealfront-group-gmbh",
+   "suggested-transport-medium": "email",
+   "web": "https://www.dealfront.com"
   },
   "deutsche-post-adress": {
    "address": "Am Anger 33\n33332 Gütersloh\nDeutschland",
@@ -150,6 +294,41 @@
    "slug": "deutsche-post-direkt",
    "suggested-transport-medium": "email",
    "web": "https://service.postdirekt.de/portal/"
+  },
+  "dud-de": {
+   "address": "Brüsseler Straße 1-3\n60327 Frankfurt am Main\nDeutschland",
+   "email": "datenschutz.de@dnb.com",
+   "name": "Dun & Bradstreet Deutschland GmbH",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail-Adresse",
+     "optional": false,
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "optional": false,
+     "type": "address"
+    }
+   ],
+   "slug": "dud-de",
+   "suggested-transport-medium": "email",
+   "web": "https://www.dnb.com/de-de/"
+  },
+  "e2ma-de": {
+   "address": "Große Theaterstraße 7\n20354 Hamburg\nDeutschland",
+   "email": "datenschutz@e2ma.de",
+   "name": "E2Ma GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "slug": "e2ma-de",
+   "suggested-transport-medium": "email"
   },
   "egentic": {
    "address": "Am Unisys-Park 1\n65843 Sulzbach/Ts\nDeutschland",
@@ -195,6 +374,73 @@
    "slug": "europro",
    "suggested-transport-medium": "email",
    "web": "https://www.europro.de/"
+  },
+  "firmenliste": {
+   "address": "c/o IITR Datenschutz GmbH\nMarienplatz 2\n80331 München\nDeutschland",
+   "email": "email@iitr.de",
+   "name": "Adresskontor GmbH",
+   "quality": "verified",
+   "runs": [
+    "FirmenListe.net",
+    "Branchen-Adressen.com"
+   ],
+   "slug": "firmenliste",
+   "suggested-transport-medium": "email",
+   "web": "https://www.firmenliste.net"
+  },
+  "geno-media-circle": {
+   "address": "Weidestraße 122b\n22083 Hamburg\nDeutschland",
+   "email": "datenschutz@geno-media-circle.de",
+   "name": "Geno Media Circle GmbH",
+   "needs-id-document": false,
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "Email",
+     "optional": false,
+     "type": "email"
+    }
+   ],
+   "slug": "geno-media-circle",
+   "suggested-transport-medium": "email",
+   "web": "https://www.geno-media-circle.de"
+  },
+  "global-group-de": {
+   "address": "Serviceware-Kreisel 1\n65510 Idstein\nDeutschland",
+   "email": "datenschutz@global-group.de",
+   "name": "Global Group TDA Germany GmbH",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    },
+    {
+     "desc": "Unternehmen, von dem Werbebrief kommt",
+     "optional": true,
+     "type": "textarea"
+    }
+   ],
+   "slug": "global-group-de",
+   "suggested-transport-medium": "email",
+   "web": "https://www.global-group.de"
+  },
+  "growbots": {
+   "address": "1015 Fillmore St\nPMB 18339\nSan Francisco, CA 94115\nUnited States of America",
+   "email": "privacy@growbots.com",
+   "name": "Growbots Inc.",
+   "quality": "verified",
+   "slug": "growbots",
+   "web": "https://www.growbots.com/"
   },
   "ihd-kredit": {
    "address": "Augustinusstraße 9 d\n50226 Frechen\nDeutschland",
@@ -293,6 +539,85 @@
    "suggested-transport-medium": "email",
    "web": "https://www.experian.de/"
   },
+  "kaspr": {
+   "address": "38 Rue Dunois\n75013 Paris\nFrance",
+   "email": "privacy@kaspr.io",
+   "name": "KASPR SAS",
+   "quality": "tested",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Email",
+     "type": "email"
+    }
+   ],
+   "slug": "kaspr",
+   "suggested-transport-medium": "email",
+   "web": "https://www.kaspr.io/"
+  },
+  "meapp": {
+   "address": "4 Arba Imaot St.\nAshdod 7773504\nIsrael",
+   "email": "help@me.app",
+   "name": "N.F.O software development Ltd.",
+   "quality": "verified",
+   "runs": [
+    "Me"
+   ],
+   "slug": "meapp",
+   "web": "https://me.app/"
+  },
+  "mediainformationsystems": {
+   "address": "Fritz-Kneidl-Str. 5a\n82031 Grünwald\nDeutschland",
+   "email": "datenschutz@mismail.de",
+   "name": "Media Information Systems Deutschland GmbH",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "optional": false,
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "optional": false,
+     "type": "address"
+    }
+   ],
+   "slug": "mediainformationsystems",
+   "suggested-transport-medium": "email",
+   "web": "https://mediainformationsystems.de"
+  },
+  "nexiga": {
+   "address": "Mozartstraße 4 – 10\n53115 Bonn\nDeutschland",
+   "email": "datenschutzbeauftragter@nexiga.com",
+   "name": "Nexiga GmbH",
+   "quality": "verified",
+   "slug": "nexiga",
+   "suggested-transport-medium": "email",
+   "web": "https://www.nexiga.com"
+  },
+  "panadress": {
+   "address": "Nymphenburger Straße 14\n80335 München\nDeutschland",
+   "email": "datenschutz@panadress.de",
+   "name": "panadress marketing intelligence GmbH",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "slug": "panadress",
+   "suggested-transport-medium": "email",
+   "web": "http://www.panadress.de"
+  },
   "quadress": {
    "address": "Sophie-Opel-Str. 17\n44803 Bochum\nDeutschland",
    "email": "dsb.quadress@zb-datenschutz.de",
@@ -301,6 +626,14 @@
    "slug": "quadress",
    "suggested-transport-medium": "email",
    "web": "http://www.quadress.de/"
+  },
+  "rb-information-services": {
+   "address": "Wiener Straße 79\n60599 Frankfurt am Main\nDeutschland",
+   "email": "contact@rbinformationservices.de",
+   "name": "RB Information Services",
+   "quality": "verified",
+   "slug": "rb-information-services",
+   "web": "https://rbinformationservices.de"
   },
   "regis24": {
    "address": "Alte Rhinstr. 16\n12681 Berlin\nDeutschland",
@@ -328,6 +661,33 @@
    "slug": "regis24",
    "suggested-transport-medium": "email",
    "web": "https://www.regis24.de"
+  },
+  "rocketreach": {
+   "address": "144 N 7th St\nPO #421\nBrooklyn, NY 11211\nUnited States of America",
+   "email": "article27@verasafe.com",
+   "name": "RocketReach",
+   "quality": "verified",
+   "slug": "rocketreach",
+   "suggested-transport-medium": "email",
+   "web": "https://rocketreach.co"
+  },
+  "sales-rocks-bv": {
+   "address": "Halfrond 41\n3071 PP Rotterdam, Zuid-Holland\nThe Netherlands",
+   "email": "datasubjectrequest@sales.rocks",
+   "name": "Sales.Rocks BV",
+   "quality": "verified",
+   "slug": "sales-rocks-bv",
+   "suggested-transport-medium": "email",
+   "web": "https://sales.rocks/"
+  },
+  "saz": {
+   "address": "Davidstrasse 38\n9000 St. Gallen\nSchweiz",
+   "email": "datenschutz.ch@saz.com",
+   "name": "SAZ Services AG",
+   "quality": "verified",
+   "slug": "saz",
+   "suggested-transport-medium": "email",
+   "web": "https://www.saz.com/de"
   },
   "schober": {
    "address": "Meisenweg 37\n70771 Leinfelden-Echterdingen\nDeutschland",
@@ -371,9 +731,38 @@
    "quality": "verified",
    "slug": "universum-business",
    "suggested-transport-medium": "letter"
+  },
+  "useartemis": {
+   "address": "26 Chem. de Chalin\n69130 Écully\nFrance",
+   "email": "hello@useartemis.co",
+   "name": "useArtemis",
+   "quality": "verified",
+   "slug": "useartemis",
+   "web": "https://useartemis.co/"
+  },
+  "windaten": {
+   "address": "Nelkenstraße 2\n71723 Großbottwar\nDeutschland",
+   "email": "info@win-daten.de",
+   "name": "WINDATEN",
+   "quality": "verified",
+   "slug": "windaten",
+   "web": "https://win-daten.de/"
+  },
+  "zoominfo": {
+   "address": "330 W Columbia Way\nFloor 8, Vancouver\nWA 98660\nUnited States of America",
+   "email": "privacy@zoominfo.com",
+   "name": "Zoom Information, Inc.",
+   "quality": "verified",
+   "runs": [
+    "ZoomInfo",
+    "DiscoverOrg Data, LLC"
+   ],
+   "slug": "zoominfo",
+   "suggested-transport-medium": "email",
+   "web": "https://zoominfo.com"
   }
  },
- "fetched": "2026-12-07T10:22:17+00:00",
+ "fetched": "2026-12-07T11:53:54+00:00",
  "license": "CC0-1.0",
  "packs": {
   "address-brokers": [
@@ -399,6 +788,36 @@
    "infoscore",
    "regis24",
    "schufa"
+  ],
+  "more-address-brokers": [
+   "addconti",
+   "adressbar",
+   "adressmonster",
+   "amazinghiring",
+   "apollo-io",
+   "arnold-demmerer",
+   "b2b-datenbank-de",
+   "bedirect",
+   "contactout",
+   "dealfront-group-gmbh",
+   "dud-de",
+   "e2ma-de",
+   "firmenliste",
+   "geno-media-circle",
+   "global-group-de",
+   "growbots",
+   "kaspr",
+   "meapp",
+   "mediainformationsystems",
+   "nexiga",
+   "panadress",
+   "rb-information-services",
+   "rocketreach",
+   "sales-rocks-bv",
+   "saz",
+   "useartemis",
+   "windaten",
+   "zoominfo"
   ]
  },
  "ref": "19bf3b550709a05e4199e3ab8b6cac59449dd7e8",
