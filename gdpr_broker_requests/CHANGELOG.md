@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Letters by post: a **Letter (PDF)** button for requests to companies without e-mail, for requests whose reply asks for a letter by post or whose mail bounced, and for admonitions. Same text as the mail (including writing for someone else), DIN 5008 layout for a DL window envelope, German characters with the bundled Liberation Sans font.
+- **Mark as posted** with the day the letter went out: the request is tracked like a mail, with the deadline a month later, the reminder and the admonition; a posted admonition gives two weeks. The page and the events (`by_post`) show what went by post. A company that got the last request by post gets the re-send by post too, and an e-mail answer to a printed letter that was not marked yet records it as posted.
+- Replies asking for a letter by post are noted on the request even when they ask for something else too.
+- `custom_brokers` take an optional postal `address` for letters.
+
 ## 0.3.0
 
 - Optional pack "more address brokers" (`more-address-brokers`): 28 more address and contact data traders from the Datenanfragen.de category "addresses" that are relevant for Germany and take requests by e-mail. Switch it on per person with `more_address_brokers` (off by default); they get erasure and objection like the address traders. Switched on in `send` mode, the companies are held until you release them on the page; in `dry_run` the page shows their mails.

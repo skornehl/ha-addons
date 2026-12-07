@@ -29,7 +29,7 @@ def test_index_in_dry_run_shows_the_mails(snapshot: Snapshot, clock) -> None:  #
     assert "Werbewiderspruch gemäß Art. 21 Abs. 2 DSGVO" in page
     assert "datenschutz@schufa.de" in page
     assert "No request sent yet." in page
-    assert "Only by letter" in page and "Ikadis Finance GmbH" in page
+    assert "<h2>By post</h2>" in page and "Ikadis Finance GmbH" in page
     assert "no IMAP mailbox set" in page
     assert snapshot.ref[:10] in page
     assert 'action="/api/hassio_ingress/abc/action"' in page

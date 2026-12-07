@@ -7,7 +7,8 @@ objection to direct marketing (Art. 21(2)) to address traders, an access
 request (Art. 15) to credit agencies. An optional third list adds 28 more
 address and contact data traders. Replies are matched over IMAP by the
 reference in the subject; deadlines, reminders, admonition drafts and a
-re-send cycle are handled for you.
+re-send cycle are handled for you. Companies that want a letter get a PDF to
+print (DIN 5008, for a window envelope), tracked once you mark it as posted.
 
 The broker list and the letter templates come from the open
 [Datenanfragen.de database](https://github.com/datenanfragen/data) (CC0).
