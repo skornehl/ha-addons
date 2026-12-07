@@ -168,7 +168,13 @@ def test_build_adds_the_pack() -> None:
         return RECORDS
 
     snap, picks = update.build(
-        "master", _get, all_records, misfits=MISFITS, credit_agencies=CHOSEN, checked={}
+        "master",
+        _get,
+        all_records,
+        misfits=MISFITS,
+        credit_agencies=CHOSEN,
+        marketing_traders={"germanlist": "taken", "shop": "lead trader"},
+        checked={},
     )
     assert asked == ["c" * 40]
     assert snap.packs == {
@@ -176,7 +182,9 @@ def test_build_adds_the_pack() -> None:
         "credit-agencies": ["bonitas"],
         "more-address-brokers": ["germanlist", "listco", "nodefault", "worldlist"],
         "more-credit-agencies": ["scoreco"],
+        "marketing-traders": ["shop"],
     }
+    assert picks["marketing-traders"].dropped == {"germanlist": "in another pack already"}
     assert snap.checked == {}
     pick = picks["more-address-brokers"]
     assert picks["more-credit-agencies"].dropped["listco"] == "in another pack already"
@@ -244,6 +252,7 @@ def test_main_from_a_local_clone(
     monkeypatch.setattr(update, "MISFITS", MISFITS)
     monkeypatch.setattr(update, "MORE_CREDIT_AGENCIES", CHOSEN)
     monkeypatch.setattr(update, "CHECKED", {})
+    monkeypatch.setattr(update, "MARKETING_TRADERS", {})
     assert update.main(["update_datenanfragen.py", "--clone", str(repo), "master"]) == 0
     written = directory.load_bundled(target)
     assert written.ref == sha
@@ -283,6 +292,7 @@ def test_build_keeps_the_corrections_of_pack_members() -> None:
         lambda _sha: RECORDS,
         misfits=MISFITS,
         credit_agencies=CHOSEN,
+        marketing_traders={},
         checked=FIXES,
     )
     assert set(snap.checked) == {"germanlist", "listco", "scoreco"}  # shop is in no pack
@@ -302,6 +312,13 @@ def test_build_keeps_the_corrections_of_pack_members() -> None:
 
 def test_checked_entries_name_their_source() -> None:
     for slug, fix in update.CHECKED.items():
-        assert fix["source"].startswith("https://"), slug
+        assert fix["source"].startswith(("https://", "http://")), slug
         assert fix["checked"], slug
         assert set(fix) <= {*directory.CHECKED_FIELDS, "source", "checked", "note"}, slug
+
+
+def test_every_marketing_trader_has_a_checked_source() -> None:
+    assert all(reason.strip() for reason in update.MARKETING_TRADERS.values())
+    assert set(update.MARKETING_TRADERS) <= set(update.CHECKED)
+    bundled = directory.load_bundled()
+    assert sorted(update.MARKETING_TRADERS) == bundled.packs["marketing-traders"]

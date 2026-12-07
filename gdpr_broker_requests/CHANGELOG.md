@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Optional list "marketing traders" (`marketing-traders`): 22 lead and marketing data traders that keep data of people who are not their customers (sweepstakes, co-registration, sponsor newsletters, own mailing lists, consumer databases, LiveRamp). Each was checked on its own website; the snapshot names the page and the day. Five privacy e-mail addresses and four postal addresses differ from the Datenanfragen.de records. Switch it on per person with `marketing_traders` (off by default); in `send` mode the companies are held until you release them on the page.
+- They get erasure and objection like the address traders. The erasure request lets them keep an entry on their advertising blocklist, so they do not take the person into their lists again.
+- Every letter to them gives the e-mail address, which they keep leads under; the postal and previous addresses only go to the eight that work with postal data.
+- Replies from mail providers anybody can use (`gmail.com`, `web.de`, `email.de` and others) are no longer matched by the sender's domain, only by the reference or as an answer to the request.
+
 ## 0.6.1
 
 - The counts in Home Assistant (open, overdue, needing action, done, next deadline) are updated after every mail sent, not only when the whole batch is out. On a first run with about 28 mails 20 s apart they stayed at 0 for about ten minutes.

@@ -20,6 +20,7 @@ from .directory import (
     DEFAULT_PACKS,
     PACK_ADDRESS_BROKERS,
     PACK_CREDIT_AGENCIES,
+    PACK_MARKETING_TRADERS,
     PACK_MORE_ADDRESS_BROKERS,
     PACK_MORE_CREDIT_AGENCIES,
     PACKS,
@@ -42,6 +43,7 @@ PACK_OPTIONS = (
     ("credit_agencies", PACK_CREDIT_AGENCIES, True),
     ("more_address_brokers", PACK_MORE_ADDRESS_BROKERS, False),
     ("more_credit_agencies", PACK_MORE_CREDIT_AGENCIES, False),
+    ("marketing_traders", PACK_MARKETING_TRADERS, False),
 )
 
 _EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")

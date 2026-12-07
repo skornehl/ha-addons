@@ -19,6 +19,7 @@ def test_bundled_snapshot_is_complete(snapshot: Snapshot) -> None:
         "credit-agencies",
         "more-address-brokers",
         "more-credit-agencies",
+        "marketing-traders",
     }
     assert len(snapshot.packs["address-brokers"]) == 13
     assert {"schufa", "infoscore", "crifbuergel"} <= set(snapshot.packs["credit-agencies"])
@@ -51,6 +52,36 @@ def test_bundled_more_credit_agencies(snapshot: Snapshot) -> None:
     assert {"demda", "bfs-health-finance"} <= set(more)
 
 
+def test_bundled_marketing_traders(snapshot: Snapshot) -> None:
+    traders = snapshot.packs["marketing-traders"]
+    assert len(traders) == len(set(traders)) == 22
+    others = {
+        s
+        for pack, members in snapshot.packs.items()
+        if pack != "marketing-traders"
+        for s in members
+    }
+    assert not others & set(traders)
+    out = directory.brokers(snapshot, packs=["marketing-traders"])
+    assert all(b.email for b in out)
+    assert {"payback", "deutschlandcard"}.isdisjoint(traders)  # loyalty programmes stay out
+    by_slug = {b.slug: b for b in out}
+    assert by_slug["aventura"].email == "info@de.aventurapost.com"  # checked, not the record's
+    assert by_slug["complead"].name == "Skyline Performance GmbH (complead)"
+    for target in out:  # every trader gets the e-mail address to find the leads
+        assert "email" in [e.type for e in target.elements], target.slug
+
+
+def test_shared_mail_providers_give_no_domain(snapshot: Snapshot) -> None:
+    hcc = next(
+        b for b in directory.brokers(snapshot, packs=["marketing-traders"]) if b.slug == "hcc-gmbh"
+    )
+    assert hcc.email == "info-hcc@email.de"
+    assert hcc.domain is None
+    assert broker("own", email="Privacy@GMAIL.com").domain is None
+    assert broker("own", email="dsb@mail.acme.example").domain == "mail.acme.example"
+
+
 def test_brokers_are_unique_and_know_their_packs(snapshot: Snapshot) -> None:
     brokers = directory.brokers(snapshot)
     slugs = [b.slug for b in brokers]
@@ -80,7 +111,7 @@ def test_pack_choice_exclude_and_custom(snapshot: Snapshot) -> None:
 
 def test_more_address_brokers_on_request(snapshot: Snapshot) -> None:
     out = directory.brokers(snapshot, packs=directory.PACKS)
-    assert len(out) == 17 + 28 + 4
+    assert len(out) == 17 + 28 + 4 + 22
     panadress = next(b for b in out if b.slug == "panadress")
     assert panadress.packs == ("more-address-brokers",)
     assert panadress.by_email
@@ -156,9 +187,10 @@ def test_own_pack_members_come_from_the_image(tmp_path: Path) -> None:
 
 
 def test_bundled_checked_corrections(snapshot: Snapshot) -> None:
-    assert set(snapshot.checked) == set(snapshot.packs["more-credit-agencies"])
+    own = set(snapshot.packs["more-credit-agencies"]) | set(snapshot.packs["marketing-traders"])
+    assert set(snapshot.checked) == own
     for fix in snapshot.checked.values():
-        assert fix["source"].startswith("https://")
+        assert fix["source"].startswith(("https://", "http://"))
         assert fix["checked"] == "2026-12-07"
     demda = next(
         b for b in directory.brokers(snapshot, packs=["more-credit-agencies"]) if b.slug == "demda"

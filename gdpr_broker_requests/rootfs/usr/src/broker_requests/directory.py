@@ -6,12 +6,13 @@ German request templates). "Update broker list" fetches newer records into
 ``/data/datenanfragen.json``; the templates always come from the snapshot in
 the image, so the legal text only changes with an app update.
 
-``more-address-brokers`` and ``more-credit-agencies`` are the app's own
-packs, not ones of Datenanfragen.de: ``scripts/update_datenanfragen.py`` picks
-the first from the records in category ``addresses`` and leaves out what is no
-address trader; the second is a hand-picked list of credit agencies. Which
-companies belong to them always comes from the image; an update refreshes
-their records.
+``more-address-brokers``, ``more-credit-agencies`` and ``marketing-traders``
+are the app's own packs, not ones of Datenanfragen.de:
+``scripts/update_datenanfragen.py`` picks the first from the records in
+category ``addresses`` and leaves out what is no address trader; the other two
+are hand-picked lists of credit agencies and of lead and marketing data
+traders. Which companies belong to them always comes from the image; an update
+refreshes their records.
 
 Where a company's own privacy policy gives a different privacy address than
 its Datenanfragen.de record, the snapshot carries a checked correction
@@ -44,14 +45,18 @@ PACK_ADDRESS_BROKERS = "address-brokers"
 PACK_CREDIT_AGENCIES = "credit-agencies"
 PACK_MORE_ADDRESS_BROKERS = "more-address-brokers"
 PACK_MORE_CREDIT_AGENCIES = "more-credit-agencies"
+PACK_MARKETING_TRADERS = "marketing-traders"
 # Packs of the Datenanfragen.de company pack list.
 SOURCE_PACKS = (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)
 # The app's own packs, picked by scripts/update_datenanfragen.py.
-DERIVED_PACKS = (PACK_MORE_ADDRESS_BROKERS, PACK_MORE_CREDIT_AGENCIES)
+DERIVED_PACKS = (PACK_MORE_ADDRESS_BROKERS, PACK_MORE_CREDIT_AGENCIES, PACK_MARKETING_TRADERS)
 PACKS = SOURCE_PACKS + DERIVED_PACKS
 DEFAULT_PACKS = SOURCE_PACKS
 # Packs whose companies get an erasure request and the marketing objection.
-TRADER_PACKS = (PACK_ADDRESS_BROKERS, PACK_MORE_ADDRESS_BROKERS)
+TRADER_PACKS = (PACK_ADDRESS_BROKERS, PACK_MORE_ADDRESS_BROKERS, PACK_MARKETING_TRADERS)
+# Packs whose erasure requests let the company keep a blocklist entry, so that
+# it does not take the person into its lists again.
+BLOCKLIST_PACKS = (PACK_MARKETING_TRADERS,)
 # Packs whose companies get an access request only: valid credit entries
 # cannot be erased.
 ACCESS_PACKS = (PACK_CREDIT_AGENCIES, PACK_MORE_CREDIT_AGENCIES)
@@ -69,6 +74,48 @@ RECORD_FIELDS = (
     "suggested-transport-medium",
     "comments",
     "quality",
+)
+
+# Mail providers anybody can use: a reply from there is no sign that it comes
+# from the company, so it only counts with our reference or as an answer to
+# our mail.
+SHARED_MAIL_DOMAINS = frozenset(
+    {
+        "aol.com",
+        "aol.de",
+        "arcor.de",
+        "email.de",
+        "freenet.de",
+        "gmail.com",
+        "gmx.at",
+        "gmx.ch",
+        "gmx.com",
+        "gmx.de",
+        "gmx.net",
+        "googlemail.com",
+        "hotmail.com",
+        "hotmail.de",
+        "icloud.com",
+        "live.com",
+        "live.de",
+        "magenta.de",
+        "mail.de",
+        "mailbox.org",
+        "me.com",
+        "msn.com",
+        "online.de",
+        "outlook.com",
+        "outlook.de",
+        "posteo.de",
+        "proton.me",
+        "protonmail.com",
+        "t-online.de",
+        "vodafonemail.de",
+        "web.de",
+        "yahoo.com",
+        "yahoo.de",
+        "ymail.com",
+    }
 )
 
 # Record fields a checked correction may replace.
@@ -108,9 +155,11 @@ class Broker:
 
     @property
     def domain(self) -> str | None:
+        """The mail domain replies are matched by; None for shared mail providers."""
         if not self.email or "@" not in self.email:
             return None
-        return self.email.rsplit("@", 1)[1].lower()
+        domain = self.email.rsplit("@", 1)[1].lower()
+        return None if domain in SHARED_MAIL_DOMAINS else domain
 
     @property
     def by_email(self) -> bool:

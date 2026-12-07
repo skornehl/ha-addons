@@ -16,7 +16,7 @@ from email.utils import format_datetime, formataddr, make_msgid
 
 from . import template
 from .config import Identity
-from .directory import ACCESS_PACKS, TRADER_PACKS, Broker
+from .directory import ACCESS_PACKS, BLOCKLIST_PACKS, TRADER_PACKS, Broker
 
 KIND_TEMPLATES = {
     "erasure": "erasure-default",
@@ -41,6 +41,15 @@ NO_FINAL_ANSWER = (
     "von einem Monat nach Art. 12 Abs. 3 S. 1 DSGVO überschritten."
 )
 PREVIOUS_ADDRESSES_LABEL = "Frühere Adressen"
+# The erasure template's request to erase everything, and what may stay.
+ERASE_ALL = (
+    "Bitte löschen Sie sämtliche mich betreffenden personenbezogenen Daten "
+    "nach der Definition des Art. 4 Nr. 1 DSGVO."
+)
+KEEP_BLOCKLIST = (
+    "Ausgenommen ist ein Eintrag in Ihrer Werbesperrliste, soweit er nötig ist, "
+    "damit meine Daten nicht erneut in Ihren Bestand aufgenommen werden."
+)
 # For a person someone else writes for: after "Guten Tag," and under the signature.
 # The same paragraph goes into requests, admonitions and complaint drafts.
 FIRST_PERSON = "Angaben in der ersten Person beziehen sich im Folgenden auf {name}."
@@ -78,8 +87,8 @@ class Letter:
 def plan(broker: Broker, packs: tuple[str, ...] | None = None) -> tuple[str, ...]:
     """Requests for one broker (for a person who wants ``packs``; None: all).
 
-    Address traders (both address packs) get an erasure request and an
-    objection to direct marketing. Credit agencies (both credit packs) get an
+    Address traders (both address packs and the marketing traders) get an
+    erasure request and an objection to direct marketing. Credit agencies (both credit packs) get an
     access request only: valid credit entries cannot be erased. A broker in
     both kinds of pack gets access and the objection.
     """
@@ -202,6 +211,24 @@ def _frame(reference: str, today: date, text: str, identity: Identity) -> str:
     )
 
 
+def _wanted_in(broker: Broker, identity: Identity, packs: tuple[str, ...]) -> bool:
+    """Whether the broker is in one of ``packs`` that the person wants."""
+    return any(pack in broker.packs and pack in identity.packs for pack in packs)
+
+
+def keep_blocklist(text: str) -> str:
+    """The erasure text with the blocklist exception after the erasure request.
+
+    Without it a trader deletes the person everywhere, its blocklist included,
+    and may buy the address again later.
+    """
+    if ERASE_ALL in text:
+        return text.replace(ERASE_ALL, f"{ERASE_ALL} {KEEP_BLOCKLIST}", 1)
+    head, sep, rest = text.partition("\n\n")  # after the greeting
+    first, sep2, tail = rest.partition("\n\n")  # after the first paragraph
+    return f"{head}{sep}{first}{sep2 or sep}{KEEP_BLOCKLIST}\n\n{tail}"
+
+
 def request_letter(
     templates: Mapping[str, str],
     broker: Broker,
@@ -222,6 +249,8 @@ def request_letter(
     }
     variables = {"id_data": data, "runs_list": ", ".join(broker.runs)}
     text = template.render(templates[KIND_TEMPLATES[kind]], flags, variables)
+    if kind == "erasure" and _wanted_in(broker, identity, BLOCKLIST_PACKS):
+        text = keep_blocklist(text)
     return Letter(
         kind=kind,
         to=broker.email,

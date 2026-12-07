@@ -1,5 +1,79 @@
 {
  "checked": {
+  "4wave": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "http://www.blueleads.online/datenschutz.html"
+  },
+  "arena-direkt": {
+   "address": "Südwestpark 67\n90449 Nürnberg\nDeutschland",
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.arena-direkt.de/datenschutz"
+  },
+  "aventura": {
+   "checked": "2026-12-07",
+   "email": "info@de.aventurapost.com",
+   "note": "replies come from Talk2 GmbH, Darmstadt",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.aventurapost.com/"
+  },
+  "best-relations-digital": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.best-relations-digital.de/datenschutz/"
+  },
+  "better-mail-media": {
+   "checked": "2026-12-07",
+   "email": "service@better-mail-media.de",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://better-mail-media.de/datenschutzerklaerung/"
+  },
   "bfs-finance": {
    "address": "Gütersloher Straße 123\n33415 Verl\nDeutschland",
    "checked": "2026-12-07",
@@ -8,6 +82,23 @@
   "bfs-health-finance": {
    "checked": "2026-12-07",
    "source": "https://www.meinebfs.de/datenschutz"
+  },
+  "complead": {
+   "address": "Schloßplatz 6\n91054 Erlangen\nDeutschland",
+   "checked": "2026-12-07",
+   "email": "datenschutz@skyline-performance.de",
+   "name": "Skyline Performance GmbH (complead)",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.complead.de/datenschutz.php"
   },
   "demda": {
    "address": "Am Wandrahm 2\n28195 Bremen\nDeutschland",
@@ -35,12 +126,287 @@
    ],
    "source": "https://www.demda.de/datenschutzerklaerung.php"
   },
+  "digital-dialog-lab": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://ddl-datenschutz.s3.eu-central-1.amazonaws.com/Digital_Dialog_Lab_Datenschutz.pdf"
+  },
+  "einsaperformance": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://einsaperformance.de/datenschutz.php"
+  },
+  "geminidirect": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://geminidirect.de/datenschutz"
+  },
+  "greenheads-onlineperformance": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://greenheads-onlineperformance.de/datenschutz"
+  },
+  "hcc-gmbh": {
+   "checked": "2026-12-07",
+   "note": "a freemail address: replies count with the reference or as an answer",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://www.hcc-gmbh.net/datenschutz"
+  },
+  "inside-lead": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://www.inside-lead.com"
+  },
   "intrum-information-services-deutschland-gmbh": {
    "checked": "2026-12-07",
    "source": "https://www.intrum.de/business-losungen/uber-intrum/datenschutz/"
+  },
+  "leadspot": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.leadspot.de/datenschutz/"
+  },
+  "liveramp-de": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://liveramp.com/service-privacy-policy/"
+  },
+  "mygimi": {
+   "checked": "2026-12-07",
+   "email": "info@hh.mygimi.com",
+   "note": "replies come from Talk2 GmbH, Darmstadt",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.mygimi.com"
+  },
+  "performance-profis-de": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://www.performance-profis.de/datenschutz.php"
+  },
+  "performancelead-de": {
+   "address": "Otto-Volger-Str. 19\n65843 Sulzbach (Taunus)\nDeutschland",
+   "checked": "2026-12-07",
+   "email": "service@performance-lead.com",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.performancelead.de/datenschutz"
+  },
+  "supreme-me": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://supreme.me/datenschutz"
+  },
+  "traffego": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://traffego.com/datenschutz",
+   "web": "https://traffego.com"
+  },
+  "trusted-traffic": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.trusted-traffic.de/datenschutz/"
+  },
+  "vitalox": {
+   "address": "Breiter Weg 232A\n39104 Magdeburg\nDeutschland",
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    }
+   ],
+   "source": "https://www.vitalox.de/datenschutz"
+  },
+  "zarenga": {
+   "checked": "2026-12-07",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://www.zarenga.com/datenschutz.php"
   }
  },
  "companies": {
+  "4wave": {
+   "address": "Unterländer Straße 74\n70435 Stuttgart\nDeutschland",
+   "email": "datenschutz@blueleads.online",
+   "name": "blueleads GmbH",
+   "quality": "verified",
+   "runs": [
+    "4Wave Marketing GmbH (ehem.)"
+   ],
+   "slug": "4wave",
+   "suggested-transport-medium": "email",
+   "web": "http://www.blueleads.online/"
+  },
   "abis": {
    "address": "Lyoner Str. 20\n60528 Frankfurt am Main\nDeutschland",
    "email": "datenschutz@abis-online.de",
@@ -168,6 +534,16 @@
    "suggested-transport-medium": "email",
    "web": "https://apollo.io"
   },
+  "arena-direkt": {
+   "address": "Gustav-Hertz-Straße 9\n91074 Herzogenaurach\nDeutschland",
+   "email": "datenschutz@arena-direkt.de",
+   "name": "ARENA Direkt GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "slug": "arena-direkt",
+   "suggested-transport-medium": "email",
+   "web": "https://www.arena-direkt.de/"
+  },
   "arnold-demmerer": {
    "address": "Motorstr. 25\n70499 Stuttgart\nDeutschland",
    "email": "datenschutz@arnold-demmerer.de",
@@ -192,6 +568,25 @@
    "slug": "arnold-demmerer",
    "suggested-transport-medium": "email",
    "web": "http://www.arnold-demmerer.de"
+  },
+  "aventura": {
+   "address": "Am Unisys-Park 1\n65843 Sulzbach/Ts.\nDeutschland",
+   "comments": [
+    "Antwort kommt von Talk2 GmbH, Rheinstraße 22, 64283 Darmstadt"
+   ],
+   "email": "privacy@aventurapost.com",
+   "name": "Aventura Post GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    }
+   ],
+   "slug": "aventura",
+   "suggested-transport-medium": "email",
+   "web": "https://www.aventurapost.com/"
   },
   "az-direct": {
    "address": "Carl-Bertelsmann-Straße 161S\n33311 Gütersloh\nDeutschland",
@@ -254,6 +649,24 @@
    "suggested-transport-medium": "email",
    "web": "https://www.bedirect-online.de"
   },
+  "best-relations-digital": {
+   "address": "Im Heidewinkel 71\n21271 Asendorf\nDeutschland",
+   "email": "datenschutz@best-relations-digital.de",
+   "name": "Best Relations Digital GmbH",
+   "quality": "verified",
+   "slug": "best-relations-digital",
+   "suggested-transport-medium": "email",
+   "web": "https://www.best-relations-digital.de/"
+  },
+  "better-mail-media": {
+   "address": "c/o Smart Factory\nHeinrich-Hertz-Straße 26\n25336 Elmshorn\nDeutschland",
+   "email": "info@better-mail-media.de",
+   "name": "Better Mail Media GmbH",
+   "quality": "verified",
+   "slug": "better-mail-media",
+   "suggested-transport-medium": "email",
+   "web": "https://better-mail-media.de"
+  },
   "bfs-finance": {
    "address": "Carl-Bertelsmann-Str. 23\n33332 Gütersloh\nDeutschland",
    "email": "datenschutz@bfs-finance.com",
@@ -287,6 +700,15 @@
    "slug": "bfs-health-finance",
    "suggested-transport-medium": "email",
    "web": "https://meinebfs.de/"
+  },
+  "complead": {
+   "address": "Sieglitzhofer Straße 9\n91054 Erlangen\nDeutschland",
+   "email": "datenschutz@complead.de",
+   "name": "complead GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "slug": "complead",
+   "suggested-transport-medium": "email"
   },
   "contactout": {
    "address": "23 Pokefield Road\nUnit B, 31F Tower 1\nUniversity Heights\nKennedy Town\nHong Kong 00000\nHong Kong",
@@ -378,6 +800,14 @@
    "suggested-transport-medium": "email",
    "web": "https://service.postdirekt.de/portal/"
   },
+  "digital-dialog-lab": {
+   "address": "Rothenbaumchaussee 40\n20148 Hamburg\nDeutschland",
+   "email": "info@digital-dialog-lab.de",
+   "name": "Digital Dialog Lab GmbH",
+   "quality": "verified",
+   "slug": "digital-dialog-lab",
+   "web": "https://www.digital-dialog-lab.de"
+  },
   "dud-de": {
    "address": "Brüsseler Straße 1-3\n60327 Frankfurt am Main\nDeutschland",
    "email": "datenschutz.de@dnb.com",
@@ -436,6 +866,15 @@
    "slug": "egentic",
    "web": "https://www.egentic.com"
   },
+  "einsaperformance": {
+   "address": "Therese-Huber-Straße 24\n37085 Göttingen\nDeutschland",
+   "email": "datenschutz@einsaperformance.de",
+   "name": "einsaperformance GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "slug": "einsaperformance",
+   "suggested-transport-medium": "email"
+  },
   "europro": {
    "address": "Lindenhof 1 – 3\n61279 Grävenwiesbach\nDeutschland",
    "email": "datenschutz@europro.de",
@@ -470,6 +909,15 @@
    "slug": "firmenliste",
    "suggested-transport-medium": "email",
    "web": "https://www.firmenliste.net"
+  },
+  "geminidirect": {
+   "address": "Black-u.-Decker-Straße 17c\n65510 Idstein\nDeutschland",
+   "email": "datenschutz@geminidirect.de",
+   "name": "GEMINI DIRECT marketing solutions GmbH",
+   "quality": "verified",
+   "slug": "geminidirect",
+   "suggested-transport-medium": "email",
+   "web": "https://geminidirect.de"
   },
   "geno-media-circle": {
    "address": "Weidestraße 122b\n22083 Hamburg\nDeutschland",
@@ -517,6 +965,14 @@
    "suggested-transport-medium": "email",
    "web": "https://www.global-group.de"
   },
+  "greenheads-onlineperformance": {
+   "address": "Dülkenstraße 9\n51143 Köln\nDeutschland",
+   "email": "info@greenheads-onlineperformance.de",
+   "name": "Green Heads Online-Performance GmbH",
+   "quality": "verified",
+   "slug": "greenheads-onlineperformance",
+   "web": "https://greenheads-onlineperformance.de/"
+  },
   "growbots": {
    "address": "1015 Fillmore St\nPMB 18339\nSan Francisco, CA 94115\nUnited States of America",
    "email": "privacy@growbots.com",
@@ -524,6 +980,14 @@
    "quality": "verified",
    "slug": "growbots",
    "web": "https://www.growbots.com/"
+  },
+  "hcc-gmbh": {
+   "address": "Airport Center (Haus C)\nFlughafenstraße 52a\n22335 Hamburg\nDeutschland",
+   "email": "info-hcc@email.de",
+   "name": "HCC GmbH",
+   "quality": "verified",
+   "slug": "hcc-gmbh",
+   "web": "https://www.hcc-gmbh.net"
   },
   "ihd-kredit": {
    "address": "Augustinusstraße 9 d\n50226 Frechen\nDeutschland",
@@ -622,6 +1086,15 @@
    "suggested-transport-medium": "email",
    "web": "https://www.experian.de/"
   },
+  "inside-lead": {
+   "address": "Hanauer Landstrasse 291 B\n60314 Frankfurt\nDeutschland",
+   "email": "service@inside-lead.com",
+   "name": "Inside Lead GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "slug": "inside-lead",
+   "web": "https://www.inside-lead.com"
+  },
   "intrum-information-services-deutschland-gmbh": {
    "address": "Donnersbergstraße 1\n64646 Heppenheim\nDeutschland",
    "email": "datenschutz.de@intrum.com",
@@ -649,6 +1122,33 @@
    "slug": "kaspr",
    "suggested-transport-medium": "email",
    "web": "https://www.kaspr.io/"
+  },
+  "leadspot": {
+   "address": "Uferstraße 41\n55116 Mainz\nDeutschland",
+   "comments": [
+    "Datenschutzbeauftragter: anfrage@krier-datenschutz.de"
+   ],
+   "email": "datenschutz@leadspot.de",
+   "name": "Lead Spot Media GmbH",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    }
+   ],
+   "slug": "leadspot",
+   "suggested-transport-medium": "email",
+   "web": "https://www.leadspot.de/"
+  },
+  "liveramp-de": {
+   "address": "25 rue Anatole France\n92300 Levallois-Perret\nFrance",
+   "email": "privacy.de@liveramp.com",
+   "name": "LiveRamp France SAS",
+   "quality": "verified",
+   "slug": "liveramp-de",
+   "suggested-transport-medium": "email",
+   "web": "https://liveramp.de/"
   },
   "meapp": {
    "address": "4 Arba Imaot St.\nAshdod 7773504\nIsrael",
@@ -682,6 +1182,25 @@
    "suggested-transport-medium": "email",
    "web": "https://mediainformationsystems.de"
   },
+  "mygimi": {
+   "address": "Rödingsmarkt 9\n20459 Hamburg\nDeutschland",
+   "comments": [
+    "Antwort kommt von Talk2 GmbH, Rheinstraße 22, 64283 Darmstadt"
+   ],
+   "email": "privacy@mygimi.com",
+   "name": "MyGimi GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    }
+   ],
+   "slug": "mygimi",
+   "suggested-transport-medium": "email",
+   "web": "https://www.mygimi.com"
+  },
   "nexiga": {
    "address": "Mozartstraße 4 – 10\n53115 Bonn\nDeutschland",
    "email": "datenschutzbeauftragter@nexiga.com",
@@ -709,6 +1228,25 @@
    "slug": "panadress",
    "suggested-transport-medium": "email",
    "web": "http://www.panadress.de"
+  },
+  "performance-profis-de": {
+   "address": "Pfaffenweg 15\n53227 Bonn\nDeutschland",
+   "email": "datenschutz@performance-profis.de",
+   "name": "Performance Profis Marketing GmbH",
+   "quality": "verified",
+   "slug": "performance-profis-de",
+   "suggested-transport-medium": "email",
+   "web": "https://www.performance-profis.de/"
+  },
+  "performancelead-de": {
+   "address": "Hauptstrasse 223\n65760 Eschborn\nDeutschland",
+   "email": "datenschutz@performancelead.de",
+   "name": "Performance Lead GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "slug": "performancelead-de",
+   "suggested-transport-medium": "email",
+   "web": "https://www.performancelead.de/"
   },
   "quadress": {
    "address": "Sophie-Opel-Str. 17\n44803 Bochum\nDeutschland",
@@ -817,6 +1355,44 @@
    "suggested-transport-medium": "email",
    "web": "https://www.schufa.de"
   },
+  "supreme-me": {
+   "address": "Steigstrasse 16a\n9444 Diepoldsau\nSchweiz",
+   "email": "datenschutz@supreme.me",
+   "name": "Supreme Media AG",
+   "quality": "verified",
+   "slug": "supreme-me",
+   "suggested-transport-medium": "email",
+   "web": "https://supreme.me"
+  },
+  "traffego": {
+   "address": "Carl-Zeiss-Straße 3\n64331 Weiterstadt\nDeutschland",
+   "email": "datenschutz@traffego.de",
+   "name": "Traffego GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    }
+   ],
+   "slug": "traffego",
+   "suggested-transport-medium": "email",
+   "web": "https://www.traffego.de"
+  },
+  "trusted-traffic": {
+   "address": "Josef-Göres-Platz 2\n56068 Koblenz\nDeutschland",
+   "email": "datenschutz@trusted-traffic.de",
+   "name": "TT Online Marketing GmbH",
+   "quality": "verified",
+   "runs": [
+    "special24-angebote.de",
+    "top24-angebote.de"
+   ],
+   "slug": "trusted-traffic",
+   "suggested-transport-medium": "email",
+   "web": "http://www.trusted-traffic.de"
+  },
   "universum-business": {
    "address": "Hanauer Landstraße 164\n60314 Frankfurt am Main\nDeutschland",
    "name": "Ikadis Finance GmbH",
@@ -832,6 +1408,16 @@
    "slug": "useartemis",
    "web": "https://useartemis.co/"
   },
+  "vitalox": {
+   "address": "Pfaffenweg 15\n53227 Bonn\nDeutschland",
+   "email": "datenschutz@vitalox.de",
+   "name": "vitalox Informationssysteme GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "slug": "vitalox",
+   "suggested-transport-medium": "email",
+   "web": "https://www.vitalox.de"
+  },
   "windaten": {
    "address": "Nelkenstraße 2\n71723 Großbottwar\nDeutschland",
    "email": "info@win-daten.de",
@@ -839,6 +1425,47 @@
    "quality": "verified",
    "slug": "windaten",
    "web": "https://win-daten.de/"
+  },
+  "zarenga": {
+   "address": "Pfaffenweg 15\n53227 Bonn\nDeutschland",
+   "email": "datenschutz@zarenga.de",
+   "name": "Zarenga GmbH",
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "runs": [
+    "leben-ohne-akne.de",
+    "brandaktuelle-aktionen.de",
+    "pdf2txt.de",
+    "hba1c.info",
+    "abendgymnasium-info.de",
+    "imgbox.de",
+    "iphone-x-gewinnspiel.de",
+    "weekly-news.de",
+    "mustervertrag.net",
+    "morbus-crohn-aktuell.de",
+    "wirtschaft-technik.de",
+    "enttaeuschungen.de",
+    "was-ist-gicht.de",
+    "myimg.de",
+    "partyzettel.de",
+    "borreliose-infektionskrankheiten.de",
+    "bilder-hochladen.tv",
+    "fotosverkleinern.de",
+    "mietpreisermittlung.de",
+    "tagesaktuelleangebote.de"
+   ],
+   "slug": "zarenga",
+   "suggested-transport-medium": "email",
+   "web": "https://www.zarenga.com"
   },
   "zoominfo": {
    "address": "330 W Columbia Way\nFloor 8, Vancouver\nWA 98660\nUnited States of America",
@@ -854,7 +1481,7 @@
    "web": "https://zoominfo.com"
   }
  },
- "fetched": "2026-12-07T14:12:59+00:00",
+ "fetched": "2026-12-07T14:42:02+00:00",
  "license": "CC0-1.0",
  "packs": {
   "address-brokers": [
@@ -880,6 +1507,30 @@
    "infoscore",
    "regis24",
    "schufa"
+  ],
+  "marketing-traders": [
+   "4wave",
+   "arena-direkt",
+   "aventura",
+   "best-relations-digital",
+   "better-mail-media",
+   "complead",
+   "digital-dialog-lab",
+   "einsaperformance",
+   "geminidirect",
+   "greenheads-onlineperformance",
+   "hcc-gmbh",
+   "inside-lead",
+   "leadspot",
+   "liveramp-de",
+   "mygimi",
+   "performance-profis-de",
+   "performancelead-de",
+   "supreme-me",
+   "traffego",
+   "trusted-traffic",
+   "vitalox",
+   "zarenga"
   ],
   "more-address-brokers": [
    "addconti",
