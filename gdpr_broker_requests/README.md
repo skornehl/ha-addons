@@ -41,6 +41,17 @@ and add a CHANGELOG entry afterwards):
 .venv/bin/python scripts/update_datenanfragen.py [commit or branch]
 ```
 
+The tests in `tests/integration` need a real mail server and are skipped
+without one. With Docker they run against GreenMail (ports on 127.0.0.1 only;
+`GREENMAIL_API_PORT` moves its REST API off 8080):
+
+```bash
+scripts/greenmail.sh start /tmp/greenmail
+GDPR_IT_MAIL_HOST=localhost SSL_CERT_FILE=/tmp/greenmail/cert.pem .venv/bin/pytest tests/integration
+docker build --tag gdpr-requests:dev . && scripts/greenmail.sh image-e2e /tmp/greenmail gdpr-requests:dev
+scripts/greenmail.sh stop
+```
+
 Tests and fixtures use placeholder data only (Max Mustermann, example.org).
 
 ## License
