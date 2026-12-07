@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- New button **Send again now** on the request page: sends the request once more with the current options, as the next cycle, and closes the old one. For a company that found nothing under the first letter's data, after you added more. Not in dry run, not for a paused company, letters by post or a request a newer one replaced.
+
 ## 0.8.0
 
 - New per-person option `other_emails`: more e-mail addresses of the person, for example a work address or an old one. Contact data traders such as Apollo.io search by e-mail address; with only the app's mailbox in the letter they find nothing. The letter lists them as "Weitere E-Mail-Adressen" next to the e-mail the company asks for, else for the address and marketing traders the person wants and for custom brokers. Credit agencies that do not ask for an e-mail do not get them. Logs and notifications hide them like the other personal data.

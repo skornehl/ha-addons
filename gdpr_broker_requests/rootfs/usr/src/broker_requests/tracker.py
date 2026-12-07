@@ -1457,6 +1457,66 @@ class Tracker:
 
     # manual changes ---------------------------------------------------------------
 
+    def resend_blocker(self, request: Request) -> str | None:
+        """Why the request cannot be sent again now, or None if it can."""
+        if self.cfg.dry_run or self._sender is None or self.cfg.smtp is None:
+            return "dry run: nothing is sent"
+        if not request.recipient:
+            return f"{request.broker_name} takes letters only"
+        if request.pending:
+            return "the request is still on its way to the mail server"
+        person = self.cfg.person(request.person_id)
+        if person is None:
+            return f"person {request.person_id} is no longer in the options"
+        broker = self.brokers.get(request.broker_slug)
+        if broker is None or not broker.email:
+            return f"{request.broker_name} is no longer on the broker list"
+        if request.kind not in letters.plan(broker, person.packs):
+            return f"{request.broker_name} no longer gets this request"
+        if self.request_paused(request):
+            return f"{request.broker_name} is paused: resume it on the page first"
+        latest = self.store.latest(request.broker_slug, request.kind, request.person_id)
+        if latest is not None and latest.id != request.id:
+            return f"a newer request ({latest.reference}) replaced this one"
+        return None
+
+    def resend(self, reference: str) -> Request:
+        """Send the request again now as the next cycle and close this one (page button).
+
+        For a broker that found nothing under the data the first letter gave, after
+        the options name more (other e-mail addresses, previous addresses).
+        """
+        with self.lock:
+            request = self.store.by_reference(reference)
+            if request is None:
+                raise KeyError(reference)
+            blocker = self.resend_blocker(request)
+            if blocker is not None:
+                raise ValueError(blocker)
+            person = self.cfg.person(request.person_id)
+            if person is None:  # checked by resend_blocker
+                raise ValueError(f"person {request.person_id} is no longer in the options")
+            broker = self.brokers[request.broker_slug]
+            planned = Planned(broker, request.kind, request.cycle + 1, person)
+            try:
+                new = self._send(planned)
+            except NotSent as err:
+                raise ValueError(
+                    f"the mail server did not take it: {self.cfg.redact(err)}"
+                ) from err
+            now = self._clock()
+            values: dict[str, Any] = {
+                "status": "done",
+                "status_note": f"Sent again as {new.reference}.",
+            }
+            if request.status != "done":
+                values["closed_at"] = now.isoformat(timespec="seconds")
+            self.store.update(request.id, now, **values)
+        if request.status != "done":
+            self._reporter.event("done", {**self._event_data(request), "status": "done"})
+        self._reporter.changed()
+        return self._reload(new)
+
     def set_status(self, reference: str, status: str, note: str | None = None) -> Request:
         if status not in STATUSES:
             raise ValueError(f"unknown status {status}")

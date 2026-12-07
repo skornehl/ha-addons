@@ -980,3 +980,38 @@ def test_unsent_requests_left_by_the_store_go_later(snapshot, cfg, clock, monkey
     rig.clock.advance(hours=1)
     rig.tracker.send_due()
     assert rig.store.all() == []
+
+
+# send again now -----------------------------------------------------------------
+
+
+def test_resend_sends_the_next_cycle_and_closes_the_old_one(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    sent_before = len(rig.sender.sent)
+    new = rig.tracker.resend(erasure.reference)
+    assert len(rig.sender.sent) == sent_before + 1
+    assert new.cycle == 2 and new.kind == "erasure" and new.reference != erasure.reference
+    assert new.status == "sent"
+    old = rig.store.by_reference(erasure.reference)
+    assert old is not None and old.status == "done"
+    assert old.status_note == f"Sent again as {new.reference}."
+    assert "done" in rig.reporter.kinds()
+    # the old one is replaced, the new one is the latest
+    assert rig.tracker.resend_blocker(old) == f"a newer request ({new.reference}) replaced this one"
+    assert rig.tracker.resend_blocker(new) is None
+    assert rig.tracker.due() == []  # the regular run does not send it a third time
+
+
+def test_resend_refused_where_it_cannot_go(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    rig.tracker.pause("acme")
+    with pytest.raises(ValueError, match="paused"):
+        rig.tracker.resend(erasure.reference)
+    with pytest.raises(KeyError):
+        rig.tracker.resend("2026-AAAAAAAA")
+    dry = _one_broker_rig(snapshot, config.from_mapping(options(mode="dry_run")), clock)
+    assert dry.tracker.resend_blocker(erasure) == "dry run: nothing is sent"

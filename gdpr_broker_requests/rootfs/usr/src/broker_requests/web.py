@@ -575,6 +575,21 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         )
     if not removed and tracker.post_offered(request):
         parts.append(_post_card(app, base, request, paused=paused))
+    if not removed and tracker.resend_blocker(request) is None:
+        parts.append(
+            "<div class=card><p class=muted>Found nothing, or you added data to the options "
+            "(other e-mail addresses, previous addresses)? Send the request again now with "
+            "the current data; this one is closed.</p>"
+            + _action_form(
+                app,
+                base,
+                "resend",
+                "Send again now",
+                confirm=f"Send the request to {request.recipient} again now?",
+                ref=request.reference,
+            )
+            + "</div>"
+        )
     if request.status == "overdue" and request.admonition_text and not removed:
         parts.append("<h2>Admonition</h2><div class=card>")
         if request.admonition_sent_at:
@@ -664,6 +679,10 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         tracker.set_status(reference, status, note)
         app.add_flash(f"Status set to {STATUS_LABELS.get(status, status)}.")
         return reference
+    if action == "resend":
+        new = tracker.resend(reference)
+        app.add_flash(f"Sent again as {new.reference}.")
+        return new.reference
     if action == "admonition":
         tracker.send_admonition(reference)
         app.add_flash("Admonition sent.")
