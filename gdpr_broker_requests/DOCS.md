@@ -403,6 +403,13 @@ happens when you set an overdue request back (the company asked for the
 extension of Art. 12(3)) or reopen a done one: a new month from that day, and
 a new admonition draft if that one passes too.
 
+**Send again now** on a request page sends the same request once more with the
+current options, as the next cycle, and closes the old one ("Sent again as
+…"). Use it when a company found nothing under the data of the first letter
+and you added more, for example `other_emails`. It is not offered in dry run,
+for a paused company, for letters by post or for a request a newer one
+replaced.
+
 ### Letters by post
 
 Some companies take requests only by letter, others answer a mail with

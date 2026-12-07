@@ -186,3 +186,16 @@ def test_held_brokers_and_send_problems_on_the_page(rig: Rig, snapshot: Snapshot
     page = web.render_index(app, "")
     assert "held" not in page
     assert "Sending paused after 1 failed attempt(s): SMTPAuthenticationError" in page
+
+
+def test_send_again_button_and_action(rig: Rig, snapshot: Snapshot) -> None:
+    rig.tracker.send_due()
+    app = make_app(rig, snapshot)
+    reference = rig.store.all()[0].reference
+    detail = web.render_request(app, "", reference)
+    assert detail is not None and "Send again now" in detail
+    new_reference = web.handle_action(app, {"action": "resend", "ref": reference})
+    assert new_reference != reference
+    detail = web.render_request(app, "", reference)
+    assert detail is not None and "Send again now" not in detail
+    assert f"Sent again as {new_reference}." in detail
