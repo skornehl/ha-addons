@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Tests against a real mail server (GreenMail) in CI: sending over SSL and STARTTLS, reply matching, bounces, large mails, and the image in send mode. No change to the app.
+
 ## 0.1.0
 
 - First version: GDPR requests by e-mail to the Datenanfragen.de packs "address-brokers" (erasure and objection to direct marketing) and "credit-agencies" (access), plus your own brokers.
