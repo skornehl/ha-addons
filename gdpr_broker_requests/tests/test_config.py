@@ -178,3 +178,26 @@ def test_marketing_traders_per_person() -> None:
     assert erika.packs == ("address-brokers", "credit-agencies", "marketing-traders")
     with pytest.raises(config.ConfigError, match="marketing_traders must be true or false"):
         config.from_mapping(person_options(marketing_traders="yes"))
+
+
+# other e-mail addresses ----------------------------------------------------------
+
+WORK = "max@firma.example"
+
+
+def test_other_emails_are_read_checked_and_deduplicated() -> None:
+    cfg = config.from_mapping(
+        person_options(other_emails=[WORK, " ", WORK.upper(), "old@x.example"])
+    )
+    assert cfg.identity.other_emails == (WORK, "old@x.example")
+    cfg = config.from_mapping(person_options(other_emails=f"{WORK}, old@x.example"))
+    assert cfg.identity.other_emails == (WORK, "old@x.example")
+    with pytest.raises(config.ConfigError, match="other_emails has an entry"):
+        config.from_mapping(person_options(other_emails=["no-address"]))
+    assert config.from_mapping(options()).identity.other_emails == ()
+
+
+def test_redact_and_repr_hide_other_emails() -> None:
+    cfg = config.from_mapping(person_options(other_emails=[WORK]))
+    assert WORK not in cfg.redact(f"550 <{WORK}> unknown")
+    assert WORK not in repr(cfg)

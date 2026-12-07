@@ -19,7 +19,9 @@ configuration:
     description: >-
       Ein Eintrag pro Person. id: ein selbst gewähltes Kürzel (a-z, 0-9, _), das statt
       des echten Namens in Logs, Events und Sensornamen steht. full_name, address,
-      previous_addresses, birth_date (1970-01-31 oder 31.01.1970, optional). reply_to:
+      previous_addresses, birth_date (1970-01-31 oder 31.01.1970, optional). other_emails:
+      weitere E-Mail-Adressen der Person (Arbeit, alte), nach denen Händler suchen können.
+      reply_to:
       optional eigene Antwortadresse (liest die App nicht). representation: self, guardian
       (Elternteil für ein minderjähriges Kind) oder attorney (mit Vollmacht).
       address_brokers und credit_agencies: welche Pakete gelten (Standard: beide).

@@ -84,6 +84,7 @@ class Identity:
     representative: str = ""
     reply_to: str | None = None
     packs: tuple[str, ...] = DEFAULT_PACKS
+    other_emails: tuple[str, ...] = ()
 
     @property
     def represented(self) -> bool:
@@ -174,6 +175,8 @@ class Config:
                 secrets[person.birth_date.isoformat()] = "<birth date>"
                 secrets[f"{person.birth_date:%d.%m.%Y}"] = "<birth date>"
             secrets[person.email] = "<you>"
+            for other in person.other_emails:
+                secrets[other] = "<you>"
             if person.reply_to:
                 secrets[person.reply_to] = "<you>"
             if person.representative:
@@ -365,6 +368,21 @@ def _person(
         problems.append(f"{label}: previous_addresses must be a list")
         previous_raw = []
     previous = tuple(str(a).strip() for a in previous_raw if str(a).strip())
+    others_raw = item.get("other_emails") or []
+    if isinstance(others_raw, str):  # also "a@example.org, b@example.org"
+        others_raw = re.split(r"[;,\s]+", others_raw)
+    if not isinstance(others_raw, Iterable):
+        problems.append(f"{label}: other_emails must be a list")
+        others_raw = []
+    others: list[str] = []
+    for raw in others_raw:
+        value = str(raw).strip()
+        if not value:
+            continue
+        if not _EMAIL_RE.match(value):
+            problems.append(f"{label}: other_emails has an entry that is not an e-mail address")
+        elif value.lower() not in (o.lower() for o in others):
+            others.append(value)
     birth_raw = _text(item, "birth_date")
     birth: date | None = None
     if birth_raw:
@@ -397,6 +415,7 @@ def _person(
         representation=representation,
         reply_to=reply_to,
         packs=tuple(packs),
+        other_emails=tuple(others),
     )
     missing = [n for n, v in (("full_name", name), ("address", address)) if not v]
     if not missing:

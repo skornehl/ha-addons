@@ -566,3 +566,40 @@ def test_no_blocklist_exception_for_a_person_without_the_list(snapshot: Snapshot
             snapshot.templates, both, person, kind="erasure", reference="2026-ABCDEFGH", today=TODAY
         )
         assert (letters.KEEP_BLOCKLIST in letter.body) == expected
+
+
+# other e-mail addresses -----------------------------------------------------------
+
+WORK = "max@firma.example"
+WITH_WORK = replace(IDENTITY, other_emails=(WORK,), packs=directory.PACKS)
+
+
+def test_other_emails_next_to_the_e_mail_the_record_asks_for() -> None:
+    contacts = broker(
+        "contactco",
+        packs=(PACK_MARKETING_TRADERS,),
+        elements=(Element("name", "Name"), Element("email", "E-Mail")),
+    )
+    data, _ = letters.id_data(contacts, WITH_WORK)
+    assert data == f"Name: {NAME}\nE-Mail: {EMAIL}\nWeitere E-Mail-Adressen: {WORK}\n"
+
+
+def test_other_emails_to_traders_custom_brokers_not_credit_agencies() -> None:
+    elements = (Element("name", "Name"), Element("address", "Adresse"))
+    trader = broker("listco", packs=(PACK_MARKETING_TRADERS,), elements=elements)
+    data, _ = letters.id_data(trader, WITH_WORK)
+    assert data.endswith(f"Weitere E-Mail-Adressen: {WORK}\n")
+    data, _ = letters.id_data(trader, replace(WITH_WORK, packs=(PACK_CREDIT_AGENCIES,)))
+    assert WORK not in data  # the person did not ask for that pack
+    own = broker(source="custom", requests=("access",), elements=(Element("name", "Name"),))
+    data, _ = letters.id_data(own, WITH_WORK)
+    assert f"Weitere E-Mail-Adressen: {WORK}" in data
+    agency = broker("scoreco", packs=(PACK_CREDIT_AGENCIES,), elements=elements)
+    data, _ = letters.id_data(agency, WITH_WORK)
+    assert WORK not in data
+
+
+def test_no_other_emails_line_without_other_emails() -> None:
+    trader = broker("listco", packs=(PACK_MARKETING_TRADERS,), elements=(Element("name", "Name"),))
+    data, _ = letters.id_data(trader, replace(IDENTITY, packs=directory.PACKS))
+    assert "Weitere E-Mail-Adressen" not in data

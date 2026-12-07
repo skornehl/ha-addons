@@ -251,6 +251,8 @@ persons:
     address: Musterstraße 1, 12345 Musterstadt
     previous_addresses:
       - Altweg 2, 54321 Altstadt
+    other_emails:
+      - max@firma.example
     birth_date: "1970-01-01"
     representation: self
   - id: kind1
@@ -519,6 +521,7 @@ privacy mailbox each get their own.
 | `persons` → `id` | | Short name you choose, used instead of the name in logs, events, topics and entity IDs |
 | `persons` → `full_name`, `address` | | Needed |
 | `persons` → `previous_addresses` | | Older addresses, one per entry |
+| `persons` → `other_emails` | | More e-mail addresses of the person (work, old ones), one per entry. They go to companies whose record asks for an e-mail, to the address and marketing traders the person wants and to custom brokers, not to credit agencies |
 | `persons` → `birth_date` | | `1970-01-31` or `31.01.1970` |
 | `persons` → `reply_to` | the mailbox | Own reply address (not read by the app) |
 | `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |

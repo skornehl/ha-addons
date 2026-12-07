@@ -41,6 +41,7 @@ NO_FINAL_ANSWER = (
     "von einem Monat nach Art. 12 Abs. 3 S. 1 DSGVO überschritten."
 )
 PREVIOUS_ADDRESSES_LABEL = "Frühere Adressen"
+OTHER_EMAILS_LABEL = "Weitere E-Mail-Adressen"
 # The erasure template's request to erase everything, and what may stay.
 ERASE_ALL = (
     "Bitte löschen Sie sämtliche mich betreffenden personenbezogenen Daten "
@@ -124,11 +125,13 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
     that only asks for name and e-mail). The birth date only goes where the
     record asks for it. The first address element is the current address,
     also where the record marks it optional; later ones get the previous
-    addresses.
+    addresses. Other e-mail addresses of the person go next to the e-mail the
+    record asks for, else to traders the person wants and to custom brokers,
+    never to a credit agency that does not ask for an e-mail.
     """
     lines: list[str] = []
     missing: list[str] = []
-    had_address = had_previous = False
+    had_address = had_previous = had_other = False
     for element in broker.elements:
         desc = element.desc or element.type
         if element.type == "name":
@@ -147,13 +150,17 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
                 missing.append(desc)
         elif element.type == "email":
             lines.append(f"{desc}: {identity.email}")
+            if identity.other_emails and not had_other:
+                lines.append(f"{OTHER_EMAILS_LABEL}: " + "; ".join(identity.other_emails))
+                had_other = True
         elif not element.optional:
             missing.append(desc)
-    trader = had_address and any(
-        pack in broker.packs and pack in identity.packs for pack in TRADER_PACKS
-    )
+    wants_trader = any(pack in broker.packs and pack in identity.packs for pack in TRADER_PACKS)
+    trader = had_address and wants_trader
     if (trader or broker.source == "custom") and identity.previous_addresses and not had_previous:
         lines.append(f"{PREVIOUS_ADDRESSES_LABEL}: " + "; ".join(identity.previous_addresses))
+    if (wants_trader or broker.source == "custom") and identity.other_emails and not had_other:
+        lines.append(f"{OTHER_EMAILS_LABEL}: " + "; ".join(identity.other_emails))
     return "\n".join(lines) + ("\n" if lines else ""), tuple(missing)
 
 
