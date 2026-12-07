@@ -14,7 +14,12 @@ from conftest import broker
 
 def test_bundled_snapshot_is_complete(snapshot: Snapshot) -> None:
     assert len(snapshot.ref) == 40
-    assert set(snapshot.packs) == {"address-brokers", "credit-agencies", "more-address-brokers"}
+    assert set(snapshot.packs) == {
+        "address-brokers",
+        "credit-agencies",
+        "more-address-brokers",
+        "more-credit-agencies",
+    }
     assert len(snapshot.packs["address-brokers"]) == 13
     assert {"schufa", "infoscore", "crifbuergel"} <= set(snapshot.packs["credit-agencies"])
     assert set(snapshot.templates) == set(directory.TEMPLATES)
@@ -30,6 +35,20 @@ def test_bundled_more_address_brokers(snapshot: Snapshot) -> None:
     assert not source & set(more)
     assert all(snapshot.companies[slug].get("email") for slug in more)
     assert "dastelefonbuch" not in more  # a misfit, see scripts/update_datenanfragen.py
+
+
+def test_bundled_more_credit_agencies(snapshot: Snapshot) -> None:
+    more = snapshot.packs["more-credit-agencies"]
+    assert len(more) == len(set(more)) == 4
+    others = {
+        s
+        for pack, members in snapshot.packs.items()
+        if pack != "more-credit-agencies"
+        for s in members
+    }
+    assert not others & set(more)
+    assert all(snapshot.companies[slug].get("email") for slug in more)
+    assert {"demda", "bfs-health-finance"} <= set(more)
 
 
 def test_brokers_are_unique_and_know_their_packs(snapshot: Snapshot) -> None:
@@ -61,7 +80,7 @@ def test_pack_choice_exclude_and_custom(snapshot: Snapshot) -> None:
 
 def test_more_address_brokers_on_request(snapshot: Snapshot) -> None:
     out = directory.brokers(snapshot, packs=directory.PACKS)
-    assert len(out) == 17 + 28
+    assert len(out) == 17 + 28 + 4
     panadress = next(b for b in out if b.slug == "panadress")
     assert panadress.packs == ("more-address-brokers",)
     assert panadress.by_email
@@ -134,6 +153,67 @@ def test_own_pack_members_come_from_the_image(tmp_path: Path) -> None:
     assert loaded.companies["listco"]["email"] == "new@listco.example"
     assert loaded.companies["mailco"]["email"] == "dsb@mailco.example"
     assert loaded.templates == {"erasure-default": "Guten Tag,"}
+
+
+def test_bundled_checked_corrections(snapshot: Snapshot) -> None:
+    assert set(snapshot.checked) == set(snapshot.packs["more-credit-agencies"])
+    for fix in snapshot.checked.values():
+        assert fix["source"].startswith("https://")
+        assert fix["checked"] == "2026-12-07"
+    demda = next(
+        b for b in directory.brokers(snapshot, packs=["more-credit-agencies"]) if b.slug == "demda"
+    )
+    assert demda.email == "koehler@demda.de"  # info@demda.de in the Datenanfragen.de record
+    assert snapshot.companies["demda"]["email"] == "info@demda.de"
+    assert demda.postal_address is not None
+    assert demda.postal_address.startswith("Am Wandrahm 2")
+    assert [(e.type, e.optional) for e in demda.elements] == [
+        ("name", False),
+        ("birthdate", False),
+        ("address", False),
+        ("address", True),
+    ]
+
+
+def _checked_image(tmp_path: Path) -> Path:
+    bundled = tmp_path / "bundled.json"
+    image = _raw(acme={"email": "info@acme.example", "name": "ACME"})
+    image["checked"] = {
+        "acme": {
+            "email": "dsb@acme.example",
+            "note": "not a record field",
+            "source": "https://acme.example/datenschutz",
+            "checked": "2026-12-07",
+        }
+    }
+    bundled.write_text(json.dumps(image))
+    return bundled
+
+
+def test_checked_corrections_win_over_an_update(tmp_path: Path) -> None:
+    bundled = _checked_image(tmp_path)
+    image = directory.load_bundled(bundled)
+    assert image.record("acme") == {"email": "dsb@acme.example", "name": "ACME"}
+    update = tmp_path / "update.json"
+    update.write_text(json.dumps(_raw(acme={"email": "new@acme.example", "name": "ACME"})))
+    loaded = directory.load(bundled, update)
+    assert loaded.companies["acme"]["email"] == "new@acme.example"
+    assert [b.email for b in directory.brokers(loaded)] == ["dsb@acme.example"]
+    assert directory.email_changes(image, loaded) == []  # the app still writes to the same address
+
+
+def test_an_update_stores_no_corrections(tmp_path: Path) -> None:
+    image = directory.load_bundled(_checked_image(tmp_path))
+    target = tmp_path / "data" / "datenanfragen.json"
+    directory.save_update(image, target)
+    assert json.loads(target.read_text())["checked"] == {}
+
+
+def test_checked_corrections_need_a_source() -> None:
+    raw = _raw(acme={"email": "info@acme.example"})
+    raw["checked"] = {"acme": {"email": "dsb@acme.example", "checked": "2026-12-07"}}
+    with pytest.raises(directory.SnapshotError, match="without a source: acme"):
+        directory.parse(raw)
 
 
 def test_derived_members(tmp_path: Path) -> None:

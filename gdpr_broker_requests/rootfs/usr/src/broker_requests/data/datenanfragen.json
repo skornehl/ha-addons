@@ -1,4 +1,45 @@
 {
+ "checked": {
+  "bfs-finance": {
+   "address": "Gütersloher Straße 123\n33415 Verl\nDeutschland",
+   "checked": "2026-12-07",
+   "source": "https://www.bfs-finance.com/datenschutz"
+  },
+  "bfs-health-finance": {
+   "checked": "2026-12-07",
+   "source": "https://www.meinebfs.de/datenschutz"
+  },
+  "demda": {
+   "address": "Am Wandrahm 2\n28195 Bremen\nDeutschland",
+   "checked": "2026-12-07",
+   "email": "koehler@demda.de",
+   "note": "the privacy officer takes access requests; info@demda.de is for products",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Geburtsdatum",
+     "type": "birthdate"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    },
+    {
+     "desc": "Frühere Adressen (letzte fünf Jahre)",
+     "optional": true,
+     "type": "address"
+    }
+   ],
+   "source": "https://www.demda.de/datenschutzerklaerung.php"
+  },
+  "intrum-information-services-deutschland-gmbh": {
+   "checked": "2026-12-07",
+   "source": "https://www.intrum.de/business-losungen/uber-intrum/datenschutz/"
+  }
+ },
  "companies": {
   "abis": {
    "address": "Lyoner Str. 20\n60528 Frankfurt am Main\nDeutschland",
@@ -213,6 +254,40 @@
    "suggested-transport-medium": "email",
    "web": "https://www.bedirect-online.de"
   },
+  "bfs-finance": {
+   "address": "Carl-Bertelsmann-Str. 23\n33332 Gütersloh\nDeutschland",
+   "email": "datenschutz@bfs-finance.com",
+   "name": "BFS finance GmbH",
+   "quality": "verified",
+   "slug": "bfs-finance",
+   "web": "https://www.bfs-finance.com/"
+  },
+  "bfs-health-finance": {
+   "address": "Hülshof 24\n44369 Dortmund\nDeutschland",
+   "email": "datenschutz@meinebfs.de",
+   "name": "BFS health finance GmbH",
+   "needs-id-document": false,
+   "quality": "verified",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "Adresse",
+     "optional": true,
+     "type": "address"
+    },
+    {
+     "desc": "BFS-Nummer",
+     "optional": true,
+     "type": "input"
+    }
+   ],
+   "slug": "bfs-health-finance",
+   "suggested-transport-medium": "email",
+   "web": "https://meinebfs.de/"
+  },
   "contactout": {
    "address": "23 Pokefield Road\nUnit B, 31F Tower 1\nUniversity Heights\nKennedy Town\nHong Kong 00000\nHong Kong",
    "email": "support@contactout.com",
@@ -255,6 +330,14 @@
    "slug": "dealfront-group-gmbh",
    "suggested-transport-medium": "email",
    "web": "https://www.dealfront.com"
+  },
+  "demda": {
+   "address": "Langenstraße 52 – 54\n28195 Bremen\nDeutschland",
+   "email": "info@demda.de",
+   "name": "DEMDA Deutsche Mieter Datenbank GmbH & Co. KG",
+   "quality": "verified",
+   "slug": "demda",
+   "web": "https://www.demda.de/"
   },
   "deutsche-post-adress": {
    "address": "Am Anger 33\n33332 Gütersloh\nDeutschland",
@@ -539,6 +622,15 @@
    "suggested-transport-medium": "email",
    "web": "https://www.experian.de/"
   },
+  "intrum-information-services-deutschland-gmbh": {
+   "address": "Donnersbergstraße 1\n64646 Heppenheim\nDeutschland",
+   "email": "datenschutz.de@intrum.com",
+   "name": "Intrum Information Services Deutschland GmbH",
+   "quality": "verified",
+   "slug": "intrum-information-services-deutschland-gmbh",
+   "suggested-transport-medium": "email",
+   "web": "https://www.intrum.de"
+  },
   "kaspr": {
    "address": "38 Rue Dunois\n75013 Paris\nFrance",
    "email": "privacy@kaspr.io",
@@ -762,7 +854,7 @@
    "web": "https://zoominfo.com"
   }
  },
- "fetched": "2026-12-07T11:53:54+00:00",
+ "fetched": "2026-12-07T14:12:59+00:00",
  "license": "CC0-1.0",
  "packs": {
   "address-brokers": [
@@ -818,6 +910,12 @@
    "useartemis",
    "windaten",
    "zoominfo"
+  ],
+  "more-credit-agencies": [
+   "bfs-finance",
+   "bfs-health-finance",
+   "demda",
+   "intrum-information-services-deutschland-gmbh"
   ]
  },
  "ref": "19bf3b550709a05e4199e3ab8b6cac59449dd7e8",

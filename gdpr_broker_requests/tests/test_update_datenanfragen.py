@@ -61,8 +61,33 @@ RECORDS = [
     record("englishlist", **{"request-language": "en"}),
     record("germanlist", **{"request-language": "de"}),
     record("phonebook", categories=["addresses", "telecommunication"]),
+    record("scoreco", categories=["credit agency"]),
 ]
 MISFITS = {"phonebook": "phone book publisher", "gone-co": "closed"}
+CHOSEN = {
+    "scoreco": "credit agency",
+    "bonitas": "in credit-agencies already",
+    "listco": "picked for more-address-brokers already",
+    "gone-agency": "record removed upstream",
+    "postonly": "no e-mail address",
+}
+
+
+def test_a_checked_address_keeps_a_chosen_company() -> None:
+    fixes = {"postonly": {"email": "dsb@postonly.example", "source": "https://x", "checked": "x"}}
+    pick = update.pick_chosen(RECORDS, set(), {"postonly": "credit agency"}, fixes)
+    assert pick.picked == ["postonly"]
+
+
+def test_pick_chosen() -> None:
+    pick = update.pick_chosen(RECORDS, {"bonitas", "listco"}, CHOSEN)
+    assert pick.picked == ["scoreco"]
+    assert pick.dropped == {
+        "bonitas": "in another pack already",
+        "gone-agency": "no record in the data any more",
+        "listco": "in another pack already",
+        "postonly": "no e-mail address any more",
+    }
 
 
 def test_pick_more_address_brokers() -> None:
@@ -79,6 +104,12 @@ def test_pick_more_address_brokers() -> None:
 def test_misfits_have_reasons() -> None:
     assert update.MISFITS
     assert all(reason.strip() for reason in update.MISFITS.values())
+
+
+def test_chosen_credit_agencies_are_the_bundled_pack() -> None:
+    assert all(reason.strip() for reason in update.MORE_CREDIT_AGENCIES.values())
+    bundled = directory.load_bundled()
+    assert sorted(update.MORE_CREDIT_AGENCIES) == bundled.packs["more-credit-agencies"]
 
 
 def _tar(files: dict[str, bytes], mode: str = "w:gz") -> bytes:
@@ -136,13 +167,20 @@ def test_build_adds_the_pack() -> None:
         asked.append(sha)
         return RECORDS
 
-    snap, pick = update.build("master", _get, all_records, MISFITS)
+    snap, picks = update.build(
+        "master", _get, all_records, misfits=MISFITS, credit_agencies=CHOSEN, checked={}
+    )
     assert asked == ["c" * 40]
     assert snap.packs == {
         "address-brokers": ["packed"],
         "credit-agencies": ["bonitas"],
         "more-address-brokers": ["germanlist", "listco", "nodefault", "worldlist"],
+        "more-credit-agencies": ["scoreco"],
     }
+    assert snap.checked == {}
+    pick = picks["more-address-brokers"]
+    assert picks["more-credit-agencies"].dropped["listco"] == "in another pack already"
+    assert snap.companies["scoreco"]["email"] == "datenschutz@scoreco.example"
     assert pick.picked == snap.packs["more-address-brokers"]
     assert "phonebook" in pick.dropped
     listco = snap.companies["listco"]
@@ -204,6 +242,8 @@ def test_main_from_a_local_clone(
     target = tmp_path / "datenanfragen.json"
     monkeypatch.setattr(update.directory, "BUNDLED_PATH", target)
     monkeypatch.setattr(update, "MISFITS", MISFITS)
+    monkeypatch.setattr(update, "MORE_CREDIT_AGENCIES", CHOSEN)
+    monkeypatch.setattr(update, "CHECKED", {})
     assert update.main(["update_datenanfragen.py", "--clone", str(repo), "master"]) == 0
     written = directory.load_bundled(target)
     assert written.ref == sha
@@ -214,3 +254,54 @@ def test_main_from_a_local_clone(
     assert "more-address-brokers: 4 companies" in printed
     assert "left out phonebook: phone book publisher" in printed
     assert "MISFITS entry gone-co matches no candidate any more" in printed
+    assert written.packs["more-credit-agencies"] == ["scoreco"]
+    assert "more-credit-agencies: 1 companies" in printed
+    assert "left out gone-agency: no record in the data any more" in printed
+
+
+FIXES: dict[str, dict[str, Any]] = {
+    "scoreco": {
+        "email": "dsb@scoreco.example",
+        "required-elements": [{"type": "name", "desc": "Name"}],
+        "source": "https://scoreco.example/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "listco": {
+        "email": "datenschutz@listco.example",  # the record has this one now
+        "source": "https://listco.example/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "germanlist": {"source": "https://germanlist.example/datenschutz", "checked": "2026-12-07"},
+    "shop": {"email": "x@shop.example", "source": "https://shop.example", "checked": "2026-12-07"},
+}
+
+
+def test_build_keeps_the_corrections_of_pack_members() -> None:
+    snap, _ = update.build(
+        "master",
+        _get,
+        lambda _sha: RECORDS,
+        misfits=MISFITS,
+        credit_agencies=CHOSEN,
+        checked=FIXES,
+    )
+    assert set(snap.checked) == {"germanlist", "listco", "scoreco"}  # shop is in no pack
+    parsed = directory.parse(snap.to_json())
+    scoreco = directory.brokers(parsed, packs=["more-credit-agencies"])[0]
+    assert scoreco.email == "dsb@scoreco.example"
+    assert parsed.companies["scoreco"]["email"] == "datenschutz@scoreco.example"
+    assert update.checked_lines(snap, FIXES) == [
+        "germanlist: record confirmed (https://germanlist.example/datenschutz, 2026-12-07)",
+        "listco email: Datenanfragen.de has the checked value now; drop it",
+        "scoreco email: datenschutz@scoreco.example -> dsb@scoreco.example"
+        " (https://scoreco.example/datenschutz, 2026-12-07)",
+        "scoreco required-elements: replaced (https://scoreco.example/datenschutz, 2026-12-07)",
+        "CHECKED entry shop belongs to no pack",
+    ]
+
+
+def test_checked_entries_name_their_source() -> None:
+    for slug, fix in update.CHECKED.items():
+        assert fix["source"].startswith("https://"), slug
+        assert fix["checked"], slug
+        assert set(fix) <= {*directory.CHECKED_FIELDS, "source", "checked", "note"}, slug

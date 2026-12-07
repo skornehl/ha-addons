@@ -24,6 +24,7 @@ configuration:
       (Elternteil für ein minderjähriges Kind) oder attorney (mit Vollmacht).
       address_brokers und credit_agencies: welche Pakete gelten (Standard: beide).
       more_address_brokers: 28 weitere Adress- und Kontaktdatenhändler (Standard: aus).
+      more_credit_agencies: 4 weitere Auskunfteien und Forderungsdatenbanken, nur Auskunft (Standard: aus).
   exclude_brokers:
     name: Firmen auslassen
     description: >-

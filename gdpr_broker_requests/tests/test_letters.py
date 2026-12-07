@@ -11,6 +11,7 @@ from broker_requests.directory import (
     PACK_ADDRESS_BROKERS,
     PACK_CREDIT_AGENCIES,
     PACK_MORE_ADDRESS_BROKERS,
+    PACK_MORE_CREDIT_AGENCIES,
     Broker,
     Element,
     Snapshot,
@@ -426,3 +427,73 @@ def test_letters_for_every_more_address_broker(snapshot: Snapshot) -> None:
             assert f"Name: {NAME}" in letter.body, target.slug
             assert "1970" not in letter.body, target.slug  # nobody in the pack asks for it
             assert not re.search(r"[{}\[\]<>]", letter.body), target.slug
+
+
+# more-credit-agencies ---------------------------------------------------------------
+
+
+def test_more_credit_agencies_get_access_only() -> None:
+    scoreco = broker("scoreco", packs=(PACK_MORE_CREDIT_AGENCIES,))
+    assert letters.plan(scoreco) == ("access",)
+    assert letters.plan(scoreco, MORE.packs) == ("access",)
+    assert letters.plan(scoreco, IDENTITY.packs) == ()  # off by default
+    both = broker("bothco", packs=(PACK_MORE_ADDRESS_BROKERS, PACK_MORE_CREDIT_AGENCIES))
+    assert letters.plan(both) == ("access", "objection")  # no erasure at a credit agency
+    data, _ = letters.id_data(scoreco, MORE)
+    assert OLD_ADDRESS not in data  # previous addresses only go to address traders
+
+
+def test_letters_for_every_more_credit_agency(snapshot: Snapshot) -> None:
+    more = directory.brokers(snapshot, packs=[PACK_MORE_CREDIT_AGENCIES])
+    assert len(more) == 4
+    for target in more:
+        assert letters.plan(target, MORE.packs) == ("access",), target.slug
+        letter = letters.request_letter(
+            snapshot.templates,
+            target,
+            MORE,
+            kind="access",
+            reference="2026-ABCDEFGH",
+            today=TODAY,
+        )
+        assert letter.to == target.email
+        assert letter.missing == (), target.slug
+        assert f"Name: {NAME}" in letter.body, target.slug
+        assert f"Adresse: {ADDRESS}" in letter.body, target.slug
+        assert not re.search(r"[{}\[\]<>]", letter.body), target.slug
+
+
+def test_demda_gets_birth_date_and_previous_addresses(snapshot: Snapshot) -> None:
+    demda = next(
+        b
+        for b in directory.brokers(snapshot, packs=[PACK_MORE_CREDIT_AGENCIES])
+        if b.slug == "demda"
+    )
+    data, missing = letters.id_data(demda, MORE)
+    assert data == (
+        f"Name: {NAME}\nGeburtsdatum: 01.01.1970\nAdresse: {ADDRESS}\n"
+        f"Frühere Adressen (letzte fünf Jahre): {OLD_ADDRESS}\n"
+    )
+    assert missing == ()
+    data, missing = letters.id_data(demda, replace(MORE, birth_date=None, previous_addresses=()))
+    assert data == f"Name: {NAME}\nAdresse: {ADDRESS}\n"
+    assert missing == ("Geburtsdatum",)  # the preview says DEMDA may ask back
+
+
+def test_every_company_asking_for_an_address_gets_the_current_one(snapshot: Snapshot) -> None:
+    for target in directory.brokers(snapshot, packs=directory.PACKS):
+        if not any(e.type == "address" for e in target.elements):
+            continue
+        data, _ = letters.id_data(target, MORE)
+        assert f": {ADDRESS}\n" in data, target.slug
+
+
+def test_an_optional_only_address_element_is_the_current_address() -> None:
+    target = broker(
+        "billco",
+        packs=(PACK_MORE_CREDIT_AGENCIES,),
+        elements=(Element("name", "Name"), Element("address", "Adresse", optional=True)),
+    )
+    data, missing = letters.id_data(target, MORE)
+    assert data == f"Name: {NAME}\nAdresse: {ADDRESS}\n"
+    assert missing == ()

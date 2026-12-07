@@ -16,7 +16,7 @@ from email.utils import format_datetime, formataddr, make_msgid
 
 from . import template
 from .config import Identity
-from .directory import PACK_CREDIT_AGENCIES, TRADER_PACKS, Broker
+from .directory import ACCESS_PACKS, TRADER_PACKS, Broker
 
 KIND_TEMPLATES = {
     "erasure": "erasure-default",
@@ -79,18 +79,19 @@ def plan(broker: Broker, packs: tuple[str, ...] | None = None) -> tuple[str, ...
     """Requests for one broker (for a person who wants ``packs``; None: all).
 
     Address traders (both address packs) get an erasure request and an
-    objection to direct marketing. Credit agencies get an access request only:
-    valid credit entries cannot be erased. A broker in both kinds of pack gets
-    access and the objection.
+    objection to direct marketing. Credit agencies (both credit packs) get an
+    access request only: valid credit entries cannot be erased. A broker in
+    both kinds of pack gets access and the objection.
     """
     if broker.source == "custom":
         return broker.requests
     member = [p for p in broker.packs if packs is None or p in packs]
     kinds: list[str] = []
-    if PACK_CREDIT_AGENCIES in member:
+    access = any(pack in member for pack in ACCESS_PACKS)
+    if access:
         kinds.append("access")
     if any(pack in member for pack in TRADER_PACKS):
-        if PACK_CREDIT_AGENCIES not in member:
+        if not access:
             kinds.append("erasure")
         kinds.append("objection")
     return tuple(kinds)
@@ -112,7 +113,9 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
     wants that pack (so not to a credit agency that also trades addresses, for
     a person who only asked the credit agencies, nor to a contact-data broker
     that only asks for name and e-mail). The birth date only goes where the
-    record asks for it.
+    record asks for it. The first address element is the current address,
+    also where the record marks it optional; later ones get the previous
+    addresses.
     """
     lines: list[str] = []
     missing: list[str] = []
@@ -121,7 +124,7 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
         desc = element.desc or element.type
         if element.type == "name":
             lines.append(f"{desc}: {identity.name}")
-        elif element.type == "address" and not had_address and not element.optional:
+        elif element.type == "address" and not had_address:
             lines.append(f"{desc}: {identity.address}")
             had_address = True
         elif element.type == "address":
