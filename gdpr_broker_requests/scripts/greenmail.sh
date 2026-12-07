@@ -73,9 +73,10 @@ image_e2e() {
   local dir="$1" image="$2" count=0 failed=0
   curl -fsS -X POST "$API/mail/purge" >/dev/null
   cat >"$dir/options.json" <<'EOF'
-{"mode": "send", "full_name": "Max Mustermann", "email": "max@example.org",
- "address": "Musterstraße 1, 12345 Musterstadt",
- "address_brokers": false, "credit_agencies": false,
+{"mode": "send", "email": "max@example.org",
+ "persons": [{"id": "max", "full_name": "Max Mustermann",
+   "address": "Musterstraße 1, 12345 Musterstadt", "representation": "self",
+   "address_brokers": false, "credit_agencies": false}],
  "custom_brokers": [{"name": "ACME Adress GmbH", "email": "datenschutz@acme.test"}],
  "smtp_host": "localhost", "smtp_port": 3025, "smtp_security": "starttls",
  "smtp_username": "max@example.org", "smtp_password": "secret",

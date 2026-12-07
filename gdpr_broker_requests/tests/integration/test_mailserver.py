@@ -58,11 +58,17 @@ def _purge() -> None:
 def _options(**overrides: object) -> dict[str, object]:
     return {
         "mode": "send",
-        "full_name": "Max Mustermann",
         "email": ME,
-        "address": "Musterstraße 1, 12345 Musterstadt",
-        "address_brokers": False,
-        "credit_agencies": False,
+        "persons": [
+            {
+                "id": "max",
+                "full_name": "Max Mustermann",
+                "address": "Musterstraße 1, 12345 Musterstadt",
+                "representation": "self",
+                "address_brokers": False,
+                "credit_agencies": False,
+            }
+        ],
         "custom_brokers": [{"name": "ACME Adress GmbH", "email": BROKER}],
         "smtp_host": HOST,
         "smtp_port": SMTP,
