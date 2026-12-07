@@ -1,3 +1,3 @@
 """GDPR requests to data brokers, sent by e-mail and tracked until they are answered."""
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
