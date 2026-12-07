@@ -5,6 +5,9 @@ Sebastian's own HACS integrations, which live in their own repositories.
 `bambulab_bmcu_watcher` is standalone and licensed AGPL-3.0-or-later (own
 `LICENSE` in its folder, Python tests in `bambulab_bmcu_watcher/tests`); the
 rest of the repository is MIT.
+`gdpr_broker_requests` is standalone as well (MIT, Python tests in
+`gdpr_broker_requests/tests`); tests and fixtures there use placeholder
+personal data only.
 
 ## Conventions
 

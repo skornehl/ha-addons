@@ -18,6 +18,7 @@ jobs:
           - dls_mein_essen_bridge
           - kleinanzeigen_bridge
           - bambulab_bmcu_watcher
+          - gdpr_broker_requests
     steps:
       - uses: actions/checkout@v4
       - name: Lint ${{ matrix.addon }}
@@ -78,6 +79,66 @@ jobs:
           timeout 15 docker run --rm -v "$RUNNER_TEMP/data:/data" bmcu-watcher:ci > run.log 2>&1 || true
           cat run.log
           grep -q "config ok" run.log
+
+  gdpr-requests-checks:
+    name: GDPR Requests lint and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gdpr_broker_requests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: gdpr_broker_requests/requirements-dev.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt yamllint
+      - name: Ruff
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Mypy
+        run: mypy
+      - name: Pytest
+        run: pytest -q
+      - name: yamllint
+        run: yamllint --strict .
+      - name: Hadolint
+        uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: gdpr_broker_requests/Dockerfile
+
+  gdpr-requests-build:
+    name: GDPR Requests image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image like the Supervisor does
+        run: docker build --tag gdpr-requests:ci gdpr_broker_requests
+      - name: Start it in dry-run mode with placeholder data
+        run: |
+          mkdir -p "$RUNNER_TEMP/data"
+          printf '%s' '{"mode":"dry_run","full_name":"Max Mustermann","email":"max@example.org","address":"Musterstraße 1, 12345 Musterstadt","log_level":"info"}' \
+            > "$RUNNER_TEMP/data/options.json"
+          timeout 15 docker run --rm -v "$RUNNER_TEMP/data:/data" gdpr-requests:ci > run.log 2>&1 || true
+          cat run.log
+          grep -q "config ok: mode dry_run" run.log
+      - name: Render the dry-run mails
+        run: |
+          docker run --rm --entrypoint python3 -v "$RUNNER_TEMP/data:/data" gdpr-requests:ci \
+            -m broker_requests preview /data/options.json > preview.txt
+          head -40 preview.txt
+          grep -q "28 mails to 16 brokers" preview.txt
 
   base-image:
     name: Pinned base images still exist
