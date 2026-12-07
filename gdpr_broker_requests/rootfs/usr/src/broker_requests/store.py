@@ -137,8 +137,9 @@ class Store:
         self._db.execute("PRAGMA foreign_keys = ON")
         with self._lock:
             self._db.executescript(_SCHEMA)
-            self._migrate()
-            self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            with self.transaction():
+                self._migrate()
+                self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _migrate(self) -> None:
         have = {row[1] for row in self._db.execute("PRAGMA table_info(requests)")}
@@ -146,15 +147,25 @@ class Store:
             if name not in have:
                 self._db.execute(f"ALTER TABLE requests ADD COLUMN {name} {ddl}")
                 if name == "sent_on":
-                    self._db.execute("UPDATE requests SET sent_on = substr(sent_at, 1, 10)")
+                    self._fill_sent_on()
+
+    def _fill_sent_on(self) -> None:
+        """The local day each request went out (sent_at is UTC)."""
+        rows = self._db.execute("SELECT id, sent_at FROM requests").fetchall()
+        for request_id, sent_at in rows:
+            try:
+                day = datetime.fromisoformat(sent_at).astimezone().date().isoformat()
+            except (TypeError, ValueError):
+                day = str(sent_at)[:10]
+            self._db.execute("UPDATE requests SET sent_on = ? WHERE id = ?", (day, request_id))
 
     def close(self) -> None:
         with self._lock:
             self._db.close()
 
     @contextlib.contextmanager
-    def _transaction(self) -> Iterator[None]:
-        """All or nothing for writes that belong together."""
+    def transaction(self) -> Iterator[None]:
+        """All or nothing for writes that belong together (nested: the outer one counts)."""
         with self._lock:
             if self._db.in_transaction:
                 yield
@@ -162,10 +173,14 @@ class Store:
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 yield
+                self._db.execute("COMMIT")
             except BaseException:
-                self._db.execute("ROLLBACK")
+                # SQLite may have rolled back by itself (disk full, I/O error): keep the
+                # original error rather than "cannot rollback".
+                if self._db.in_transaction:
+                    with contextlib.suppress(sqlite3.Error):
+                        self._db.execute("ROLLBACK")
                 raise
-            self._db.execute("COMMIT")
 
     # requests -------------------------------------------------------------------
 
@@ -187,7 +202,7 @@ class Store:
         pending: bool = False,
     ) -> Request:
         now = sent_at.isoformat(timespec="seconds")
-        with self._transaction():
+        with self.transaction():
             cursor = self._db.execute(
                 "INSERT INTO requests (reference, broker_slug, broker_name, kind, recipient, cycle,"
                 " status, message_id, sent_at, sent_on, deadline, updated_at, pending)"
@@ -225,7 +240,7 @@ class Store:
 
     def delete_request(self, request_id: int) -> None:
         """Remove a request whose mail did not go out after all."""
-        with self._transaction():
+        with self.transaction():
             self._db.execute("DELETE FROM messages WHERE request_id = ?", (request_id,))
             self._db.execute("DELETE FROM requests WHERE id = ?", (request_id,))
 

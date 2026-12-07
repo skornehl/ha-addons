@@ -75,13 +75,31 @@ def test_the_mailbox_is_checked_before_sending() -> None:
     start = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
     loop = Loop(cfg, tracker, object(), lambda: published.append(True), now=start)  # type: ignore[arg-type]
     loop.tick(start)
-    assert tracker.calls == ["deadlines", "inbox", "send"]
+    assert tracker.calls == ["inbox", "deadlines", "send"]  # a reply counts before overdue
     loop.tick(start + timedelta(minutes=1))
     assert tracker.calls[3:] == ["deadlines", "send"]  # the mailbox every 30 minutes
     loop.tick(start + timedelta(minutes=2), checking=True)
-    assert tracker.calls[5:] == ["deadlines", "inbox", "send"]
+    assert tracker.calls[5:] == ["inbox", "deadlines", "send"]
     loop.tick(start + timedelta(minutes=16))
     assert published == [True]
     dry = Loop(config.from_mapping(options(mode="dry_run")), Recorder(), object(), list)  # type: ignore[arg-type]
     dry.tick(start)
     assert dry.tracker.calls == ["deadlines"]  # type: ignore[attr-defined]
+
+
+def test_a_failing_mailbox_check_does_not_stop_the_other_steps() -> None:
+    from datetime import UTC, datetime
+
+    from broker_requests import config
+    from broker_requests.__main__ import Loop
+    from conftest import options
+
+    class Broken(Recorder):
+        def check_inbox(self, _reader: object) -> int:
+            self.calls.append("inbox")
+            raise OSError("IMAP server unreachable")
+
+    tracker = Broken()
+    loop = Loop(config.from_mapping(options()), tracker, object(), list)  # type: ignore[arg-type]
+    loop.tick(datetime(2026, 12, 7, 9, 0, tzinfo=UTC))
+    assert tracker.calls == ["inbox", "deadlines", "send"]

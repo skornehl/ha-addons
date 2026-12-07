@@ -17,6 +17,7 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import FrameType
+from typing import Any
 
 from . import __version__, config, directory, letters
 from .config import Config
@@ -70,7 +71,7 @@ def connection_checks(cfg: Config) -> list[str]:
 
 
 class Loop:
-    """One run every minute: deadlines, the mailbox, then sending."""
+    """One run every minute: the mailbox, deadlines, then sending."""
 
     def __init__(
         self,
@@ -89,25 +90,34 @@ class Loop:
 
     def tick(self, now: datetime, *, checking: bool = False) -> None:
         cfg, tracker = self.cfg, self.tracker
+        interval = timedelta(minutes=cfg.check_interval_minutes)
+        if (
+            self.reader is not None
+            and not cfg.dry_run
+            and (checking or self.last_check is None or now - self.last_check >= interval)
+        ):
+            # Before the deadlines: a reply that came in meanwhile (or while the app
+            # was stopped) counts before a request can turn overdue.
+            self.last_check = now
+            matched = self._step("Mailbox check", tracker.check_inbox, self.reader)
+            _LOGGER.debug("Mailbox checked, %s replies matched", matched)
+        self._step("Deadline check", tracker.check_deadlines)
+        if not cfg.dry_run:  # after the mailbox check: see Tracker.send_due
+            self._step("Sending", tracker.send_due)
+        if now - self.last_publish >= PUBLISH_EVERY:
+            self.last_publish = now
+            self._step("Publishing", self.publish)
+
+    def _step(self, what: str, func: Callable[..., Any], *args: Any) -> Any:
+        """One step of a run; a failure is logged and the other steps still run."""
         try:
-            tracker.check_deadlines()
-            interval = timedelta(minutes=cfg.check_interval_minutes)
-            if (
-                self.reader is not None
-                and not cfg.dry_run
-                and (checking or self.last_check is None or now - self.last_check >= interval)
-            ):
-                self.last_check = now
-                matched = tracker.check_inbox(self.reader)
-                _LOGGER.debug("Mailbox checked, %d replies matched", matched)
-            if not cfg.dry_run:  # after the mailbox check: see Tracker.send_due
-                tracker.send_due()
-            if now - self.last_publish >= PUBLISH_EVERY:
-                self.last_publish = now
-                self.publish()
+            return func(*args)
         except Exception as err:
-            _LOGGER.warning("Run failed (%s); trying again in %d s", cfg.redact(err), TICK_SECONDS)
-            _LOGGER.debug("Run failed: %s", cfg.redact(traceback.format_exc()))
+            _LOGGER.warning(
+                "%s failed (%s); trying again in %d s", what, self.cfg.redact(err), TICK_SECONDS
+            )
+            _LOGGER.debug("%s failed: %s", what, self.cfg.redact(traceback.format_exc()))
+            return None
 
 
 def run(cfg: Config) -> int:

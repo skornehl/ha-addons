@@ -167,7 +167,8 @@ def test_server_wide_refusal_at_rcpt_pauses_sending(snapshot, cfg, clock) -> Non
     rig = Rig(snapshot, cfg, clock)
     rig.sender.fail_for = {str(b.email) for b in rig.tracker.email_brokers()}
     assert rig.tracker.send_due() == 0
-    assert rig.sender.attempts == REFUSED_IN_A_ROW
+    tried = {str(m) for m in rig.sender.tried}
+    assert len(tried) == REFUSED_IN_A_ROW  # different addresses, not requests
     assert rig.tracker._blocked == {}  # nobody blamed
     assert not any(n[0].startswith("refused_") for n in rig.reporter.notifications)
     assert any("in a row" in p for p in rig.tracker.send_problems())
@@ -342,6 +343,67 @@ def test_reply_matched_by_domain_marks_all_open_requests(snapshot, cfg, clock) -
     )
     assert rig.tracker.apply_mail(mail) == 2
     assert {r.status for r in rig.store.all()} == {"reply_received"}
+
+
+def test_a_done_reply_matched_only_by_domain_closes_none_of_several(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    mail = IncomingMail(
+        uid=5,
+        subject="Ihre Werbesperre",
+        sender="service@acme.example",
+        message_id="<y@acme.example>",
+        text="Ihre Daten wurden für Werbung gesperrt.",
+    )
+    assert rig.tracker.apply_mail(mail) == 2
+    requests = rig.store.all()
+    assert {r.status for r in requests} == {"reply_received"}
+    assert all("matched by the sender's domain" in (r.status_note or "") for r in requests)
+    assert "done" not in rig.reporter.kinds()
+
+
+def test_a_done_reply_matched_by_domain_to_one_request_counts(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = Rig(
+        snapshot,
+        cfg,
+        clock,
+        brokers=[broker(requests=("erasure",), source="custom")],
+    )
+    rig.tracker.send_due()
+    mail = IncomingMail(
+        uid=5,
+        subject="Löschung",
+        sender="service@acme.example",
+        message_id="<z@acme.example>",
+        text="Ihre Daten wurden gelöscht.",
+    )
+    assert rig.tracker.apply_mail(mail) == 1
+    assert [r.status for r in rig.store.all()] == ["done"]
+
+
+def test_a_reply_and_its_status_are_stored_together(snapshot, cfg, clock, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import sqlite3
+
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    mail = _reply(erasure.reference, "Bitte senden Sie uns eine Kopie Ihres Ausweises.")
+    real_update = rig.store.update
+    calls = {"n": 0}
+
+    def flaky(*args, **kw):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("disk I/O error")
+        return real_update(*args, **kw)
+
+    monkeypatch.setattr(rig.store, "update", flaky)
+    with pytest.raises(sqlite3.OperationalError):
+        rig.tracker.apply_mail(mail)
+    assert len(rig.store.messages(erasure.id)) == 1  # only our request, the reply rolled back
+    assert rig.tracker.apply_mail(mail) == 1  # read again at the next check
+    request = rig.store.by_reference(erasure.reference)
+    assert request is not None and request.status == "action_needed"
 
 
 def test_reply_received_still_goes_overdue(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
@@ -619,6 +681,28 @@ def test_companies_sharing_a_privacy_mailbox_each_get_their_mail(snapshot, cfg, 
     assert rig.tracker.due() == []
 
 
+def test_a_renamed_broker_with_a_new_kind_is_held(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    # same address under a new slug, now also a credit agency: access was never sent
+    renamed = broker("acme-adress", packs=("address-brokers", "credit-agencies"))
+    assert [b.slug for b in rig.tracker.set_brokers([renamed], hold_new=True)] == ["acme-adress"]
+    assert rig.tracker.due() == []
+    assert [p.kind for p in rig.tracker.held_due()] == ["access"]
+
+
+def test_release_frees_only_what_the_page_showed(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    first = broker("newco", "privacy@newco.example", name="NewCo", packs=("address-brokers",))
+    rig.tracker.set_brokers([*rig.tracker.brokers.values(), first], hold_new=True)
+    shown = {p.broker.slug for p in rig.tracker.held_due()}
+    later = broker("late", "privacy@late.example", name="Late", packs=("address-brokers",))
+    rig.tracker.set_brokers([*rig.tracker.brokers.values(), later], hold_new=True)
+    assert rig.tracker.release(shown) == ["NewCo"]
+    assert rig.tracker.held() == {"late"}
+
+
 def test_a_renamed_broker_is_not_held_and_not_mailed_again(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = _one_broker_rig(snapshot, cfg, clock)
     rig.tracker.send_due()
@@ -692,3 +776,98 @@ def test_store_errors_never_skip_a_reply(snapshot, cfg, clock, monkeypatch) -> N
     assert "store_failed" in [n[0] for n in rig.reporter.notifications]
     outage[0] = False
     assert rig.tracker.check_inbox(reader) == 1  # not lost
+
+
+def _dead_first_rig(snapshot, cfg, clock, dead: int) -> Rig:  # type: ignore[no-untyped-def]
+    """``dead`` address brokers whose addresses are refused, then three good ones."""
+    brokers = [
+        broker(f"dead{i}", f"dsb@dead{i}.example", name=f"Dead {i}", packs=("address-brokers",))
+        for i in range(dead)
+    ] + [
+        broker(f"good{i}", f"dsb@good{i}.example", name=f"Good {i}", packs=("address-brokers",))
+        for i in range(3)
+    ]
+    rig = Rig(snapshot, cfg, clock, brokers=brokers)
+    rig.sender.fail_for = {f"dsb@dead{i}.example" for i in range(dead)}
+    return rig
+
+
+def test_two_dead_addresses_first_do_not_look_like_a_server_failure(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _dead_first_rig(snapshot, cfg, clock, dead=2)
+    assert rig.tracker.send_due() == 6  # 4 refusals, but only 2 addresses
+    assert rig.tracker._server_block is None
+    assert len(rig.tracker._blocked) == 4  # the dead ones are blamed
+
+
+def test_dead_addresses_first_do_not_stop_sending_for_good(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _dead_first_rig(snapshot, cfg, clock, dead=3)
+    assert rig.tracker.send_due() == 0  # 3 addresses refused, nothing went out yet
+    assert rig.tracker._server_block is not None
+    assert rig.tracker._blocked == {}  # nobody blamed yet
+    rig.clock.advance(minutes=5)
+    assert rig.tracker.send_due() == 6  # the others go first now
+    assert rig.tracker._server_block is None
+    blocked = {slug for slug, _ in rig.tracker._blocked}
+    assert blocked == {"dead0", "dead1", "dead2"}
+    assert rig.tracker._suspects == set()
+    rig.clock.advance(minutes=5)
+    assert rig.tracker.send_due() == 0
+    assert rig.tracker._server_block is None  # no endless server pause
+
+
+def test_refusals_after_a_recent_mail_are_the_recipients(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _dead_first_rig(snapshot, cfg, clock, dead=0)
+    assert rig.tracker.send_due() == 6
+    dead = [
+        broker(f"dead{i}", f"dsb@dead{i}.example", name=f"Dead {i}", packs=("address-brokers",))
+        for i in range(3)
+    ]
+    rig.tracker.set_brokers([*rig.tracker.brokers.values(), *dead])
+    rig.sender.fail_for = {f"dsb@dead{i}.example" for i in range(3)}
+    rig.clock.advance(hours=1)
+    assert rig.tracker.send_due() == 0
+    assert rig.tracker._server_block is None  # the server took mail an hour ago
+    assert {slug for slug, _ in rig.tracker._blocked} == {"dead0", "dead1", "dead2"}
+
+
+def test_refusals_before_a_server_failure_are_not_blamed(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _dead_first_rig(snapshot, cfg, clock, dead=1)
+    sender = rig.sender
+    real_send = sender.send
+
+    def then_down(message):  # type: ignore[no-untyped-def]
+        if str(message["To"]).startswith("dsb@good"):
+            sender.down = "SMTPServerDisconnected"
+        return real_send(message)
+
+    sender.send = then_down  # type: ignore[method-assign]
+    assert rig.tracker.send_due() == 0
+    assert rig.tracker._blocked == {}  # dead0 was refused just before: not blamed
+    assert rig.tracker._suspects == {"dsb@dead0.example"}
+    assert not any(n[0].startswith("refused_") for n in rig.reporter.notifications)
+    sender.down = None
+    sender.send = real_send  # type: ignore[method-assign]
+    rig.clock.advance(minutes=5)
+    assert rig.tracker.send_due(limit=1) == 1
+    assert str(sender.sent[-1]["To"]).startswith("dsb@good")  # the unclear one goes last
+
+
+def test_unsent_requests_left_by_the_store_go_later(snapshot, cfg, clock, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import sqlite3
+
+    rig = Rig(snapshot, cfg, clock, brokers=[broker(requests=("erasure",), source="custom")])
+    rig.sender.fail_for = {"datenschutz@acme.example"}
+    rig.sender.temporary = True
+    real_delete = rig.store.delete_request
+
+    def broken(_request_id: int) -> None:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(rig.store, "delete_request", broken)
+    rig.tracker.send_due()
+    assert [r.pending for r in rig.store.all()] == [1]
+    assert rig.tracker.recover_pending() == []  # known to be unsent: no "interrupted" note
+    monkeypatch.setattr(rig.store, "delete_request", real_delete)
+    rig.clock.advance(hours=1)
+    rig.tracker.send_due()
+    assert rig.store.all() == []

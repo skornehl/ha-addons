@@ -13,7 +13,8 @@ import sqlite3
 import threading
 import time
 import traceback
-from collections.abc import Callable, Mapping
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
@@ -36,8 +37,13 @@ META_KNOWN = "mailable_brokers"
 SERVER_BACKOFF = (timedelta(minutes=5), timedelta(hours=6))
 # A recipient the server refused for now (4xx): 30 min, then 1 h, 2 h, ... up to 12 h.
 RECIPIENT_BACKOFF = (timedelta(minutes=30), timedelta(hours=12))
-# This many recipients refused in a row: the server refuses us, not them.
+# This many different addresses refused in a row, and no mail went out recently:
+# the server refuses us, not them.
 REFUSED_IN_A_ROW = 3
+# A mail the server took this recently shows that it works: refusals are real then.
+SERVER_PROVEN = timedelta(hours=24)
+# Skipped replies listed on the status page (also sent as notifications).
+MAX_SKIPPED = 20
 # A mail that fails to apply is read again this often, then skipped (store errors
 # are never skipped: the check stops there and runs again later).
 APPLY_ATTEMPTS = 3
@@ -48,6 +54,10 @@ MAYBE_SENT_NOTE = (
 ERROR_NOTE = (
     "Sending stopped with an unexpected error after the mail was handed over. It may have "
     "gone out and is not sent again; if the company never answers, the admonition follows."
+)
+GUESSED_NOTE = (
+    "A reply without our reference, matched by the sender's domain to several requests. "
+    "It may say one of them is done: read it and set the status by hand."
 )
 INTERRUPTED_NOTE = (
     "The app stopped while sending this mail. It may not have gone out and is not sent "
@@ -150,8 +160,13 @@ class Tracker:
         self._server_block: Blocked | None = None
         self._blocked: dict[tuple[str, str], Blocked] = {}
         self._last_server_failure: tuple[str, str] | None = None
+        # Addresses refused just before a server failure: unclear whose fault, so
+        # they go last next time and are judged after a mail went through.
+        self._suspects: set[str] = set()
+        self._last_accepted: datetime | None = None
+        self._undeleted: set[int] = set()  # unsent requests the store could not delete
         self._apply_failures: dict[int, int] = {}
-        self._skipped: list[str] = []
+        self._skipped: deque[str] = deque(maxlen=MAX_SKIPPED)
 
     # planning ---------------------------------------------------------------------
 
@@ -195,11 +210,14 @@ class Tracker:
         return new
 
     def _renamed(self, broker: Broker) -> bool:
-        """Whether this address already got a request under a slug that is gone."""
+        """Whether this address got every kind of request under a slug that is gone."""
         if not broker.email:
             return False
-        earlier = self.store.latest_to(broker.email)
-        return earlier is not None and earlier.broker_slug not in self.brokers
+        for kind in letters.plan(broker):
+            earlier = self.store.latest_to(broker.email, kind)
+            if earlier is None or earlier.broker_slug in self.brokers:
+                return False
+        return True
 
     def held(self) -> set[str]:
         return {s for s in (self.store.get_meta(META_HELD) or "").split(",") if s}
@@ -207,11 +225,17 @@ class Tracker:
     def _set_held(self, slugs: set[str]) -> None:
         self.store.set_meta(META_HELD, ",".join(sorted(slugs)) or None)
 
-    def release(self) -> list[str]:
-        """Let the held brokers be sent to at the next run. Returns their names."""
+    def release(self, slugs: Iterable[str] | None = None) -> list[str]:
+        """Let held brokers be sent to at the next run. Returns their names.
+
+        ``slugs``: the ones the page showed (one held after the page was loaded
+        stays held); None releases all.
+        """
         with self.lock:
-            names = sorted({p.broker.name for p in self.held_due()})
-            self._set_held(set())
+            held = self.held()
+            chosen = held if slugs is None else held & set(slugs)
+            names = sorted({p.broker.name for p in self.held_due() if p.broker.slug in chosen})
+            self._set_held(held - chosen)
         self._reporter.changed()
         return names
 
@@ -279,8 +303,9 @@ class Tracker:
             # and auto-replies to the first batch are read too.
             return 0
         self._letter_only_notice()
+        self._delete_unsent()
         sent = attempted = 0
-        refused: list[tuple[Planned, NotSent]] = []  # recipients refused in a row
+        refused: list[tuple[Planned, NotSent]] = []  # refused since the last mail that went out
         for planned in self._send_order(self.due())[:limit]:
             now = self._clock()
             if self._server_paused(now):
@@ -298,19 +323,24 @@ class Tracker:
                 self._send(planned)
             except NotSent as err:
                 if err.server:
-                    self._server_failed(err, planned)
+                    self._server_failed(err, planned, unsure=[p for p, _ in refused])
+                    refused = []
                     break
                 refused.append((planned, err))
-                if len(refused) >= REFUSED_IN_A_ROW:
-                    refused = []
+                addresses = {(p.broker.email or "").lower() for p, _ in refused}
+                if len(addresses) >= REFUSED_IN_A_ROW and not self._server_works(now):
                     self._server_failed(
                         NotSent(
-                            f"{REFUSED_IN_A_ROW} recipients in a row refused, last: {err}",
+                            f"{len(addresses)} addresses in a row refused (last: {err}). Either "
+                            "the mail server refuses us or they are outdated; others go first "
+                            "next time",
                             server=True,
                             permanent=False,
                         ),
                         planned,
+                        unsure=[p for p, _ in refused],
                     )
+                    refused = []
                     break
                 continue
             except Exception as err:  # the store or something unexpected: stop for now
@@ -321,12 +351,10 @@ class Tracker:
                     self.cfg.redact(err),
                 )
                 break
-            for item in refused:  # others go through: those were real refusals
+            self._accepted(planned, now)
+            for item in refused:  # this one went through: those were real refusals
                 self._recipient_failed(*item)
             refused = []
-            with self.lock:
-                self._blocked.pop(_key(planned), None)
-            self._server_ok()
             sent += 1
         for item in refused:
             self._recipient_failed(*item)
@@ -335,9 +363,27 @@ class Tracker:
         return sent
 
     def _send_order(self, due: list[Planned]) -> list[Planned]:
-        """The request that last hit a server failure goes last, so it cannot block the rest."""
+        """Requests behind the last server failure go last, so they cannot block the rest."""
         last = self._last_server_failure
-        return sorted(due, key=lambda p: _key(p) == last)
+        return sorted(
+            due,
+            key=lambda p: _key(p) == last or (p.broker.email or "").lower() in self._suspects,
+        )
+
+    def _server_works(self, now: datetime) -> bool:
+        """Whether the server took a mail recently (and failed for us since)."""
+        return (
+            self._server_block is None
+            and self._last_accepted is not None
+            and now - self._last_accepted < SERVER_PROVEN
+        )
+
+    def _accepted(self, planned: Planned, now: datetime) -> None:
+        self._last_accepted = now
+        self._suspects.discard((planned.broker.email or "").lower())
+        with self.lock:
+            self._blocked.pop(_key(planned), None)
+        self._server_ok()
 
     def _server_paused(self, now: datetime) -> bool:
         block = self._server_block
@@ -371,7 +417,11 @@ class Tracker:
         out.extend(self._skipped)
         return out
 
-    def _server_failed(self, err: NotSent, planned: Planned | None = None) -> None:
+    def _server_failed(
+        self, err: NotSent, planned: Planned | None = None, unsure: Iterable[Planned] = ()
+    ) -> None:
+        # Refusals just before it may be the server's fault too: not blamed, tried last.
+        self._suspects |= {(p.broker.email or "").lower() for p in unsure}
         failures = (self._server_block.failures if self._server_block else 0) + 1
         wait = _backoff(failures, SERVER_BACKOFF)
         reason = self.cfg.redact(err)
@@ -396,6 +446,7 @@ class Tracker:
     def _recipient_failed(self, planned: Planned, err: NotSent) -> None:
         key = _key(planned)
         reason = self.cfg.redact(err)
+        self._suspects.discard((planned.broker.email or "").lower())
         with self.lock:
             failures = (self._blocked[key].failures if key in self._blocked else 0) + 1
             retry_at = (
@@ -460,7 +511,7 @@ class Tracker:
         try:
             self._sender.send(message)
         except NotSent:
-            self.store.delete_request(request.id)
+            self._delete_unsent(request.id)
             raise
         except MaybeSent as err:
             self.store.update(request.id, now, pending=0, status_note=MAYBE_SENT_NOTE)
@@ -488,13 +539,28 @@ class Tracker:
         self._reporter.event("sent", _event_data(request))
         return request
 
+    def _delete_unsent(self, request_id: int | None = None) -> None:
+        """Remove requests whose mail did not go out (kept for later if the store fails)."""
+        if request_id is not None:
+            self._undeleted.add(request_id)
+        for rid in sorted(self._undeleted):
+            try:
+                self.store.delete_request(rid)
+            except Exception as err:
+                _LOGGER.warning(
+                    "Could not remove an unsent request (%s); trying again later",
+                    type(err).__name__,
+                )
+                return
+            self._undeleted.discard(rid)
+
     def recover_pending(self) -> list[Request]:
         """At start: requests whose mail was on its way when the app stopped.
 
         They stay as sent (sending them again could deliver them twice) with a
         note, and you get one notification.
         """
-        stuck = self.store.pending()
+        stuck = [r for r in self.store.pending() if r.id not in self._undeleted]
         now = self._clock()
         for request in stuck:
             self.store.update(request.id, now, pending=0, status_note=INTERRUPTED_NOTE)
@@ -793,17 +859,68 @@ class Tracker:
                     self.brokers[slug].domain if slug in self.brokers else None
                 ),
             )
+            # Found only by the sender's domain, for several requests: which one it
+            # answers is a guess, so it closes none of them.
+            guessed = len(requests) > 1 and not self._threaded(mail)
             count = 0
             for request in requests:
                 if mail.message_id and self.store.has_message(request.id, mail.message_id):
                     continue
-                self._apply_reply(request, mail)
+                self._apply_reply(request, mail, guessed=guessed)
                 count += 1
         return count
 
-    def _apply_reply(self, request: Request, mail: IncomingMail) -> None:
+    def _threaded(self, mail: IncomingMail) -> bool:
+        """Whether the mail names a reference or answers one of our mails."""
+        return any(
+            self.store.by_reference(ref) is not None for ref in replies.references_in(mail)
+        ) or bool(self.store.by_message_ids(mail.in_reply_to))
+
+    def _apply_reply(self, request: Request, mail: IncomingMail, *, guessed: bool = False) -> None:
         now = self._clock()
         verdict = replies.classify(mail, request.kind)
+        note = verdict.note
+        if guessed and verdict.status == replies.DONE:
+            verdict = replies.Verdict(replies.REPLY, GUESSED_NOTE)
+            note = GUESSED_NOTE
+        with self.store.transaction():  # the reply and the status together, or neither
+            self._store_reply(request, mail, verdict, now)
+        status = self._reply_status(request, verdict)
+        _LOGGER.info(
+            "Reply from %s to %s (%s): %s",
+            request.broker_name,
+            request.kind,
+            request.reference,
+            note,
+        )
+        data = {**_event_data(request), "status": status, "note": note}
+        self._reporter.event("reply", data)
+        if status == "action_needed" and request.status != "action_needed":
+            self._reporter.event("action_needed", {**data, "reason": "reply"})
+            self._reporter.notify(
+                f"request_{request.reference}",
+                f"GDPR request: {request.broker_name} needs you",
+                f"{request.broker_name} answered the {request.kind} request "
+                f"({request.reference}): {note} Check the mail and the app's page.",
+            )
+        elif status == "done" and request.status != "done":
+            self._reporter.event("done", data)
+
+    @staticmethod
+    def _reply_status(request: Request, verdict: replies.Verdict) -> str:
+        if request.status == "done":
+            return "done"
+        if verdict.status == replies.DONE:
+            return "done"
+        if verdict.status == replies.ACTION:
+            return "action_needed"
+        if request.status == "sent":
+            return "reply_received"
+        return request.status
+
+    def _store_reply(
+        self, request: Request, mail: IncomingMail, verdict: replies.Verdict, now: datetime
+    ) -> None:
         self.store.add_message(
             request.id,
             direction="in",
@@ -815,37 +932,13 @@ class Tracker:
             classification=verdict.status,
         )
         values: dict[str, Any] = {"reply_at": (mail.date or now).isoformat(timespec="seconds")}
-        status = request.status
         if request.status != "done":
-            if verdict.status == replies.DONE:
-                status = "done"
+            status = self._reply_status(request, verdict)
+            if status == "done":
                 values["closed_at"] = now.isoformat(timespec="seconds")
-            elif verdict.status == replies.ACTION:
-                status = "action_needed"
-            elif request.status == "sent":
-                status = "reply_received"
             values["status"] = status
             values["status_note"] = verdict.note
         self.store.update(request.id, now, **values)
-        _LOGGER.info(
-            "Reply from %s to %s (%s): %s",
-            request.broker_name,
-            request.kind,
-            request.reference,
-            verdict.note,
-        )
-        data = {**_event_data(request), "status": status, "note": verdict.note}
-        self._reporter.event("reply", data)
-        if status == "action_needed" and request.status != "action_needed":
-            self._reporter.event("action_needed", {**data, "reason": "reply"})
-            self._reporter.notify(
-                f"request_{request.reference}",
-                f"GDPR request: {request.broker_name} needs you",
-                f"{request.broker_name} answered the {request.kind} request "
-                f"({request.reference}): {verdict.note} Check the mail and the app's page.",
-            )
-        elif status == "done" and request.status != "done":
-            self._reporter.event("done", data)
 
     # manual changes ---------------------------------------------------------------
 

@@ -82,6 +82,7 @@ class FakeSender:
 
     def __init__(self, fail_for: set[str] | None = None) -> None:
         self.sent: list[EmailMessage] = []
+        self.tried: list[str] = []
         self.attempts = 0
         self.fail_for = fail_for or set()
         self.temporary = False
@@ -91,6 +92,7 @@ class FakeSender:
 
     def send(self, message: EmailMessage) -> None:
         self.attempts += 1
+        self.tried.append(str(message["To"]))
         if self.down:
             raise NotSent(self.down, server=True, permanent=False)
         if str(message["To"]) in self.fail_for:

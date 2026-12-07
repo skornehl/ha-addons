@@ -191,6 +191,7 @@ def render_index(app: App, base: str) -> str:
                 "release",
                 "Send these at the next run",
                 confirm=f"Send {len(held)} mails to the new brokers?",
+                slugs=",".join(sorted({p.broker.slug for p in held})),
             )
         )
         parts.append(_due_list(tracker, held))
@@ -376,7 +377,7 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         )
         return ""
     if action == "release":
-        names = tracker.release()
+        names = tracker.release(s for s in form.get("slugs", "").split(",") if s)
         app.add_flash(
             "Released: " + ", ".join(names) + ". They are sent at the next run."
             if names
