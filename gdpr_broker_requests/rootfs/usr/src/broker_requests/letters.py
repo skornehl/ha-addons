@@ -16,7 +16,7 @@ from email.utils import format_datetime, formataddr, make_msgid
 
 from . import template
 from .config import Identity
-from .directory import PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES, Broker
+from .directory import PACK_CREDIT_AGENCIES, TRADER_PACKS, Broker
 
 KIND_TEMPLATES = {
     "erasure": "erasure-default",
@@ -78,9 +78,10 @@ class Letter:
 def plan(broker: Broker, packs: tuple[str, ...] | None = None) -> tuple[str, ...]:
     """Requests for one broker (for a person who wants ``packs``; None: all).
 
-    Address traders get an erasure request and an objection to direct marketing.
-    Credit agencies get an access request only: valid credit entries cannot be
-    erased. A broker in both packs gets access and the objection.
+    Address traders (both address packs) get an erasure request and an
+    objection to direct marketing. Credit agencies get an access request only:
+    valid credit entries cannot be erased. A broker in both kinds of pack gets
+    access and the objection.
     """
     if broker.source == "custom":
         return broker.requests
@@ -88,7 +89,7 @@ def plan(broker: Broker, packs: tuple[str, ...] | None = None) -> tuple[str, ...
     kinds: list[str] = []
     if PACK_CREDIT_AGENCIES in member:
         kinds.append("access")
-    if PACK_ADDRESS_BROKERS in member:
+    if any(pack in member for pack in TRADER_PACKS):
         if PACK_CREDIT_AGENCIES not in member:
             kinds.append("erasure")
         kinds.append("objection")
@@ -107,9 +108,11 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
     """The identification block, limited to what the broker's record asks for.
 
     Previous addresses go to companies whose record asks for them, to custom
-    brokers, and to address traders if the person wants that pack (so not to a
-    credit agency that also trades addresses, for a person who only asked the
-    credit agencies). The birth date only goes where the record asks for it.
+    brokers, and to address traders that ask for the address if the person
+    wants that pack (so not to a credit agency that also trades addresses, for
+    a person who only asked the credit agencies, nor to a contact-data broker
+    that only asks for name and e-mail). The birth date only goes where the
+    record asks for it.
     """
     lines: list[str] = []
     missing: list[str] = []
@@ -134,7 +137,9 @@ def id_data(broker: Broker, identity: Identity) -> tuple[str, tuple[str, ...]]:
             lines.append(f"{desc}: {identity.email}")
         elif not element.optional:
             missing.append(desc)
-    trader = PACK_ADDRESS_BROKERS in broker.packs and PACK_ADDRESS_BROKERS in identity.packs
+    trader = had_address and any(
+        pack in broker.packs and pack in identity.packs for pack in TRADER_PACKS
+    )
     if (trader or broker.source == "custom") and identity.previous_addresses and not had_previous:
         lines.append(f"{PREVIOUS_ADDRESSES_LABEL}: " + "; ".join(identity.previous_addresses))
     return "\n".join(lines) + ("\n" if lines else ""), tuple(missing)

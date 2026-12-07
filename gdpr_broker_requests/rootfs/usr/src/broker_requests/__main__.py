@@ -51,6 +51,18 @@ def build_brokers(snapshot: Snapshot, cfg: Config) -> list[Broker]:
     )
 
 
+def option_warnings(snapshot: Snapshot, cfg: Config) -> list[str]:
+    """Option problems that need the broker list to see: unknown slugs in exclude_brokers."""
+    known = set(snapshot.companies) | {b.slug for b in cfg.custom_brokers}
+    unknown = sorted(cfg.exclude_brokers - known)
+    if not unknown:
+        return []
+    return [
+        f"exclude_brokers: no company with the slug {', '.join(unknown)}. The page lists "
+        "the slugs under Companies."
+    ]
+
+
 def _held_names(held: list[tuple[str, Broker]], cfg: Config) -> str:
     """Held brokers for the update message: each once, with the persons' ids if several."""
     ids: dict[str, list[str]] = {}
@@ -199,14 +211,15 @@ def run(cfg: Config) -> int:
         old = holder["snapshot"]
         holder["snapshot"] = directory.load()
         held = tracker.set_brokers(build_brokers(holder["snapshot"], cfg), hold_new=not cfg.dry_run)
-        changes = directory.email_changes(old, new)
+        # against what is in use: a record gone upstream stays as it was in the image
+        changes = directory.email_changes(old, holder["snapshot"])
         if held:
             changes.append("held until you release them on this page: " + _held_names(held, cfg))
         _LOGGER.info("Broker list updated to %s: %s", new.ref[:10], changes or "no e-mail changes")
         bridge.changed()
         return changes
 
-    warnings = list(cfg.warnings) + connection_checks(cfg)
+    warnings = [*cfg.warnings, *option_warnings(snapshot, cfg), *connection_checks(cfg)]
     app = App(
         tracker=tracker,
         snapshot=lambda: holder["snapshot"],
@@ -234,7 +247,7 @@ def run(cfg: Config) -> int:
         len(due),
         snapshot.ref[:10],
     )
-    for warning in cfg.warnings:
+    for warning in (*cfg.warnings, *option_warnings(snapshot, cfg)):
         _LOGGER.warning("%s", warning)
     if cfg.dry_run:
         _LOGGER.info("Dry run: nothing is sent. Open the app page to read the %d mails.", len(due))
@@ -270,7 +283,7 @@ def preview(
         snapshot.templates,
         local_today=(lambda: today) if today else None,
     )
-    for warning in cfg.warnings:
+    for warning in (*cfg.warnings, *option_warnings(snapshot, cfg)):
         out(f"NOTE: {warning}")
     due = tracker.due()
     out(

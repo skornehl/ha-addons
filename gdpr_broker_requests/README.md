@@ -4,7 +4,8 @@ Sends GDPR requests to German address traders and credit agencies by e-mail,
 for you and for people you write for (children as their guardian, adults with
 a power of attorney), and keeps track of them until they are answered: erasure (Art. 17) and an
 objection to direct marketing (Art. 21(2)) to address traders, an access
-request (Art. 15) to credit agencies. Replies are matched over IMAP by the
+request (Art. 15) to credit agencies. An optional third list adds 28 more
+address and contact data traders. Replies are matched over IMAP by the
 reference in the subject; deadlines, reminders, admonition drafts and a
 re-send cycle are handled for you.
 
@@ -35,11 +36,12 @@ echo '{"mode": "dry_run"}' > /tmp/options.json
 PYTHONPATH=rootfs/usr/src .venv/bin/python -m broker_requests preview /tmp/options.json
 ```
 
-Update the bundled broker snapshot (prints e-mail changes; bump the version
+Update the bundled broker snapshot (prints e-mail changes and which address
+companies it picked or left out for `more-address-brokers`; bump the version
 and add a CHANGELOG entry afterwards):
 
 ```bash
-.venv/bin/python scripts/update_datenanfragen.py [commit or branch]
+.venv/bin/python scripts/update_datenanfragen.py [--clone DIR] [commit or branch]
 ```
 
 The tests in `tests/integration` need a real mail server and are skipped

@@ -23,9 +23,12 @@ configuration:
       optional own address for replies (not read by the app). representation: self,
       guardian (a parent for a minor) or attorney (with a power of attorney).
       address_brokers and credit_agencies: which packs apply (default both).
+      more_address_brokers: 28 more address and contact data traders (default off).
   exclude_brokers:
     name: Skip brokers
-    description: Slugs to leave out, e.g. schufa. The app's page lists the slugs.
+    description: >-
+      Slugs to leave out for everybody, e.g. schufa. The app's page lists the slugs
+      under Companies; there you can also pause a company.
   custom_brokers:
     name: Own brokers
     description: >-
