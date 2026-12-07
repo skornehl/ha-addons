@@ -112,6 +112,18 @@ def test_packs_and_excludes() -> None:
     assert cfg.exclude_brokers == frozenset({"schufa"})
 
 
+def test_more_address_brokers_per_person() -> None:
+    cfg = config.from_mapping(
+        options(persons=[ME, {**ME, "id": "erika", "more_address_brokers": True}])
+    )
+    me, erika = cfg.persons
+    assert me.packs == ("address-brokers", "credit-agencies")  # off by default
+    assert erika.packs == ("address-brokers", "credit-agencies", "more-address-brokers")
+    assert cfg.packs == ("address-brokers", "credit-agencies", "more-address-brokers")
+    with pytest.raises(config.ConfigError, match="more_address_brokers must be true or false"):
+        config.from_mapping(person_options(more_address_brokers="yes"))
+
+
 def test_ssl_ports_default() -> None:
     raw = options(smtp_security="ssl")
     del raw["smtp_port"]

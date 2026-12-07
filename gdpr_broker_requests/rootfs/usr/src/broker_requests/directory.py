@@ -5,6 +5,11 @@ The app ships a pinned snapshot of the records it needs (company packs
 German request templates). "Update broker list" fetches newer records into
 ``/data/datenanfragen.json``; the templates always come from the snapshot in
 the image, so the legal text only changes with an app update.
+
+``more-address-brokers`` is the app's own pack, not one of Datenanfragen.de:
+``scripts/update_datenanfragen.py`` picks it from the records in category
+``addresses`` and leaves out what is no address trader. Which companies
+belong to it always comes from the image; an update refreshes their records.
 """
 
 from __future__ import annotations
@@ -13,11 +18,12 @@ import json
 import logging
 import os
 import urllib.request
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,7 +35,15 @@ PACKS_PATH = "company-packs/de.json"
 
 PACK_ADDRESS_BROKERS = "address-brokers"
 PACK_CREDIT_AGENCIES = "credit-agencies"
-PACKS = (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)
+PACK_MORE_ADDRESS_BROKERS = "more-address-brokers"
+# Packs of the Datenanfragen.de company pack list.
+SOURCE_PACKS = (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)
+# The app's own packs, picked by scripts/update_datenanfragen.py.
+DERIVED_PACKS = (PACK_MORE_ADDRESS_BROKERS,)
+PACKS = SOURCE_PACKS + DERIVED_PACKS
+DEFAULT_PACKS = SOURCE_PACKS
+# Packs whose companies get an erasure request and the marketing objection.
+TRADER_PACKS = (PACK_ADDRESS_BROKERS, PACK_MORE_ADDRESS_BROKERS)
 TEMPLATES = ("erasure-default", "objection-default", "access-default", "admonition", "complaint")
 # Fields of a company record the app keeps; the rest of the record is not needed.
 RECORD_FIELDS = (
@@ -115,6 +129,10 @@ class SnapshotError(ValueError):
     """The snapshot file or the download is unusable."""
 
 
+class NotFound(OSError):
+    """The source has no such file (HTTP 404)."""
+
+
 def parse(raw: Mapping[str, Any]) -> Snapshot:
     try:
         packs = {str(k): [str(s) for s in v] for k, v in dict(raw["packs"]).items()}
@@ -141,7 +159,12 @@ def load_bundled(path: Path = BUNDLED_PATH) -> Snapshot:
 
 
 def load(bundled_path: Path = BUNDLED_PATH, updated_path: Path = UPDATED_PATH) -> Snapshot:
-    """The snapshot in the image, with company records from an update if there is one."""
+    """The snapshot in the image, with company records from an update if there is one.
+
+    The members of the app's own packs come from the image (an update made by
+    an older version does not know them); their records come from the update
+    where it has them.
+    """
     bundled = load_bundled(bundled_path)
     try:
         updated = parse(json.loads(updated_path.read_text(encoding="utf-8")))
@@ -150,14 +173,32 @@ def load(bundled_path: Path = BUNDLED_PATH, updated_path: Path = UPDATED_PATH) -
     except (OSError, ValueError) as err:
         _LOGGER.warning("Ignoring the updated broker list %s: %s", updated_path, err)
         return bundled
+    packs = {k: v for k, v in updated.packs.items() if k not in DERIVED_PACKS}
+    companies = dict(updated.companies)
+    for pack in DERIVED_PACKS:
+        if pack not in bundled.packs:
+            continue
+        packs[pack] = list(bundled.packs[pack])
+        for slug in packs[pack]:
+            companies.setdefault(slug, bundled.companies[slug])
     return Snapshot(
         ref=updated.ref,
         ref_date=updated.ref_date,
         fetched=updated.fetched,
-        packs=updated.packs,
-        companies=updated.companies,
+        packs=packs,
+        companies=companies,
         templates=bundled.templates,
     )
+
+
+def derived_members(path: Path = BUNDLED_PATH) -> dict[str, list[str]]:
+    """Members of the app's own packs in the image (empty if it cannot be read)."""
+    try:
+        bundled = load_bundled(path)
+    except (OSError, ValueError) as err:
+        _LOGGER.warning("Cannot read the bundled broker list %s: %s", path, err)
+        return {}
+    return {p: list(bundled.packs[p]) for p in DERIVED_PACKS if p in bundled.packs}
 
 
 def save_update(snapshot: Snapshot, path: Path = UPDATED_PATH) -> None:
@@ -173,18 +214,35 @@ def http_get(url: str) -> bytes:
     request = urllib.request.Request(  # noqa: S310 - fixed https URLs of GitHub
         url, headers={"User-Agent": "ha-gdpr-broker-requests"}
     )
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
-        return bytes(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
+            return bytes(response.read())
+    except HTTPError as err:
+        if err.code == 404:
+            raise NotFound(f"404 {url}") from err
+        raise
+
+
+def keep_fields(record: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: record[k] for k in RECORD_FIELDS if k in record}
 
 
 def fetch(
     ref: str = "master",
     *,
     with_templates: bool = False,
+    derived: Mapping[str, Sequence[str]] | None = None,
     get: Fetcher = http_get,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> Snapshot:
-    """Download the packs and their company records at ``ref`` (a branch or commit)."""
+    """Download the packs and their company records at ``ref`` (a branch or commit).
+
+    ``derived`` names the members of the app's own packs (default: as in the
+    image). Their records are fetched too; one that is gone upstream is left
+    out of the download, so ``load`` keeps the record from the image.
+    """
+    if derived is None:
+        derived = derived_members()
     try:
         commit = json.loads(get(API_COMMIT_URL.format(ref=ref)))
         sha = str(commit["sha"])
@@ -192,14 +250,28 @@ def fetch(
         all_packs = json.loads(get(RAW_URL.format(ref=sha, path=PACKS_PATH)))
         packs: dict[str, list[str]] = {}
         for pack in all_packs:
-            if pack.get("slug") in PACKS:
+            if pack.get("slug") in SOURCE_PACKS:
                 packs[str(pack["slug"])] = [str(s) for s in pack["companies"]]
-        if set(packs) != set(PACKS):
-            raise SnapshotError(f"company packs {', '.join(PACKS)} not found")
+        if set(packs) != set(SOURCE_PACKS):
+            raise SnapshotError(f"company packs {', '.join(SOURCE_PACKS)} not found")
         companies = {}
         for slug in sorted({s for pack in packs.values() for s in pack}):
             record = json.loads(get(RAW_URL.format(ref=sha, path=f"companies/{slug}.json")))
-            companies[slug] = {k: record[k] for k in RECORD_FIELDS if k in record}
+            companies[slug] = keep_fields(record)
+        for name in DERIVED_PACKS:
+            if name not in derived:
+                continue
+            members = []
+            for slug in derived[name]:
+                if slug not in companies:
+                    url = RAW_URL.format(ref=sha, path=f"companies/{slug}.json")
+                    try:
+                        companies[slug] = keep_fields(json.loads(get(url)))
+                    except NotFound:
+                        _LOGGER.warning("%s is gone from the broker list at %s", slug, sha[:10])
+                        continue
+                members.append(slug)
+            packs[name] = members
         templates = {}
         if with_templates:
             for name in TEMPLATES:
@@ -246,7 +318,7 @@ def _elements(record: Mapping[str, Any]) -> tuple[Element, ...]:
 def brokers(
     snapshot: Snapshot,
     *,
-    packs: Iterable[str] = PACKS,
+    packs: Iterable[str] = DEFAULT_PACKS,
     exclude: Iterable[str] = (),
     custom: Iterable[Broker] = (),
 ) -> list[Broker]:

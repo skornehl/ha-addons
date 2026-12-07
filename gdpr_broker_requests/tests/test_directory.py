@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError
 
 import pytest
 
@@ -12,18 +14,28 @@ from conftest import broker
 
 def test_bundled_snapshot_is_complete(snapshot: Snapshot) -> None:
     assert len(snapshot.ref) == 40
-    assert set(snapshot.packs) == {"address-brokers", "credit-agencies"}
+    assert set(snapshot.packs) == {"address-brokers", "credit-agencies", "more-address-brokers"}
     assert len(snapshot.packs["address-brokers"]) == 13
     assert {"schufa", "infoscore", "crifbuergel"} <= set(snapshot.packs["credit-agencies"])
     assert set(snapshot.templates) == set(directory.TEMPLATES)
-    for slug in snapshot.packs["address-brokers"] + snapshot.packs["credit-agencies"]:
-        assert slug in snapshot.companies
+    for members in snapshot.packs.values():
+        for slug in members:
+            assert slug in snapshot.companies
+
+
+def test_bundled_more_address_brokers(snapshot: Snapshot) -> None:
+    more = snapshot.packs["more-address-brokers"]
+    assert len(more) == len(set(more)) == 28
+    source = set(snapshot.packs["address-brokers"]) | set(snapshot.packs["credit-agencies"])
+    assert not source & set(more)
+    assert all(snapshot.companies[slug].get("email") for slug in more)
+    assert "dastelefonbuch" not in more  # a misfit, see scripts/update_datenanfragen.py
 
 
 def test_brokers_are_unique_and_know_their_packs(snapshot: Snapshot) -> None:
     brokers = directory.brokers(snapshot)
     slugs = [b.slug for b in brokers]
-    assert len(slugs) == len(set(slugs)) == 17
+    assert len(slugs) == len(set(slugs)) == 17  # the default leaves more-address-brokers out
     crif = next(b for b in brokers if b.slug == "crifbuergel")
     assert crif.packs == ("address-brokers", "credit-agencies")
     assert crif.runs  # CRIF runs several brands
@@ -47,17 +59,32 @@ def test_pack_choice_exclude_and_custom(snapshot: Snapshot) -> None:
     assert "infoscore" in slugs
 
 
+def test_more_address_brokers_on_request(snapshot: Snapshot) -> None:
+    out = directory.brokers(snapshot, packs=directory.PACKS)
+    assert len(out) == 17 + 28
+    panadress = next(b for b in out if b.slug == "panadress")
+    assert panadress.packs == ("more-address-brokers",)
+    assert panadress.by_email
+    only = directory.brokers(snapshot, packs=["more-address-brokers"], exclude=["panadress"])
+    assert len(only) == 27
+    assert {b.packs for b in only} == {("more-address-brokers",)}
+
+
 def test_records_without_elements_ask_for_name_and_address(snapshot: Snapshot) -> None:
     quadress = next(b for b in directory.brokers(snapshot) if b.slug == "quadress")
     assert [e.type for e in quadress.elements] == ["name", "address"]
 
 
-def _raw(**companies: dict[str, object]) -> dict[str, object]:
+def _raw(more: list[str] | None = None, **companies: dict[str, object]) -> dict[str, Any]:
+    traders = [s for s in companies if s not in (more or [])]
+    packs: dict[str, list[str]] = {"address-brokers": traders, "credit-agencies": []}
+    if more is not None:
+        packs["more-address-brokers"] = more
     return {
         "ref": "a" * 40,
         "ref_date": "2026-12-01",
         "fetched": "2026-12-07T10:00:00+00:00",
-        "packs": {"address-brokers": list(companies), "credit-agencies": []},
+        "packs": packs,
         "companies": companies,
         "templates": {},
     }
@@ -68,8 +95,54 @@ def test_update_overlays_companies_but_keeps_templates(tmp_path: Path, snapshot:
     updated.write_text(json.dumps(_raw(acme={"slug": "acme", "name": "ACME", "email": "a@b.de"})))
     loaded = directory.load(directory.BUNDLED_PATH, updated)
     assert loaded.ref == "a" * 40
-    assert list(loaded.companies) == ["acme"]
+    assert loaded.packs["address-brokers"] == ["acme"]
+    assert loaded.companies["acme"]["email"] == "a@b.de"
+    assert "schufa" not in loaded.companies
     assert loaded.templates == snapshot.templates
+
+
+def test_own_pack_members_come_from_the_image(tmp_path: Path) -> None:
+    bundled = tmp_path / "bundled.json"
+    image = _raw(
+        more=["listco", "mailco"],
+        acme={"email": "a@acme.example"},
+        listco={"email": "old@listco.example"},
+        mailco={"email": "dsb@mailco.example"},
+    )
+    image["templates"] = {"erasure-default": "Guten Tag,"}
+    bundled.write_text(json.dumps(image))
+    # An update made by 0.1.0 does not know the pack at all.
+    old_update = tmp_path / "old.json"
+    old_update.write_text(json.dumps(_raw(acme={"email": "new@acme.example"})))
+    loaded = directory.load(bundled, old_update)
+    assert loaded.packs["more-address-brokers"] == ["listco", "mailco"]
+    assert loaded.companies["listco"]["email"] == "old@listco.example"
+    assert loaded.companies["acme"]["email"] == "new@acme.example"
+    # A newer update refreshes the records it has; mailco vanished upstream.
+    update = tmp_path / "new.json"
+    update.write_text(
+        json.dumps(
+            _raw(
+                more=["listco"],
+                acme={"email": "a@acme.example"},
+                listco={"email": "new@listco.example"},
+            )
+        )
+    )
+    loaded = directory.load(bundled, update)
+    assert loaded.packs["more-address-brokers"] == ["listco", "mailco"]
+    assert loaded.companies["listco"]["email"] == "new@listco.example"
+    assert loaded.companies["mailco"]["email"] == "dsb@mailco.example"
+    assert loaded.templates == {"erasure-default": "Guten Tag,"}
+
+
+def test_derived_members(tmp_path: Path) -> None:
+    bundled = tmp_path / "bundled.json"
+    bundled.write_text(json.dumps(_raw(more=["listco"], listco={"email": "a@listco.example"})))
+    assert directory.derived_members(bundled) == {"more-address-brokers": ["listco"]}
+    bundled.write_text(json.dumps(_raw(acme={"email": "a@acme.example"})))
+    assert directory.derived_members(bundled) == {}
+    assert directory.derived_members(tmp_path / "missing.json") == {}
 
 
 def test_broken_update_falls_back_to_bundle(tmp_path: Path, snapshot: Snapshot) -> None:
@@ -84,6 +157,74 @@ def test_save_update_drops_templates(tmp_path: Path, snapshot: Snapshot) -> None
     data = json.loads(target.read_text())
     assert data["templates"] == {}
     assert data["license"] == "CC0-1.0"
+
+
+def _getter(files: dict[str, Any], requested: list[str] | None = None) -> directory.Fetcher:
+    def get(url: str) -> bytes:
+        if requested is not None:
+            requested.append(url)
+        if url.endswith(".txt"):
+            return b"Guten Tag,"
+        for key, value in files.items():
+            if url.endswith(key):
+                if isinstance(value, Exception):
+                    raise value
+                return json.dumps(value).encode()
+        raise directory.NotFound(f"404 {url}")
+
+    return get
+
+
+SOURCE_FILES: dict[str, Any] = {
+    "commits/master": {"sha": "b" * 40, "commit": {"committer": {"date": "2026-12-01"}}},
+    "company-packs/de.json": [
+        {"slug": "address-brokers", "companies": ["acme"]},
+        {"slug": "credit-agencies", "companies": ["acme"]},
+    ],
+    "companies/acme.json": {"slug": "acme", "name": "ACME", "email": "a@acme.de"},
+}
+
+
+def test_fetch_refreshes_own_pack_records() -> None:
+    files = {
+        **SOURCE_FILES,
+        "companies/listco.json": {"slug": "listco", "name": "ListCo", "email": "d@listco.de"},
+    }
+    derived = {"more-address-brokers": ["acme", "listco", "gone"]}
+    snap = directory.fetch(derived=derived, get=_getter(files))
+    assert snap.packs["more-address-brokers"] == ["acme", "listco"]  # gone: 404 upstream
+    assert snap.companies["listco"]["email"] == "d@listco.de"
+    assert "gone" not in snap.companies
+    directory.parse(snap.to_json())  # consistent
+
+
+def test_fetch_fails_on_other_errors_for_own_pack_records() -> None:
+    files = {**SOURCE_FILES, "companies/listco.json": OSError("connection reset")}
+    with pytest.raises(directory.SnapshotError):
+        directory.fetch(derived={"more-address-brokers": ["listco"]}, get=_getter(files))
+
+
+def test_fetch_takes_own_pack_members_from_the_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(directory, "derived_members", lambda: {"more-address-brokers": ["x"]})
+    snap = directory.fetch(get=_getter({**SOURCE_FILES, "companies/x.json": {"slug": "x"}}))
+    assert snap.packs["more-address-brokers"] == ["x"]
+
+
+def test_http_get_turns_404_into_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    def urlopen(request: object, timeout: float) -> object:
+        raise HTTPError("https://example.org/x", 404, "Not Found", None, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(directory.urllib.request, "urlopen", urlopen)
+    with pytest.raises(directory.NotFound):
+        directory.http_get("https://example.org/x")
+
+    def broken(request: object, timeout: float) -> object:
+        raise HTTPError("https://example.org/x", 500, "Server Error", None, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(directory.urllib.request, "urlopen", broken)
+    with pytest.raises(HTTPError) as err:
+        directory.http_get("https://example.org/x")
+    assert not isinstance(err.value, directory.NotFound)
 
 
 def test_fetch_reads_packs_records_and_templates() -> None:
@@ -108,7 +249,7 @@ def test_fetch_reads_packs_records_and_templates() -> None:
                 return json.dumps(value).encode()
         raise OSError(f"404 {url}")
 
-    snap = directory.fetch(with_templates=True, get=get)
+    snap = directory.fetch(with_templates=True, derived={}, get=get)
     assert snap.ref == "b" * 40
     assert snap.packs == {"address-brokers": ["acme"], "credit-agencies": ["acme", "bonitas"]}
     assert snap.companies["acme"] == {"slug": "acme", "name": "ACME", "email": "a@acme.de"}
@@ -121,7 +262,7 @@ def test_fetch_errors_become_snapshot_errors() -> None:
         raise OSError("offline")
 
     with pytest.raises(directory.SnapshotError):
-        directory.fetch(get=get)
+        directory.fetch(derived={}, get=get)
 
 
 def test_email_changes() -> None:

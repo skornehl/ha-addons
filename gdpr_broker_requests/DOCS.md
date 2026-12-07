@@ -13,19 +13,44 @@ not fill in web forms, scan websites for profiles or solve CAPTCHAs.
 ## Which companies get what
 
 The list comes from the open [Datenanfragen.de](https://www.datenanfragen.de)
-database (CC0). The app ships a pinned snapshot and uses two of its company
-packs:
+database (CC0, see [Data source](#data-source)). The app ships a pinned
+snapshot and uses two of its company packs, plus an optional third list of
+its own:
 
 | Pack | Companies (snapshot 2026-11-29) | Requests |
 | --- | --- | --- |
 | Address traders (`address-brokers`) | ABIS, Acxiom, adpublisher, AZ Direct, Capaneo (Schober), CRIF, Deutsche Post Adress, Deutsche Post Direkt, eGENTIC, EURO-PRO, Ikadis Finance (Universum), QUADRESS, Regis24 | Erasure (Art. 17) and objection to direct marketing (Art. 21(2)), as two mails |
 | Credit agencies (`credit-agencies`) | Besurance HIS, CRIF, EURO-PRO, IHD, infoscore, Regis24, SCHUFA | Access (Art. 15) only: valid credit entries cannot be erased |
+| More address brokers (`more-address-brokers`, off by default) | 28 companies, see [below](#more-address-brokers) | Erasure and objection to direct marketing, like the address traders |
 
 A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
 and the objection to direct marketing, but no erasure request. Ikadis
 Finance has no e-mail address in the database; the app lists its postal
-address and does not write to it. With all options on, the first send is
-28 mails to 16 companies.
+address and does not write to it. With both packs on (the default), the
+first send is 28 mails to 16 companies per person; `more_address_brokers`
+adds 56 mails to 28 more companies.
+
+### More address brokers
+
+`more_address_brokers` (per person, off by default) adds the companies of the
+Datenanfragen.de category "addresses" that are relevant for Germany, take
+requests by e-mail and are in neither pack: Add Conti, Adresskontor
+(FirmenListe), AmazingHiring, Apollo.io, Arnold, Demmerer & Partner, B2B
+Monster, b2b-datenbank.de, beDirect, Contactout, Dealfront, Dun & Bradstreet
+Deutschland, E2Ma, Fabian Wolf – Data Services (adressbar), Geno Media Circle,
+Global Group TDA, Growbots, KASPR, Media Information Systems, N.F.O ("Me"
+app), Nexiga, panadress, RB Information Services, RocketReach, Sales.Rocks,
+SAZ Services, useArtemis, WINDATEN and ZoomInfo. That is 56 more mails per
+person.
+
+Many of them trade business contact data (name, work e-mail and phone of
+people in companies) rather than home addresses, so they matter most if you
+are self-employed or appear as a contact person of a company. Left out are
+companies of that category that are no address traders (service providers
+working on their customers' data, a recruiter, a phone book, a debt collector,
+market research, a face search engine, a US people-search site, a defunct
+one) and Lusha, which wants requests in English. The app writes German
+letters only. `scripts/update_datenanfragen.py` lists them with the reasons.
 
 The letters are the German Datenanfragen.de templates `erasure-default`,
 `objection-default` and `access-default`; overdue requests use `admonition`
@@ -35,8 +60,13 @@ and `complaint`.
 
 Each letter only carries what that company's database record asks for:
 
-- name and current address always,
-- previous addresses for address traders (if the person wants that pack) and
+- the name always, and the current address unless the record asks only for
+  name and e-mail (AmazingHiring, Geno Media Circle, KASPR),
+- the e-mail address where the record asks for it: the person's `reply_to`
+  or the shared mailbox. A company that knows the person under another
+  address (e.g. at work) may answer that it has no data,
+- previous addresses for address traders that ask for the address (if the
+  person wants that pack) and
   for companies whose record asks for them (AZ Direct, infoscore, Besurance HIS); SCHUFA only wants them after
   a move in the last 12 months and does not get them,
 - the birth date only where the record asks for it (Regis24, infoscore,
@@ -87,10 +117,27 @@ follows as usual.
 Picking `ssl` for SMTP with port 587 left in the form uses 465 (and the other
 way round; IMAP: 993 and 143). Other ports stay as they are.
 
-Leave a company out with `exclude_brokers` (its slug, e.g. `schufa`; the
-slugs are in the preview). Add companies with `custom_brokers`, each with
-`name`, `email` and optionally `requests` (e.g. `erasure,objection` or
-`access`).
+Leave a company out for everybody with `exclude_brokers` (its slug, e.g.
+`schufa`; the page lists the slugs under **Companies** and warns about a slug
+it does not know). To stop writing to a company for a while, or for one
+person only, pause it instead: see [Pausing a company](#pausing-a-company).
+Add companies with `custom_brokers`, each with `name`, `email` and optionally
+`requests` (e.g. `erasure,objection` or `access`).
+
+### Pausing a company
+
+The **Companies** section of the page lists every company the persons write
+to, with its slug and a **Pause** button. On the overview a pause holds for
+everybody; with a person picked at the top, for that person only. The pause
+is stored in the app's `/data` folder and survives restarts and updates.
+
+A paused company gets nothing new: no first request, no re-send and no
+admonition (the **Send admonition** button is gone while it is paused). The
+mails that wait for it are counted on the page. Requests already sent stay as
+they are: replies are still matched, the deadline still runs and an overdue
+request still gets its admonition draft and reminder. If you are done with
+such a request, set its status by hand. **Resume** sends what is due at the
+next run; a company that was held stays held until you release it.
 
 ## Several persons
 
@@ -129,7 +176,8 @@ persons:
   reply to pick where to add it; the name of whoever writes for others counts
   for all of them. If it finds none or more than one, the reply goes to all.
 - `address_brokers` and `credit_agencies` choose the packs for each person
-  (default: both). `custom_brokers` get requests for every person.
+  (default: both), `more_address_brokers` the optional third list (default:
+  off). `custom_brokers` get requests for every person.
 - All mails go out from the shared mailbox and replies come back to it.
   `reply_to` gives one person a different reply address. The app does not
   read that mailbox, so forward the replies to the shared one or set the
@@ -286,9 +334,10 @@ letter-only companies also create a notification in Home Assistant, and with
 ## Broker list updates
 
 **Update broker list** on the app's page fetches the current company records
-of both packs from GitHub and stores them in `/data`; the page lists changed
-e-mail addresses. The letter templates always come from the app itself, so
-their wording only changes with an app update.
+of the packs from GitHub and stores them in `/data`; the page lists changed
+e-mail addresses. Which companies belong to `more-address-brokers` and the
+letter templates always come from the app itself, so they only change with an
+app update.
 
 In `send` mode, companies that can be mailed now but could not before are
 held: new in a list update or a new app version, from a pack you switched
@@ -313,7 +362,8 @@ privacy mailbox each get their own.
 | `persons` → `reply_to` | the mailbox | Own reply address (not read by the app) |
 | `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
-| `exclude_brokers` | | Slugs to leave out |
+| `persons` → `more_address_brokers` | off | The 28 more address brokers for this person |
+| `exclude_brokers` | | Slugs to leave out for everybody (pausing is on the page) |
 | `custom_brokers` | | Own companies: `name`, `email`, `requests` |
 | `smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` | port 587, `starttls` | Outgoing mail |
 | `from_address` | your e-mail | Sender address, if it differs |
@@ -326,3 +376,11 @@ privacy mailbox each get their own.
 | `ha_mqtt_discovery` | on | Sensors through MQTT |
 | `notify_service` | | Optional push notification service |
 | `log_level` | `info` | Log detail |
+
+## Data source
+
+Company records and letter templates: [Datenanfragen.de](https://www.datenanfragen.de),
+repository [datenanfragen/data](https://github.com/datenanfragen/data), released
+under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The app
+ships snapshot `19bf3b5` of 2026-11-29. The `more-address-brokers` list is the
+app's own selection from that data, not a Datenanfragen.de pack.

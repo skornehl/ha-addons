@@ -35,6 +35,8 @@ META_LETTER_NOTICE = "letter_only_notice"
 # Both hold "person/slug" keys (a company is new for each person on its own).
 META_HELD = "held_brokers"
 META_KNOWN = "mailable_brokers"
+# Paused companies: "slug" (for every person) or "person/slug". Nothing new goes to them.
+META_PAUSED = "paused_brokers"
 # After a failed login or connection, sending pauses 5 min, then 10, 20, ... up to 6 h.
 SERVER_BACKOFF = (timedelta(minutes=5), timedelta(hours=6))
 # A recipient the server refused for now (4xx): 30 min, then 1 h, 2 h, ... up to 12 h.
@@ -272,6 +274,55 @@ class Tracker:
         self._reporter.changed()
         return names
 
+    def paused(self) -> set[str]:
+        """Paused keys: "slug" for every person, "person/slug" for one."""
+        return {k for k in (self.store.get_meta(META_PAUSED) or "").split(",") if k}
+
+    def is_paused(self, person: str, slug: str, paused: set[str] | None = None) -> bool:
+        keys = self.paused() if paused is None else paused
+        return slug in keys or f"{person}/{slug}" in keys
+
+    def request_paused(self, request: Request) -> bool:
+        """Whether the company of a sent request is paused, also under a slug it got since."""
+        slugs = {request.broker_slug}
+        address = (request.recipient or "").lower()
+        if request.broker_slug not in self.brokers and address:
+            slugs |= {b.slug for b in self.brokers.values() if (b.email or "").lower() == address}
+        paused = self.paused()
+        return any(self.is_paused(request.person_id, slug, paused) for slug in slugs)
+
+    def pause(self, slug: str, person: str | None = None) -> str:
+        """Send nothing new to a company (for one person, or for everybody).
+
+        Requests already sent stay as they are: replies are matched and deadlines
+        run, but no new request, re-send or admonition goes out. Returns its name.
+        """
+        broker = self.brokers.get(slug)
+        if broker is None:
+            raise KeyError(f"no company {slug!r} in the broker list")
+        if person is not None and self.cfg.person(person) is None:
+            raise KeyError(f"no person {person!r} in the options")
+        with self.lock:
+            keys = self.paused() | {slug if person is None else f"{person}/{slug}"}
+            self.store.set_meta(META_PAUSED, ",".join(sorted(keys)))
+        _LOGGER.info("Paused %s%s", broker.name, f" for {person}" if person else "")
+        self._reporter.changed()
+        return broker.name
+
+    def resume(self, slug: str, person: str | None = None) -> str:
+        """Undo ``pause``. Without a person it resumes the company for everybody."""
+        with self.lock:
+            keys = self.paused()
+            if person is None:
+                keys = {k for k in keys if k != slug and k.split("/", 1)[-1] != slug}
+            else:
+                keys.discard(f"{person}/{slug}")
+            self.store.set_meta(META_PAUSED, ",".join(sorted(keys)) or None)
+        name = self.brokers[slug].name if slug in self.brokers else slug
+        _LOGGER.info("Resumed %s%s", name, f" for {person}" if person else "")
+        self._reporter.changed()
+        return name
+
     def email_brokers(self) -> list[Broker]:
         return [b for b in self.brokers.values() if b.by_email]
 
@@ -280,13 +331,26 @@ class Tracker:
 
     def due(self) -> list[Planned]:
         """Requests to send now: never sent, or done and older than the re-send cycle."""
-        held = self.held()
-        return [p for p in self._due() if p.hold_key not in held]
+        held, paused = self.held(), self.paused()
+        return [
+            p
+            for p in self._due()
+            if p.hold_key not in held and not self.is_paused(p.person.key, p.broker.slug, paused)
+        ]
 
     def held_due(self) -> list[Planned]:
         """Due requests to held brokers (see sync_brokers)."""
-        held = self.held()
-        return [p for p in self._due() if p.hold_key in held]
+        held, paused = self.held(), self.paused()
+        return [
+            p
+            for p in self._due()
+            if p.hold_key in held and not self.is_paused(p.person.key, p.broker.slug, paused)
+        ]
+
+    def paused_due(self) -> list[Planned]:
+        """Due requests that wait for a paused company."""
+        paused = self.paused()
+        return [p for p in self._due() if self.is_paused(p.person.key, p.broker.slug, paused)]
 
     def _due(self) -> list[Planned]:
         today = self._today()
@@ -348,10 +412,14 @@ class Tracker:
                 block = self._blocked.get(_key(planned))
             if block is not None and (block.retry_at is None or now < block.retry_at):
                 continue
+            if self._withheld(planned):
+                continue
             if attempted:
                 self._sleep(self.cfg.send_pause_seconds)
             if self._stopping():
                 break
+            if self._withheld(planned):  # paused or held on the page during the pause
+                continue
             attempted += 1
             try:
                 self._send(planned)
@@ -395,6 +463,12 @@ class Tracker:
         if sent:
             self._reporter.changed()
         return sent
+
+    def _withheld(self, planned: Planned) -> bool:
+        """Whether a request of the running batch was paused or held since it started."""
+        return planned.hold_key in self.held() or self.is_paused(
+            planned.person.key, planned.broker.slug
+        )
 
     def _send_order(self, due: list[Planned]) -> list[Planned]:
         """Requests behind the last server failure go last, so they cannot block the rest."""
@@ -663,6 +737,8 @@ class Tracker:
             person = self.cfg.person(request.person_id)
             if person is None:
                 raise ValueError(f"person {request.person_id} is no longer in the options")
+            if self.request_paused(request):
+                raise ValueError(f"{request.broker_name} is paused: resume it on the page first")
             letter = self.admonition(request)
             now = self._clock()
             message = letters.to_message(letter, person, self.cfg.smtp.from_address, now)

@@ -16,7 +16,15 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from .directory import PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES, Broker, Element
+from .directory import (
+    DEFAULT_PACKS,
+    PACK_ADDRESS_BROKERS,
+    PACK_CREDIT_AGENCIES,
+    PACK_MORE_ADDRESS_BROKERS,
+    PACKS,
+    Broker,
+    Element,
+)
 
 OPTIONS_PATH = Path("/data/options.json")
 
@@ -27,7 +35,12 @@ SMTP_SECURITY = ("starttls", "ssl", "none")
 IMAP_SECURITY = ("ssl", "starttls")
 # self: the person writes; guardian: a parent for a minor; attorney: with a power of attorney.
 REPRESENTATIONS = ("self", "guardian", "attorney")
-PACKS = (PACK_ADDRESS_BROKERS, PACK_CREDIT_AGENCIES)
+# Per-person pack switches and their default.
+PACK_OPTIONS = (
+    ("address_brokers", PACK_ADDRESS_BROKERS, True),
+    ("credit_agencies", PACK_CREDIT_AGENCIES, True),
+    ("more_address_brokers", PACK_MORE_ADDRESS_BROKERS, False),
+)
 
 _EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
@@ -65,7 +78,7 @@ class Identity:
     representation: str = "self"
     representative: str = ""
     reply_to: str | None = None
-    packs: tuple[str, ...] = PACKS
+    packs: tuple[str, ...] = DEFAULT_PACKS
 
     @property
     def represented(self) -> bool:
@@ -357,11 +370,8 @@ def _person(
         problems.append(f"{label}: representation must be one of {', '.join(REPRESENTATIONS)}")
         representation = "self"
     packs: list[str] = []
-    for option, pack in (
-        ("address_brokers", PACK_ADDRESS_BROKERS),
-        ("credit_agencies", PACK_CREDIT_AGENCIES),
-    ):
-        wanted = item.get(option, True)
+    for option, pack, default in PACK_OPTIONS:
+        wanted = item.get(option, default)
         if not isinstance(wanted, bool):
             problems.append(f"{label}: {option} must be true or false")
         elif wanted:

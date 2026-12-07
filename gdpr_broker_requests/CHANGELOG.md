@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Optional pack "more address brokers" (`more-address-brokers`): 28 more address and contact data traders from the Datenanfragen.de category "addresses" that are relevant for Germany and take requests by e-mail. Switch it on per person with `more_address_brokers` (off by default); they get erasure and objection like the address traders. Switched on in `send` mode, the companies are held until you release them on the page; in `dry_run` the page shows their mails.
+- `scripts/update_datenanfragen.py` picks that pack from the records and leaves out what is no address trader (service providers, a recruiter, a phone book, a debt collector and others; the reasons are in the script), records not checked by a person and companies that want requests in another language.
+- Pause a company on the status page (Companies), for everybody or for one person: nothing new goes to it, neither requests nor re-sends nor admonitions, also when you pause it while a batch is being sent. Requests already sent stay open and are still tracked.
+- Unknown slugs in `exclude_brokers` show a warning on the page.
+- Previous addresses go only to address traders whose record asks for the address (not to contact data brokers that ask for name and e-mail).
+
 ## 0.2.0
 
 - Several persons: a `persons` list in the options, each with a short id, name, addresses, birth date, an optional own reply address and the packs that apply. Requests, deadlines, reminders and status run per person and company.

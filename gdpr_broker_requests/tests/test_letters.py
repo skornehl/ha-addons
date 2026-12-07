@@ -10,6 +10,7 @@ from broker_requests.config import Identity
 from broker_requests.directory import (
     PACK_ADDRESS_BROKERS,
     PACK_CREDIT_AGENCIES,
+    PACK_MORE_ADDRESS_BROKERS,
     Broker,
     Element,
     Snapshot,
@@ -372,3 +373,56 @@ def test_custom_brokers_still_get_previous_addresses() -> None:
     for packs in ((PACK_CREDIT_AGENCIES,), ()):
         data, _ = letters.id_data(own, replace(IDENTITY, packs=packs))
         assert f"Frühere Adressen: {OLD_ADDRESS}" in data, packs
+
+
+# more-address-brokers ---------------------------------------------------------------
+
+MORE = replace(IDENTITY, packs=directory.PACKS)
+
+
+def test_more_address_brokers_are_traders_for_who_wants_them() -> None:
+    listco = broker(
+        "listco",
+        packs=(PACK_MORE_ADDRESS_BROKERS,),
+        elements=(Element("name", "Name"), Element("address", "Adresse")),
+    )
+    assert letters.plan(listco) == ("erasure", "objection")
+    assert letters.plan(listco, MORE.packs) == ("erasure", "objection")
+    assert letters.plan(listco, IDENTITY.packs) == ()  # off by default
+    data, missing = letters.id_data(listco, MORE)
+    assert data == f"Name: {NAME}\nAdresse: {ADDRESS}\nFrühere Adressen: {OLD_ADDRESS}\n"
+    assert missing == ()
+    data, _ = letters.id_data(listco, IDENTITY)
+    assert OLD_ADDRESS not in data
+
+
+def test_no_previous_addresses_to_traders_that_ask_for_no_address() -> None:
+    contacts = broker(
+        "contactco",
+        packs=(PACK_MORE_ADDRESS_BROKERS,),
+        elements=(Element("name", "Name"), Element("email", "E-Mail")),
+    )
+    data, missing = letters.id_data(contacts, MORE)
+    assert data == f"Name: {NAME}\nE-Mail: {EMAIL}\n"
+    assert missing == ()
+
+
+def test_letters_for_every_more_address_broker(snapshot: Snapshot) -> None:
+    more = directory.brokers(snapshot, packs=[PACK_MORE_ADDRESS_BROKERS])
+    assert len(more) == 28
+    for target in more:
+        assert letters.plan(target, MORE.packs) == ("erasure", "objection"), target.slug
+        for kind in letters.plan(target, MORE.packs):
+            letter = letters.request_letter(
+                snapshot.templates,
+                target,
+                MORE,
+                kind=kind,
+                reference="2026-ABCDEFGH",
+                today=TODAY,
+            )
+            assert letter.to == target.email
+            assert letter.missing == (), target.slug
+            assert f"Name: {NAME}" in letter.body, target.slug
+            assert "1970" not in letter.body, target.slug  # nobody in the pack asks for it
+            assert not re.search(r"[{}\[\]<>]", letter.body), target.slug

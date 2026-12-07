@@ -23,9 +23,12 @@ configuration:
       optional eigene Antwortadresse (liest die App nicht). representation: self, guardian
       (Elternteil für ein minderjähriges Kind) oder attorney (mit Vollmacht).
       address_brokers und credit_agencies: welche Pakete gelten (Standard: beide).
+      more_address_brokers: 28 weitere Adress- und Kontaktdatenhändler (Standard: aus).
   exclude_brokers:
     name: Firmen auslassen
-    description: Kürzel, die nicht angeschrieben werden, z. B. schufa. Die Seite der App zeigt die Kürzel.
+    description: >-
+      Kürzel, die für niemanden angeschrieben werden, z. B. schufa. Die Seite der App
+      zeigt die Kürzel unter Companies; dort lässt sich eine Firma auch pausieren.
   custom_brokers:
     name: Eigene Firmen
     description: >-

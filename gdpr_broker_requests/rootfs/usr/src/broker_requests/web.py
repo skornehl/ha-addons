@@ -21,7 +21,7 @@ from typing import Any
 
 from . import __version__, letters
 from .config import Config
-from .directory import Snapshot
+from .directory import Broker, Snapshot
 from .store import STATUSES, Request
 from .tracker import ADMONITION_DAYS, Planned, Tracker
 
@@ -187,12 +187,20 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
         title = "Mails a send would write" if cfg.dry_run else "Due, sent at the next run"
         parts.append(f"<h2>{_e(title)} ({len(due)})</h2>")
         parts.append(_due_list(tracker, due, many))
+    waiting = [p for p in tracker.paused_due() if mine(p)]
+    if waiting:
+        names = sorted({p.broker.name for p in waiting})
+        parts.append(
+            f"<p class=muted>{len(waiting)} more mails wait for paused companies "
+            f"({_e(', '.join(names))}); see Companies below.</p>"
+        )
     held = [p for p in tracker.held_due() if mine(p)]
     if held:
         parts.append(f"<h2>New, held until you release them ({len(held)})</h2>")
         parts.append(
-            "<p class=muted>These brokers are new: from a broker list update or a new app "
-            "version, they had no e-mail address before, or the person was just added. "
+            "<p class=muted>These brokers are new: from a broker list update, a new app "
+            "version or a pack switched on, they had no e-mail address before, or the person "
+            "was just added. "
             "Nothing goes to them until you have read the mails and release them.</p>"
         )
         parts.append(
@@ -223,6 +231,8 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
                 "and send a scan when asked.</p><details><summary>Vollmacht</summary><pre>"
                 f"{_e(letters.power_of_attorney(someone))}</pre></details></div>"
             )
+
+    parts.append(_company_section(app, base, person))
 
     letter_only = tracker.letter_only()
     if letter_only:
@@ -257,6 +267,83 @@ def _person_filter(cfg: Config, base: str, person: str | None) -> str:
             query = f"?person={urllib.parse.quote(key)}" if key else ""
             out.append(f'<a href="{_e(base)}/{_e(query)}">{_e(label)}</a>')
     return "<p class=persons>Person: " + " · ".join(out) + "</p>"
+
+
+def _company_section(app: App, base: str, person: str | None) -> str:
+    """The companies the persons write to, each with Pause/Resume.
+
+    Without a person filter a pause holds for everybody; with one, for that person.
+    """
+    tracker = app.tracker
+    cfg = tracker.cfg
+    paused = tracker.paused()
+    persons = [p for p in cfg.persons if person in (None, p.key)]
+    rows = []
+    count = 0
+    for broker in sorted(tracker.email_brokers(), key=lambda b: b.name.casefold()):
+        whom = [p for p in persons if letters.plan(broker, p.packs)]
+        if not whom:
+            continue
+        kinds = [k for k in KIND_LABELS if any(k in letters.plan(broker, p.packs) for p in whom)]
+        state, buttons = _pause_state(
+            app, base, broker, person, paused=paused, keys=[p.key for p in whom]
+        )
+        count += state != "Active"
+        who = "" if person is not None or len(cfg.persons) == 1 else ", ".join(p.key for p in whom)
+        rows.append(
+            f"<tr><td>{_e(broker.name)}</td><td><code>{_e(broker.slug)}</code></td>"
+            f"<td>{_e(', '.join(KIND_LABELS[k].split(' (')[0] for k in kinds))}</td>"
+            + (f"<td>{_e(who)}</td>" if person is None and len(cfg.persons) > 1 else "")
+            + f"<td>{_e(state)}</td><td>{buttons}</td></tr>"
+        )
+    if not rows:
+        return ""
+    scope = f" for {_e(person)}" if person is not None else " for everybody"
+    head = (
+        "<tr><th>Company</th><th>Slug</th><th>Requests</th>"
+        + ("<th>Persons</th>" if person is None and len(cfg.persons) > 1 else "")
+        + "<th>State</th><th></th></tr>"
+    )
+    return (
+        f"<h2>Companies ({len(rows)})</h2><details{' open' if count else ''}><summary>"
+        f"{count} paused · Pause stops new mails to a company{scope}</summary>"
+        "<p class=muted>A paused company gets no new request, re-send or admonition. Requests "
+        "already sent stay open: replies are still matched and deadlines still run; set "
+        "their status by hand if you are done with them. <code>exclude_brokers</code> in the "
+        "options takes a company off the list altogether.</p>"
+        f"<table>{head}{''.join(rows)}</table></details>"
+    )
+
+
+def _pause_state(
+    app: App,
+    base: str,
+    broker: Broker,
+    person: str | None,
+    *,
+    paused: set[str],
+    keys: list[str],
+) -> tuple[str, str]:
+    """The pause state of a company in this view and the buttons for it."""
+    stay = {"person": person} if person is not None else {}
+
+    def button(action: str, label: str) -> str:
+        return _action_form(app, base, action, label, slug=broker.slug, **stay)
+
+    if broker.slug in paused:
+        if person is not None:
+            return "Paused for everybody", "<span class=muted>Resume under All</span>"
+        return "Paused", button("resume", "Resume")
+    if person is not None:
+        if f"{person}/{broker.slug}" in paused:
+            return "Paused", button("resume", "Resume")
+        return "Active", button("pause", "Pause")
+    some = [k for k in keys if f"{k}/{broker.slug}" in paused]
+    if some:
+        return "Paused for " + ", ".join(some), button("pause", "Pause") + " " + button(
+            "resume", "Resume"
+        )
+    return "Active", button("pause", "Pause")
 
 
 def _due_list(tracker: Tracker, due: list[Planned], many: bool = False) -> str:
@@ -349,6 +436,13 @@ def render_request(app: App, base: str, reference: str) -> str | None:
             '<div class="card banner">This person is no longer in the app options: no '
             "reminders, admonitions or drafts for this request.</div>"
         )
+    paused = not removed and tracker.request_paused(request)
+    if paused:
+        parts.append(
+            '<div class="card banner">This company is paused: the app sends it nothing new. '
+            "Replies are still matched and the deadline still runs. Resume it on the overview "
+            "page under Companies.</div>"
+        )
     if request.status == "overdue" and request.admonition_text and not removed:
         parts.append("<h2>Admonition</h2><div class=card>")
         if request.admonition_sent_at:
@@ -362,6 +456,8 @@ def render_request(app: App, base: str, reference: str) -> str | None:
             parts.append(_letter_block(tracker.admonition(request), open_=True))
             if tracker.cfg.dry_run:
                 parts.append("<p class=muted>Dry run: the app does not send it.</p>")
+            elif paused:
+                parts.append("<p class=muted>Paused: resume the company to send it.</p>")
             else:
                 parts.append(
                     _action_form(
@@ -429,6 +525,17 @@ def handle_action(app: App, form: dict[str, str]) -> str:
             if names
             else "Nothing was held."
         )
+        return ""
+    if action in ("pause", "resume"):
+        slug = form.get("slug", "")
+        person = form.get("person") or None
+        whom = f" for {person}" if person else ""
+        if action == "pause":
+            name = tracker.pause(slug, person)
+            app.add_flash(f"Paused {name}{whom}: the app sends it nothing new.")
+        else:
+            name = tracker.resume(slug, person)
+            app.add_flash(f"Resumed {name}{whom}.")
         return ""
     if action == "check":
         app.wake()
