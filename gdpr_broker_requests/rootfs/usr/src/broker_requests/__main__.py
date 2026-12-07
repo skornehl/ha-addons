@@ -12,6 +12,7 @@ import signal
 import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -68,6 +69,47 @@ def connection_checks(cfg: Config) -> list[str]:
     return problems
 
 
+class Loop:
+    """One run every minute: deadlines, the mailbox, then sending."""
+
+    def __init__(
+        self,
+        cfg: Config,
+        tracker: Tracker,
+        reader: ImapReader | None,
+        publish: Callable[[], None],
+        now: datetime | None = None,
+    ) -> None:
+        self.cfg = cfg
+        self.tracker = tracker
+        self.reader = reader
+        self.publish = publish
+        self.last_check: datetime | None = None
+        self.last_publish = now or datetime.now(UTC)
+
+    def tick(self, now: datetime, *, checking: bool = False) -> None:
+        cfg, tracker = self.cfg, self.tracker
+        try:
+            tracker.check_deadlines()
+            interval = timedelta(minutes=cfg.check_interval_minutes)
+            if (
+                self.reader is not None
+                and not cfg.dry_run
+                and (checking or self.last_check is None or now - self.last_check >= interval)
+            ):
+                self.last_check = now
+                matched = tracker.check_inbox(self.reader)
+                _LOGGER.debug("Mailbox checked, %d replies matched", matched)
+            if not cfg.dry_run:  # after the mailbox check: see Tracker.send_due
+                tracker.send_due()
+            if now - self.last_publish >= PUBLISH_EVERY:
+                self.last_publish = now
+                self.publish()
+        except Exception as err:
+            _LOGGER.warning("Run failed (%s); trying again in %d s", cfg.redact(err), TICK_SECONDS)
+            _LOGGER.debug("Run failed: %s", cfg.redact(traceback.format_exc()))
+
+
 def run(cfg: Config) -> int:
     store = Store()
     snapshot = directory.load()
@@ -106,6 +148,8 @@ def run(cfg: Config) -> int:
         stopping=stop.is_set,
     )
     tracker_ref.append(tracker)
+    tracker.recover_pending()
+    tracker.sync_brokers(hold_new=not cfg.dry_run)  # a new app version may bring new brokers
 
     mqtt_link: HaMqtt | None = None
     if cfg.ha_mqtt_discovery and supervisor.available:
@@ -162,29 +206,9 @@ def run(cfg: Config) -> int:
     if cfg.dry_run:
         _LOGGER.info("Dry run: nothing is sent. Open the app page to read the %d mails.", len(due))
 
-    last_check: datetime | None = None
-    last_publish = datetime.now(UTC)
+    loop = Loop(cfg, tracker, reader, bridge.publish_states)
     while not stop.is_set():
-        now = datetime.now(UTC)
-        try:
-            tracker.check_deadlines()
-            interval = timedelta(minutes=cfg.check_interval_minutes)
-            if (
-                reader is not None
-                and not cfg.dry_run
-                and (wake.is_set() or last_check is None or now - last_check >= interval)
-            ):
-                last_check = now
-                matched = tracker.check_inbox(reader)
-                _LOGGER.debug("Mailbox checked, %d replies matched", matched)
-            if not cfg.dry_run:  # after the mailbox check: see Tracker.send_due
-                tracker.send_due()
-            if now - last_publish >= PUBLISH_EVERY:
-                last_publish = now
-                bridge.publish_states()
-        except Exception as err:
-            _LOGGER.warning("Run failed (%s); trying again in %d s", cfg.redact(err), TICK_SECONDS)
-            _LOGGER.debug("Run failed", exc_info=True)
+        loop.tick(datetime.now(UTC), checking=wake.is_set())
         wake.clear()
         wake.wait(TICK_SECONDS)
 

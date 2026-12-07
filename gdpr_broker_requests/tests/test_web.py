@@ -176,7 +176,7 @@ def test_held_brokers_and_send_problems_on_the_page(rig: Rig, snapshot: Snapshot
     rig.sender.down = "SMTPAuthenticationError: 535 bad login"
     app = make_app(rig, snapshot)
     page = web.render_index(app, "")
-    assert "New in the broker list, held (2)" in page
+    assert "New, held until you release them (2)" in page
     assert "privacy@newco.example" in page
     assert "Send these at the next run" in page
     web.handle_action(app, {"action": "release"})

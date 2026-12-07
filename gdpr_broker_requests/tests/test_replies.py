@@ -52,6 +52,41 @@ def mail(text: str = "", **kw) -> IncomingMail:  # type: ignore[no-untyped-def]
             "action_needed",
         ),
         ("Wir benötigen Ihre eigenhändige Unterschrift.", "erasure", "action_needed"),
+        (
+            "Bitte wenden Sie sich postalisch an die Datenschutzabteilung.",
+            "erasure",
+            "action_needed",
+        ),
+        (
+            "Wir bitten Sie, uns Ihre Anfrage auf dem Postweg zukommen zu lassen.",
+            "erasure",
+            "action_needed",
+        ),
+        ("Bitte lassen Sie uns den Antrag unterschrieben zukommen.", "erasure", "action_needed"),
+        ("Wir benötigen eine Unterschrift.", "erasure", "action_needed"),
+        ("Der Antrag ist nur mit Unterschrift gültig.", "erasure", "action_needed"),
+        # closing lines do not stop a finished request
+        (
+            "Ihre Daten wurden gelöscht. Bei Rückfragen richten Sie diese bitte schriftlich "
+            "an uns.",
+            "erasure",
+            "done",
+        ),
+        (
+            "Ihr Widerspruch wurde vermerkt. Rückfragen stellen Sie bitte schriftlich.",
+            "objection",
+            "done",
+        ),
+        (
+            "Ihre Daten wurden gelöscht. Bei Fragen wenden Sie sich bitte postalisch an uns.",
+            "erasure",
+            "done",
+        ),
+        (
+            "Auskunftsanfragen beantworten wir aus Datenschutzgründen ausschließlich postalisch.",
+            "access",
+            "reply_received",
+        ),
     ],
 )
 def test_classify(text: str, kind: str, status: str) -> None:
@@ -148,3 +183,14 @@ def test_match_order() -> None:
     assert run(mail(subject="Re: Ihre Anfrage", in_reply_to=("<h@x>",))) == [2]
     assert run(mail(subject="Ihre Anfrage")) == [3]
     assert run(mail(subject="Hallo", sender="news@shop.example")) == []
+
+
+def test_notes_name_what_was_found_not_mail_text() -> None:
+    verdict = replies.classify(
+        mail("Bitte senden Sie Herr Max Mustermann uns postalisch zu."), "erasure"
+    )
+    assert verdict.status == "action_needed"
+    assert verdict.note == "The broker asks for a letter by post."
+    assert "Mustermann" not in verdict.note
+    done = replies.classify(mail("Ihre Daten wurden gelöscht."), "erasure")
+    assert done.note == "Looks done (deleted)."

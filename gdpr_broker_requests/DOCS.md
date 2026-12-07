@@ -63,12 +63,19 @@ sensors only carry company names, request types and references.
    on checks the mailbox every 30 minutes. If the IMAP login fails, nothing is
    sent until it works; the page says so.
 
-If the mail server refuses the login or cannot be reached, the app stops and
-tries again after 5 minutes, then 10, 20 and so on up to every 6 hours, so a
-wrong password does not lock your account. A company address the server
-refuses for good (5xx) is not tried again until a restart or a broker list
-update; you get a notification. The page shows what is paused and why. A mail
-is stored before it goes out, so nothing is sent twice, whatever fails.
+If the mail server refuses the login, refuses your sender address or cannot
+be reached, the app stops and tries again after 5 minutes, then 10, 20 and so
+on up to every 6 hours, so a wrong password does not lock your account. The
+same happens when three companies in a row are refused: then the server
+refuses you, not them. A single company address the server refuses for good
+(5xx) is not tried again until a restart or a broker list update; you get a
+notification. The page shows what is paused and why.
+
+A mail is stored before it goes out, so nothing is sent twice. If the
+connection breaks while the server confirms a mail, or the app stops in the
+middle of sending one, the request stays as sent with a note on its page: it
+most likely went out, and if the company never answers, the admonition
+follows as usual.
 
 Picking `ssl` for SMTP with port 587 left in the form uses 465 (and the other
 way round; IMAP: 993 and 143). Other ports stay as they are.
@@ -101,7 +108,11 @@ original below it:
 | Overdue | No final answer one month after sending |
 
 The guess can be wrong. Read the answers and correct the status on the
-request's page; a note field is there for what you did.
+request's page; a note field is there for what you did. Wording like "please
+write to us by post" only counts as "Needs ID/action" when the answer does
+not also say the request is done. A reply the app cannot process even after
+three tries is skipped; the page and a notification name its sender's domain
+so you can set the status by hand.
 
 ### Deadlines
 
@@ -116,7 +127,8 @@ complaint.
 "Needs ID/action" stops the clock: once you sent what was asked and set the
 status back to "Sent" or "Reply received", a new month starts. The same
 happens when you set an overdue request back (the company asked for the
-extension of Art. 12(3)) or reopen a done one: a new month from that day.
+extension of Art. 12(3)) or reopen a done one: a new month from that day, and
+a new admonition draft if that one passes too.
 
 ### Re-send cycle
 
@@ -154,10 +166,13 @@ of both packs from GitHub and stores them in `/data`; the page lists changed
 e-mail addresses. The letter templates always come from the app itself, so
 their wording only changes with an app update.
 
-In `send` mode, companies that are new in the list are held: the page shows
-their mails, and nothing goes to them until you press **Send these at the
-next run**. A company that only got a new slug but kept its address gets no
-second request.
+In `send` mode, companies that can be mailed now but could not before are
+held: new in a list update or a new app version, from a pack you switched
+on, or with an e-mail address they did not have before. The page shows their
+mails, and nothing goes to them until you press **Send these at the next
+run**. Your own `custom_brokers` are not held. A company that only got a new
+slug but kept its address gets no second request; two companies that share a
+privacy mailbox each get their own.
 
 ## Options
 

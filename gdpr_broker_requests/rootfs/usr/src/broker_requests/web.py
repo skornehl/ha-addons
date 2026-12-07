@@ -14,6 +14,7 @@ import threading
 import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -21,7 +22,7 @@ from typing import Any
 from . import __version__, letters
 from .directory import Snapshot
 from .store import STATUSES, Request
-from .tracker import Planned, Tracker
+from .tracker import ADMONITION_DAYS, Planned, Tracker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -177,10 +178,11 @@ def render_index(app: App, base: str) -> str:
         parts.append(_due_list(tracker, due))
     held = tracker.held_due()
     if held:
-        parts.append(f"<h2>New in the broker list, held ({len(held)})</h2>")
+        parts.append(f"<h2>New, held until you release them ({len(held)})</h2>")
         parts.append(
-            "<p class=muted>These came with a broker list update. Nothing goes to them until "
-            "you have read the mails and release them.</p>"
+            "<p class=muted>These brokers are new: from a broker list update or a new app "
+            "version, or they had no e-mail address before. Nothing goes to them until you "
+            "have read the mails and release them.</p>"
         )
         parts.append(
             _action_form(
@@ -304,8 +306,9 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         parts.append("<h2>Admonition</h2><div class=card>")
         if request.admonition_sent_at:
             deadline = request.admonition_deadline_date
+            sent = deadline - timedelta(days=ADMONITION_DAYS) if deadline else None
             parts.append(
-                f"<p>Sent {_e(request.admonition_sent_at[:10])}; answer due by "
+                f"<p>Sent {_e(sent.strftime('%d.%m.%Y') if sent else '-')}; answer due by "
                 f"{_e(deadline.strftime('%d.%m.%Y') if deadline else '-')}.</p>"
             )
         else:
@@ -335,11 +338,19 @@ def render_request(app: App, base: str, reference: str) -> str | None:
     for mail in tracker.store.messages(request.id):
         who = "Sent" if mail.direction == "out" else f"From {mail.sender or '?'}"
         parts.append(
-            f"<div class=card><details><summary><b>{_e(who)}</b> · {_e(mail.at[:16])} · "
+            f"<div class=card><details><summary><b>{_e(who)}</b> · {_e(_local(mail.at))} · "
             f"{_e(mail.subject or '')} <span class=muted>{_e(mail.classification or '')}"
             f"</span></summary><pre>{_e(mail.body or '')}</pre></details></div>"
         )
     return _page(f"{request.broker_name} · GDPR request", "".join(parts))
+
+
+def _local(stamp: str) -> str:
+    """A stored UTC time as local time (the add-on runs in Home Assistant's time zone)."""
+    try:
+        return f"{datetime.fromisoformat(stamp).astimezone():%d.%m.%Y %H:%M}"
+    except ValueError:
+        return stamp[:16]
 
 
 def handle_action(app: App, form: dict[str, str]) -> str:

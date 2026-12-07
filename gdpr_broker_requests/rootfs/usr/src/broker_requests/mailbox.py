@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import contextlib
 import email
+import email.generator
 import email.policy
 import imaplib
+import io
 import logging
 import re
 import smtplib
@@ -31,6 +33,8 @@ MAX_BODY_BYTES = 5_000_000
 # Bodies up to this size are always read; larger ones only when the headers point to a request.
 SCAN_BODY_BYTES = 512_000
 _MSGID_RE = re.compile(r"<[^<>\s]+>")
+# In-Reply-To plus the newest References; a thread never needs more.
+MAX_REFERENCES = 20
 _TAG_RE = re.compile(r"<[^>]+>")
 _SPACE_RE = re.compile(r"[ \t\r\f\v]+")
 
@@ -73,18 +77,30 @@ class NotSent(Exception):
         self.permanent = permanent
 
 
-def _code(err: BaseException) -> int:
-    if isinstance(err, smtplib.SMTPRecipientsRefused):
-        codes = [code for code, _msg in err.recipients.values()]
-        return min(codes) if codes else 0
-    return int(getattr(err, "smtp_code", 0) or 0)
+class MaybeSent(Exception):
+    """The whole message was handed over, then the connection broke before the
+    server confirmed it. It most likely went out; sending it again could
+    deliver it twice."""
+
+
+# Refusals that concern the sender, the login or the server, not one recipient:
+# "Sender address rejected", Microsoft's SendAsDenied, relaying, rate limits.
+_SERVER_SIDE_RE = re.compile(
+    r"sender|send ?as|not owned|authenticat|log ?in|relay|rate|too many|limit|quota"
+    r"|try again later|temporarily",
+    re.IGNORECASE,
+)
+
+
+def _refused(code: int, text: bytes | str) -> NotSent:
+    """Classify an SMTP refusal at MAIL, RCPT or DATA."""
+    reason = f"{code} {_decode(text)}"
+    server = code == 421 or bool(_SERVER_SIDE_RE.search(reason))
+    return NotSent(reason, server=server, permanent=code >= 500)
 
 
 def _reason(err: BaseException) -> str:
-    if isinstance(err, smtplib.SMTPRecipientsRefused):
-        parts = [f"{code} {_decode(msg)}" for code, msg in err.recipients.values()]
-        return "recipient refused: " + "; ".join(parts)
-    code = _code(err)
+    code = int(getattr(err, "smtp_code", 0) or 0)
     message = getattr(err, "smtp_error", None)
     if code and message is not None:
         return f"{code} {_decode(message)}"
@@ -123,26 +139,73 @@ class SmtpSender:
             client.noop()
 
     def send(self, message: EmailMessage) -> None:
-        """Send one message; raises NotSent when the server did not take it.
+        """Send one message.
 
-        Once the server accepted the message, errors on the way out (QUIT) are
-        ignored: the message went out and must not be sent again.
+        Raises NotSent when the server did not take it (safe to try again) and
+        MaybeSent when the connection broke while the server confirmed it.
+        MAIL, RCPT and DATA run as single steps so the two can be told apart.
+        Errors after the server's confirmation (QUIT) are ignored.
         """
         try:
             client = self._connect()
         except Exception as err:
             raise NotSent(_reason(err), server=True, permanent=False) from err
         try:
-            client.send_message(message, from_addr=self._settings.from_address)
-        except (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError) as err:
-            raise NotSent(_reason(err), server=False, permanent=_code(err) >= 500) from err
-        except Exception as err:
-            raise NotSent(_reason(err), server=True, permanent=False) from err
+            self._transfer(client, message)
         finally:
             with contextlib.suppress(Exception):
                 client.quit()
             with contextlib.suppress(Exception):
                 client.close()
+
+    def _transfer(self, client: smtplib.SMTP, message: EmailMessage) -> None:
+        sender = self._settings.from_address
+        recipients = [a for _name, a in getaddresses([str(v) for v in message.get_all("To", [])])]
+        international = not (sender.isascii() and all(a.isascii() for a in recipients))
+        try:
+            client.ehlo_or_helo_if_needed()
+            options: list[str] = []
+            if international:
+                if not client.has_extn("smtputf8"):
+                    raise NotSent(
+                        "the mail server cannot handle addresses with non-ASCII characters",
+                        server=not sender.isascii(),
+                        permanent=True,
+                    )
+                options = ["SMTPUTF8", "BODY=8BITMIME"]
+            code, text = client.mail(sender, options)
+            if code != 250:
+                raise _refused(code, text)
+            for recipient in recipients:
+                code, text = client.rcpt(recipient)
+                if code not in (250, 251):
+                    raise _refused(code, text)
+            code, text = client.docmd("DATA")
+            if code != 354:
+                raise _refused(code, text)
+            # A connection lost while writing: the server never saw the final dot.
+            client.send(_data(message, international))
+        except NotSent:
+            raise
+        except Exception as err:
+            raise NotSent(_reason(err), server=True, permanent=False) from err
+        try:
+            code, text = client.getreply()
+        except Exception as err:
+            raise MaybeSent(_reason(err)) from err
+        if code != 250:
+            raise _refused(code, text)
+
+
+def _data(message: EmailMessage, international: bool) -> bytes:
+    """The message as DATA wants it: CRLF lines, leading dots doubled, final dot."""
+    buffer = io.BytesIO()
+    policy = email.policy.SMTPUTF8 if international else message.policy
+    email.generator.BytesGenerator(buffer, policy=policy).flatten(message, linesep="\r\n")
+    data = re.sub(rb"(?m)^\.", b"..", buffer.getvalue())
+    if not data.endswith(b"\r\n"):
+        data += b"\r\n"
+    return data + b".\r\n"
 
 
 # Reading --------------------------------------------------------------------------
@@ -184,7 +247,9 @@ def _parse(uid: int, raw: bytes) -> IncomingMail:
     addresses = getaddresses([str(message.get("From", ""))])
     if addresses:
         sender = addresses[0][1].strip().lower()
-    refs = _MSGID_RE.findall(f"{message.get('In-Reply-To', '')} {message.get('References', '')}")
+    replied_to = _MSGID_RE.findall(str(message.get("In-Reply-To", "")))[:1]
+    references = _MSGID_RE.findall(str(message.get("References", "")))[-(MAX_REFERENCES - 1) :]
+    refs = list(dict.fromkeys([*replied_to, *references]))
     date = None
     with contextlib.suppress(TypeError, ValueError, IndexError):
         date = parsedate_to_datetime(str(message.get("Date")))
@@ -353,19 +418,36 @@ class ImapReader:
         self._last_uid = max([since_uid, *uids])
         mails = []
         for uid in uids:
-            size = _fetch_size(client, uid)
-            if size > SCAN_BODY_BYTES:
-                headers = _fetch_part(client, uid, "BODY.PEEK[HEADER]")
-                if headers is None:
-                    continue
-                mail = parse(uid, headers)
-                if not interesting(mail) or size > MAX_BODY_BYTES:
-                    mails.append(mail)
-                    continue
-            raw = _fetch_part(client, uid, "BODY.PEEK[]")
-            if raw is not None:
-                mails.append(parse(uid, raw))
+            try:
+                mail = _read(client, uid, interesting)
+            except (imaplib.IMAP4.abort, OSError):
+                raise  # the connection is gone: the whole check runs again later
+            except Exception as err:  # one bad message must not stop the others
+                _LOGGER.warning("Mail %d could not be read (%s); skipped", uid, _kind(err))
+                continue
+            if mail is not None:
+                mails.append(mail)
         return mails
+
+
+def _read(
+    client: Any, uid: int, interesting: Callable[[IncomingMail], bool]
+) -> IncomingMail | None:
+    size = _fetch_size(client, uid)
+    if size > SCAN_BODY_BYTES:
+        headers = _fetch_part(client, uid, "BODY.PEEK[HEADER]")
+        if headers is None:
+            return None
+        mail = parse(uid, headers)
+        try:
+            wanted = interesting(mail)
+        except Exception as err:
+            _LOGGER.warning("Mail %d: header check failed (%s)", uid, _kind(err))
+            wanted = False
+        if not wanted or size > MAX_BODY_BYTES:
+            return mail
+    raw = _fetch_part(client, uid, "BODY.PEEK[]")
+    return parse(uid, raw) if raw is not None else None
 
 
 def _quote(folder: str) -> str:

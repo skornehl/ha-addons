@@ -44,3 +44,44 @@ def test_preview_respects_packs_and_custom(tmp_path: Path) -> None:
     assert "datenschutz@acxiom.com" not in text
     assert "To: dsb@muster.example" in text
     assert "letter only" not in text
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def check_deadlines(self) -> None:
+        self.calls.append("deadlines")
+
+    def check_inbox(self, _reader: object) -> int:
+        self.calls.append("inbox")
+        return 0
+
+    def send_due(self) -> int:
+        self.calls.append("send")
+        return 0
+
+
+def test_the_mailbox_is_checked_before_sending() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from broker_requests import config
+    from broker_requests.__main__ import Loop
+    from conftest import options
+
+    cfg = config.from_mapping(options())
+    tracker = Recorder()
+    published: list[bool] = []
+    start = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+    loop = Loop(cfg, tracker, object(), lambda: published.append(True), now=start)  # type: ignore[arg-type]
+    loop.tick(start)
+    assert tracker.calls == ["deadlines", "inbox", "send"]
+    loop.tick(start + timedelta(minutes=1))
+    assert tracker.calls[3:] == ["deadlines", "send"]  # the mailbox every 30 minutes
+    loop.tick(start + timedelta(minutes=2), checking=True)
+    assert tracker.calls[5:] == ["deadlines", "inbox", "send"]
+    loop.tick(start + timedelta(minutes=16))
+    assert published == [True]
+    dry = Loop(config.from_mapping(options(mode="dry_run")), Recorder(), object(), list)  # type: ignore[arg-type]
+    dry.tick(start)
+    assert dry.tracker.calls == ["deadlines"]  # type: ignore[attr-defined]

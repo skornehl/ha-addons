@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, fields
 from datetime import date, datetime
 from pathlib import Path
@@ -12,6 +13,12 @@ from typing import Any
 
 DEFAULT_PATH = Path("/data/requests.sqlite3")
 SCHEMA_VERSION = 1
+MAX_LOOKUP_IDS = 50  # Message-IDs looked up per mail (a hostile header can carry thousands)
+# Columns added after the first schema: added to an existing database on start.
+_ADDED_COLUMNS = {
+    "sent_on": "TEXT NOT NULL DEFAULT ''",
+    "pending": "INTEGER NOT NULL DEFAULT 0",
+}
 
 # sent -> reply_received / action_needed / done; sent or reply_received -> overdue
 STATUSES = ("sent", "reply_received", "action_needed", "overdue", "done")
@@ -41,7 +48,8 @@ CREATE TABLE IF NOT EXISTS requests (
     admonition_deadline TEXT,
     admonition_reminded_at TEXT,
     closed_at TEXT,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    pending INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS requests_broker ON requests (broker_slug, kind, cycle);
 CREATE TABLE IF NOT EXISTS messages (
@@ -84,6 +92,7 @@ class Request:
     admonition_reminded_at: str | None
     closed_at: str | None
     updated_at: str
+    pending: int = 0  # 1 while the mail is on its way to the server
 
     @property
     def sent_date(self) -> date:
@@ -128,11 +137,35 @@ class Store:
         self._db.execute("PRAGMA foreign_keys = ON")
         with self._lock:
             self._db.executescript(_SCHEMA)
+            self._migrate()
             self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _migrate(self) -> None:
+        have = {row[1] for row in self._db.execute("PRAGMA table_info(requests)")}
+        for name, ddl in _ADDED_COLUMNS.items():
+            if name not in have:
+                self._db.execute(f"ALTER TABLE requests ADD COLUMN {name} {ddl}")
+                if name == "sent_on":
+                    self._db.execute("UPDATE requests SET sent_on = substr(sent_at, 1, 10)")
 
     def close(self) -> None:
         with self._lock:
             self._db.close()
+
+    @contextlib.contextmanager
+    def _transaction(self) -> Iterator[None]:
+        """All or nothing for writes that belong together."""
+        with self._lock:
+            if self._db.in_transaction:
+                yield
+                return
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
 
     # requests -------------------------------------------------------------------
 
@@ -151,13 +184,14 @@ class Store:
         deadline: date,
         body: str,
         subject: str,
+        pending: bool = False,
     ) -> Request:
         now = sent_at.isoformat(timespec="seconds")
-        with self._lock:
+        with self._transaction():
             cursor = self._db.execute(
                 "INSERT INTO requests (reference, broker_slug, broker_name, kind, recipient, cycle,"
-                " status, message_id, sent_at, sent_on, deadline, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)",
+                " status, message_id, sent_at, sent_on, deadline, updated_at, pending)"
+                " VALUES (?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?, ?)",
                 (
                     reference,
                     broker_slug,
@@ -170,6 +204,7 @@ class Store:
                     sent_on.isoformat(),
                     deadline.isoformat(),
                     now,
+                    int(pending),
                 ),
             )
             request_id = int(cursor.lastrowid or 0)
@@ -190,7 +225,7 @@ class Store:
 
     def delete_request(self, request_id: int) -> None:
         """Remove a request whose mail did not go out after all."""
-        with self._lock:
+        with self._transaction():
             self._db.execute("DELETE FROM messages WHERE request_id = ?", (request_id,))
             self._db.execute("DELETE FROM requests WHERE id = ?", (request_id,))
 
@@ -201,7 +236,7 @@ class Store:
         return self._one("SELECT * FROM requests WHERE reference = ?", (reference,))
 
     def by_message_ids(self, message_ids: Iterable[str]) -> list[Request]:
-        ids = [m for m in message_ids if m]
+        ids = list(dict.fromkeys(m for m in message_ids if m))[:MAX_LOOKUP_IDS]
         if not ids:
             return []
         marks = ",".join("?" for _ in ids)
@@ -212,17 +247,30 @@ class Store:
             (*ids, *ids),
         )
 
-    def latest(self, broker_slug: str, kind: str, recipient: str | None = None) -> Request | None:
-        """The newest request of this kind to the broker, or to the same address.
-
-        The address catches a broker whose slug changed in a broker list update,
-        so it does not get a second request while the first one is open.
-        """
+    def latest(self, broker_slug: str, kind: str) -> Request | None:
         return self._one(
-            "SELECT * FROM requests WHERE kind = ? AND (broker_slug = ? OR lower(recipient) = ?)"
-            " ORDER BY sent_at DESC, id DESC LIMIT 1",
-            (kind, broker_slug, (recipient or "").lower() or None),
+            "SELECT * FROM requests WHERE broker_slug = ? AND kind = ? ORDER BY cycle DESC, id DESC"
+            " LIMIT 1",
+            (broker_slug, kind),
         )
+
+    def latest_to(self, recipient: str, kind: str | None = None) -> Request | None:
+        """The newest request (of this kind) to this address, whatever the broker."""
+        if kind is None:
+            return self._one(
+                "SELECT * FROM requests WHERE lower(recipient) = ? ORDER BY sent_at DESC, id DESC"
+                " LIMIT 1",
+                (recipient.lower(),),
+            )
+        return self._one(
+            "SELECT * FROM requests WHERE lower(recipient) = ? AND kind = ?"
+            " ORDER BY sent_at DESC, id DESC LIMIT 1",
+            (recipient.lower(), kind),
+        )
+
+    def pending(self) -> list[Request]:
+        """Requests whose mail was on its way when the app stopped."""
+        return self._all("SELECT * FROM requests WHERE pending = 1", ())
 
     def all(self) -> list[Request]:
         return self._all("SELECT * FROM requests ORDER BY broker_name, kind, cycle DESC", ())

@@ -8,5 +8,5 @@
 - Deadline of one month with a reminder, overdue status with an admonition draft, "Send admonition" button, complaint draft, re-send cycle (default 6 months).
 - MQTT sensors (open, overdue, needing action, done, next deadline, mode), events `gdpr_broker_requests_*`, notifications, status page in the sidebar.
 - `dry_run` mode (default) that only shows the mails.
-- Safe sending: each mail is stored before it goes out (never sent twice), sending pauses with growing waits after a failed login, refused addresses are not retried in a loop, and the first mailbox check runs before the first mail so bounces are read. Your address is kept out of the log.
-- New companies from a broker list update are held until you release them on the page.
+- Safe sending: each mail is stored before it goes out and never sent twice, also when the connection breaks while the server confirms it. Sending pauses with growing waits when the server refuses the login or your sender address, refused company addresses are not retried in a loop, and the first mailbox check runs before the first mail so bounces are read. Your address is kept out of the log.
+- Companies that can be mailed now but could not before (list update, new app version, new e-mail address) are held until you release them on the page.

@@ -170,17 +170,32 @@ def test_append_sent_and_test() -> None:
 
 
 class FakeSmtp:
-    instances: ClassVar[list[FakeSmtp]] = []
+    """smtplib.SMTP as far as SmtpSender uses it. ``fail`` maps a step (connect,
+    login, mail, rcpt, data, write, reply, quit) to an exception or an SMTP
+    answer (code, text)."""
 
-    fail: ClassVar[dict[str, Exception]] = {}
+    instances: ClassVar[list[FakeSmtp]] = []
+    fail: ClassVar[dict[str, Any]] = {}
+    utf8 = False
 
     def __init__(self, host: str, port: int, timeout: float = 0, **kw: Any) -> None:
         self.host, self.port = host, port
         self.calls: list[str] = []
-        self.sent: list[tuple[EmailMessage, str]] = []
+        self.sent: list[tuple[bytes, str, list[str]]] = []
+        self._from = ""
+        self._to: list[str] = []
         FakeSmtp.instances.append(self)
-        if "connect" in self.fail:
-            raise self.fail["connect"]
+        self._raise("connect")
+
+    def _raise(self, step: str) -> None:
+        failure = self.fail.get(step)
+        if isinstance(failure, Exception):
+            raise failure
+
+    def _answer(self, step: str, ok: int) -> tuple[int, bytes]:
+        self._raise(step)
+        failure = self.fail.get(step)
+        return failure if isinstance(failure, tuple) else (ok, b"ok")
 
     def __enter__(self) -> FakeSmtp:
         return self
@@ -193,21 +208,40 @@ class FakeSmtp:
 
     def login(self, user: str, password: str) -> None:
         self.calls.append(f"login {user}")
-        if "login" in self.fail:
-            raise self.fail["login"]
+        self._raise("login")
 
     def noop(self) -> None:
         self.calls.append("noop")
 
-    def send_message(self, message: EmailMessage, from_addr: str) -> None:
-        if "send" in self.fail:
-            raise self.fail["send"]
-        self.sent.append((message, from_addr))
+    def ehlo_or_helo_if_needed(self) -> None:
+        pass
+
+    def has_extn(self, name: str) -> bool:
+        return name == "smtputf8" and self.utf8
+
+    def mail(self, sender: str, options: Any = ()) -> tuple[int, bytes]:
+        self._from = sender
+        return self._answer("mail", 250)
+
+    def rcpt(self, recipient: str) -> tuple[int, bytes]:
+        self._to.append(recipient)
+        return self._answer("rcpt", 250)
+
+    def docmd(self, command: str) -> tuple[int, bytes]:
+        assert command == "DATA"
+        return self._answer("data", 354)
+
+    def send(self, data: bytes) -> None:
+        self._raise("write")
+        assert data.endswith(b"\r\n.\r\n")
+        self.sent.append((data, self._from, self._to))
+
+    def getreply(self) -> tuple[int, bytes]:
+        return self._answer("reply", 250)
 
     def quit(self) -> None:
         self.calls.append("quit")
-        if "quit" in self.fail:
-            raise self.fail["quit"]
+        self._raise("quit")
 
     def close(self) -> None:
         self.calls.append("close")
@@ -220,54 +254,73 @@ def test_smtp_send(monkeypatch: pytest.MonkeyPatch, security: str, expected: boo
     monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
     sender = SmtpSender(Smtp("smtp.example.org", 587, security, "max", "pw", "max@example.org"))
     message = EmailMessage()
+    message["To"] = "datenschutz@acme.example"
+    message["Subject"] = "x"
+    message.set_content(".hidden dot\nline")
     sender.send(message)
     sender.test()
     first, second = FakeSmtp.instances
     assert ("starttls" in first.calls) is expected
     assert "login max" in first.calls
-    assert first.sent == [(message, "max@example.org")]
+    data, envelope_from, envelope_to = first.sent[0]
+    assert envelope_from == "max@example.org" and envelope_to == ["datenschutz@acme.example"]
+    assert b"\r\n..hidden dot\r\n" in data  # leading dots doubled
     assert "noop" in second.calls and second.sent == []
 
 
 SMTP_SETTINGS = Smtp("smtp.example.org", 587, "starttls", "max", "pw", "max@example.org")
 
 
+def _message() -> EmailMessage:
+    message = EmailMessage()
+    message["To"] = "datenschutz@acme.example"
+    message.set_content("Text")
+    return message
+
+
 @pytest.mark.parametrize(
-    ("step", "error", "server", "permanent"),
+    ("step", "failure", "server", "permanent"),
     [
         ("connect", ConnectionRefusedError(111, "Connection refused"), True, False),
         ("login", smtplib.SMTPAuthenticationError(535, b"5.7.8 bad credentials"), True, False),
-        (
-            "send",
-            smtplib.SMTPRecipientsRefused({"a@b.example": (550, b"5.1.1 user unknown")}),
-            False,
-            True,
-        ),
-        (
-            "send",
-            smtplib.SMTPRecipientsRefused({"a@b.example": (450, b"4.2.0 greylisted")}),
-            False,
-            False,
-        ),
-        ("send", smtplib.SMTPDataError(554, b"5.7.1 rejected as spam"), False, True),
-        ("send", smtplib.SMTPSenderRefused(553, b"not owned", "max@example.org"), True, False),
-        ("send", smtplib.SMTPServerDisconnected("Connection unexpectedly closed"), True, False),
+        ("rcpt", (550, b"5.1.1 <a@acme.example>: user unknown"), False, True),
+        ("rcpt", (450, b"4.2.0 greylisted, come back later"), False, False),
+        # Postfix answers a sender mismatch at RCPT: the server refuses us, not them
+        ("rcpt", (553, b"5.7.1 <max@example.org>: Sender address rejected: not owned"), True, True),
+        ("rcpt", (421, b"4.7.0 closing connection"), True, False),
+        ("mail", (553, b"5.7.1 sender rejected"), True, True),
+        ("data", (554, b"5.7.1 rejected as spam"), False, True),
+        ("reply", (554, b"5.2.0 SendAsDeniedException"), True, True),
+        ("reply", (452, b"4.5.3 rate limit exceeded"), True, False),
+        ("rcpt", smtplib.SMTPServerDisconnected("Connection unexpectedly closed"), True, False),
+        # lost while writing: the server never saw the final dot
+        ("write", OSError(104, "Connection reset by peer"), True, False),
     ],
 )
 def test_smtp_errors_say_whether_it_went_out(
     monkeypatch: pytest.MonkeyPatch,
     step: str,
-    error: Exception,
+    failure: Any,
     server: bool,
     permanent: bool,
 ) -> None:
     FakeSmtp.instances = []
-    FakeSmtp.fail = {step: error}
+    FakeSmtp.fail = {step: failure}
     monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
     with pytest.raises(mailbox.NotSent) as caught:
-        SmtpSender(SMTP_SETTINGS).send(EmailMessage())
+        SmtpSender(SMTP_SETTINGS).send(_message())
     assert (caught.value.server, caught.value.permanent) == (server, permanent)
     assert str(caught.value)
+    FakeSmtp.fail = {}
+
+
+def test_a_lost_confirmation_is_maybe_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeSmtp.instances = []
+    FakeSmtp.fail = {"reply": smtplib.SMTPServerDisconnected("Connection unexpectedly closed")}
+    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+    with pytest.raises(mailbox.MaybeSent):
+        SmtpSender(SMTP_SETTINGS).send(_message())
+    assert len(FakeSmtp.instances[0].sent) == 1
     FakeSmtp.fail = {}
 
 
@@ -275,10 +328,24 @@ def test_an_error_on_quit_after_sending_is_ignored(monkeypatch: pytest.MonkeyPat
     FakeSmtp.instances = []
     FakeSmtp.fail = {"quit": smtplib.SMTPResponseException(421, b"closing")}
     monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
-    SmtpSender(SMTP_SETTINGS).send(EmailMessage())  # no exception: it went out
+    SmtpSender(SMTP_SETTINGS).send(_message())  # no exception: it went out
     assert len(FakeSmtp.instances[0].sent) == 1
     assert FakeSmtp.instances[0].calls[-2:] == ["quit", "close"]
     FakeSmtp.fail = {}
+
+
+def test_non_ascii_recipient_without_smtputf8(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeSmtp.instances = []
+    FakeSmtp.fail = {}
+    monkeypatch.setattr(mailbox.smtplib, "SMTP", FakeSmtp)
+    message = _message()
+    message.replace_header("To", "datenschutz@müller.example")
+    with pytest.raises(mailbox.NotSent) as caught:
+        SmtpSender(SMTP_SETTINGS).send(message)
+    assert not caught.value.server and caught.value.permanent  # only this one, not the queue
+    monkeypatch.setattr(FakeSmtp, "utf8", True)
+    SmtpSender(SMTP_SETTINGS).send(message)
+    assert FakeSmtp.instances[-1].sent[0][2] == ["datenschutz@müller.example"]
 
 
 def _nested(depth: int) -> bytes:
@@ -313,3 +380,24 @@ def test_a_bad_mail_does_not_block_the_ones_after_it() -> None:
     assert mails[0].subject == "Hallo"  # the headers survive
     assert mails[-1].text.strip() == "Ihre Daten wurden gelöscht."
     assert reader.last_uid == 4
+
+
+def test_a_huge_references_header_is_capped() -> None:
+    refs = " ".join(f"<r{i}@x>" for i in range(16384))
+    raw = f"From: x@spam.example\r\nIn-Reply-To: <first@x>\r\nReferences: {refs}\r\n\r\nhi\r\n"
+    mail = mailbox.parse(1, raw.encode())
+    assert len(mail.in_reply_to) <= mailbox.MAX_REFERENCES
+    assert mail.in_reply_to[0] == "<first@x>" and "<r16383@x>" in mail.in_reply_to
+
+
+def test_a_failing_header_check_does_not_stop_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mailbox, "SCAN_BODY_BYTES", 100)
+    big = b"From: x@acme.example\r\nSubject: big\r\n\r\n" + b"x" * 500
+    fake = FakeImap({1: big, 2: PLAIN})
+    reader = ImapReader(SETTINGS, factory=lambda _s: fake)
+
+    def broken(_mail: mailbox.IncomingMail) -> bool:
+        raise RuntimeError("too many SQL variables")
+
+    mails = reader.fetch_new(0, "42", interesting=broken)
+    assert [m.uid for m in mails] == [1, 2]

@@ -12,7 +12,7 @@ import pytest
 from broker_requests import config, directory
 from broker_requests.config import Config
 from broker_requests.directory import Broker, Snapshot
-from broker_requests.mailbox import NotSent
+from broker_requests.mailbox import MaybeSent, NotSent
 from broker_requests.store import Store
 from broker_requests.tracker import Tracker
 
@@ -77,7 +77,8 @@ class Clock:
 
 class FakeSender:
     """Records sent mail. ``fail_for``: refused recipients (5xx unless ``temporary``);
-    ``down``: the server cannot be reached; ``error``: raised after the server took it."""
+    ``down``: the server cannot be reached; ``maybe``: the confirmation got lost;
+    ``error``: raised after the server took it."""
 
     def __init__(self, fail_for: set[str] | None = None) -> None:
         self.sent: list[EmailMessage] = []
@@ -85,6 +86,7 @@ class FakeSender:
         self.fail_for = fail_for or set()
         self.temporary = False
         self.down: str | None = None
+        self.maybe = False
         self.error: Exception | None = None
 
     def send(self, message: EmailMessage) -> None:
@@ -95,6 +97,8 @@ class FakeSender:
             code = "450" if self.temporary else "550"
             raise NotSent(f"{code} mailbox unavailable", server=False, permanent=not self.temporary)
         self.sent.append(message)
+        if self.maybe:
+            raise MaybeSent("SMTPServerDisconnected: Connection unexpectedly closed")
         if self.error is not None:
             raise self.error
 
@@ -154,7 +158,8 @@ class Rig:
             sleep=self.slept.append,
             local_today=clock.today,
         )
-        # as after the first mailbox check (sending waits for it)
+        # as at the start of the app, after the first mailbox check
+        self.tracker.sync_brokers(hold_new=False)
         self.store.set_meta("imap_last_uid", "0")
 
 

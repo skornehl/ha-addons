@@ -8,7 +8,7 @@ import pytest
 from broker_requests import config
 from broker_requests.directory import Snapshot
 from broker_requests.mailbox import IncomingMail
-from broker_requests.tracker import APPLY_ATTEMPTS, add_months
+from broker_requests.tracker import APPLY_ATTEMPTS, REFUSED_IN_A_ROW, add_months
 from conftest import ADDRESS, EMAIL, NAME, OLD_ADDRESS, Clock, Rig, broker, options
 
 
@@ -114,19 +114,74 @@ def test_server_failure_stops_the_batch_and_backs_off(snapshot: Snapshot, cfg, c
     assert rig.slept == [20] * 27  # the pause sits between mails
 
 
-def test_a_failure_after_the_server_took_the_mail_never_resends(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+def test_a_lost_confirmation_is_never_sent_again(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.sender.maybe = True
+    assert rig.tracker.send_due() == 2  # most likely out: counted as sent
+    rig.sender.maybe = False
+    for _ in range(3):
+        rig.clock.advance(minutes=10)
+        rig.tracker.send_due()
+    assert len(rig.sender.sent) == 2
+    requests = rig.store.all()
+    assert len(requests) == 2
+    assert all(r.status == "sent" and r.pending == 0 for r in requests)
+    assert all("most likely went out" in (r.status_note or "") for r in requests)
+
+
+def test_an_unexpected_error_after_handing_over_never_resends(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = _one_broker_rig(snapshot, cfg, clock)
     rig.sender.error = RuntimeError("database or disk is full")
     assert rig.tracker.send_due() == 0
-    assert len(rig.sender.sent) == 1  # it went out once ...
-    request = rig.store.all()[0]
-    assert request.status == "sent" and "may not have gone out" in (request.status_note or "")
     rig.sender.error = None
     for _ in range(3):
         rig.clock.advance(minutes=1)
         rig.tracker.send_due()
-    assert len(rig.sender.sent) == 2  # ... and the second request once; no repeats
-    assert len(rig.store.all()) == 2
+    assert len(rig.sender.sent) == 2  # each request once
+    first = next(r for r in rig.store.all() if r.status_note)
+    assert "may have gone out" in (first.status_note or "")
+
+
+def test_an_interrupted_send_is_kept_with_a_note(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+
+    class Killed(BaseException):
+        pass
+
+    def kill(_message):  # type: ignore[no-untyped-def]
+        raise Killed  # the process dies while the mail is on its way
+
+    rig.sender.send = kill  # type: ignore[method-assign]
+    with pytest.raises(Killed):
+        rig.tracker.send_due()
+    assert [r.pending for r in rig.store.all()] == [1]
+    stuck = rig.tracker.recover_pending()  # the next start
+    assert len(stuck) == 1
+    request = rig.store.all()[0]
+    assert request.pending == 0 and "stopped while sending" in (request.status_note or "")
+    assert "interrupted" in [n[0] for n in rig.reporter.notifications]
+    assert [p.kind for p in rig.tracker.due()] == ["objection"]  # not the interrupted one
+
+
+def test_server_wide_refusal_at_rcpt_pauses_sending(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = Rig(snapshot, cfg, clock)
+    rig.sender.fail_for = {str(b.email) for b in rig.tracker.email_brokers()}
+    assert rig.tracker.send_due() == 0
+    assert rig.sender.attempts == REFUSED_IN_A_ROW
+    assert rig.tracker._blocked == {}  # nobody blamed
+    assert not any(n[0].startswith("refused_") for n in rig.reporter.notifications)
+    assert any("in a row" in p for p in rig.tracker.send_problems())
+
+
+def test_the_request_behind_a_server_failure_goes_last(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = Rig(snapshot, cfg, clock)
+    first = rig.tracker.due()[0]
+    rig.sender.down = "SMTPNotSupportedError"
+    rig.tracker.send_due()
+    rig.sender.down = None
+    rig.clock.advance(minutes=5)
+    rig.tracker.send_due(limit=1)
+    assert rig.store.latest(first.broker.slug, first.kind) is None  # another one went first
 
 
 def test_a_store_failure_before_sending_sends_nothing(snapshot, cfg, clock, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -522,6 +577,9 @@ def test_a_mail_that_always_fails_is_skipped(snapshot, cfg, clock, monkeypatch) 
         assert rig.tracker.check_inbox(reader) == 0
     assert rig.tracker.check_inbox(reader) == 1
     assert rig.store.by_reference(reference).status == "done"  # type: ignore[union-attr]
+    # the skipped mail is on the page and in a notification
+    assert any("from acme.example" in p for p in rig.tracker.send_problems())
+    assert "skipped_1" in [n[0] for n in rig.reporter.notifications]
 
 
 def test_nothing_goes_out_before_the_first_mailbox_check(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
@@ -551,3 +609,86 @@ def test_no_mailbox_no_wait(snapshot, clock) -> None:  # type: ignore[no-untyped
     rig = _one_broker_rig(snapshot, config.from_mapping(options(imap_host="")), clock)
     rig.store.set_meta("imap_last_uid", None)
     assert rig.tracker.send_due() == 2
+
+
+def test_companies_sharing_a_privacy_mailbox_each_get_their_mail(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    one = broker("one", "dsb@group.example", name="One GmbH", packs=("address-brokers",))
+    two = broker("two", "dsb@group.example", name="Two GmbH", packs=("address-brokers",))
+    rig = Rig(snapshot, cfg, clock, brokers=[one, two])
+    assert rig.tracker.send_due() == 4
+    assert rig.tracker.due() == []
+
+
+def test_a_renamed_broker_is_not_held_and_not_mailed_again(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    renamed = broker("acme-adress", packs=("address-brokers",))
+    assert rig.tracker.set_brokers([renamed], hold_new=True) == []
+    assert rig.tracker.held() == set()
+    assert rig.tracker.due() == [] and rig.tracker.held_due() == []
+
+
+def test_a_letter_only_broker_that_gets_an_address_is_held(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    letter = broker("ikadis", "", name="Ikadis", packs=("address-brokers",))
+    rig = Rig(snapshot, cfg, clock, brokers=[letter])
+    assert rig.tracker.due() == []
+    mailable = broker(
+        "ikadis", "datenschutz@ikadis.example", name="Ikadis", packs=("address-brokers",)
+    )
+    assert [b.slug for b in rig.tracker.set_brokers([mailable], hold_new=True)] == ["ikadis"]
+    assert rig.tracker.send_due() == 0
+    assert rig.tracker.release() == ["Ikadis"]
+    assert rig.tracker.send_due() == 2
+
+
+def test_new_brokers_from_an_app_update_are_held_at_start(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    newcomer = broker("newco", "privacy@newco.example", name="NewCo", packs=("address-brokers",))
+    own = broker(
+        "mine", "privacy@mine.example", name="Mine", source="custom", requests=("erasure",)
+    )
+    rig.tracker.brokers.update({"newco": newcomer, "mine": own})  # as built at the next start
+    assert [b.slug for b in rig.tracker.sync_brokers(hold_new=True)] == ["newco"]
+    assert {p.broker.slug for p in rig.tracker.due()} == {"acme", "mine"}
+
+
+def test_reopening_an_overdue_request_starts_a_new_round(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    erasure = next(r for r in rig.store.all() if r.kind == "erasure")
+    rig.clock.set_day(date(2027, 1, 8))
+    rig.tracker.check_deadlines()
+    rig.tracker.send_admonition(erasure.reference)
+    reopened = rig.tracker.set_status(erasure.reference, "reply_received", "Extension")
+    assert reopened.admonition_sent_at is None and reopened.admonition_deadline is None
+    rig.clock.set_day(date(2027, 2, 9))
+    rig.tracker.check_deadlines()
+    again = rig.store.by_reference(erasure.reference)
+    assert again is not None and again.status == "overdue" and again.admonition_text
+    assert rig.tracker.send_admonition(erasure.reference).admonition_sent_at  # offered again
+    assert [m.classification for m in rig.store.messages(erasure.id)].count("admonition") == 2
+
+
+def test_store_errors_never_skip_a_reply(snapshot, cfg, clock, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import sqlite3
+
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    reference = rig.store.all()[0].reference
+    reader = FakeReader([])
+    rig.tracker.check_inbox(reader)
+    reader.mails = [_reply(reference, "Bitte Ausweiskopie senden.", uid=1)]
+    real = rig.tracker.apply_mail
+    outage = [True]
+
+    def flaky(mail: IncomingMail) -> int:
+        if outage[0]:
+            raise sqlite3.OperationalError("database or disk is full")
+        return real(mail)
+
+    monkeypatch.setattr(rig.tracker, "apply_mail", flaky)
+    for _ in range(APPLY_ATTEMPTS + 2):
+        assert rig.tracker.check_inbox(reader) == 0
+    assert "store_failed" in [n[0] for n in rig.reporter.notifications]
+    outage[0] = False
+    assert rig.tracker.check_inbox(reader) == 1  # not lost
