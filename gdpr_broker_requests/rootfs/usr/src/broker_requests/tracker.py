@@ -1515,7 +1515,7 @@ class Tracker:
         if request.status != "done":
             self._reporter.event("done", {**self._event_data(request), "status": "done"})
         self._reporter.changed()
-        return new
+        return self._reload(new)
 
     def set_status(self, reference: str, status: str, note: str | None = None) -> Request:
         if status not in STATUSES:
