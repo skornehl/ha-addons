@@ -15,7 +15,7 @@ forms, scan websites for profiles or solve CAPTCHAs.
 
 The list comes from the open [Datenanfragen.de](https://www.datenanfragen.de)
 database (CC0, see [Data source](#data-source)). The app ships a pinned
-snapshot and uses two of its company packs, plus two optional lists of its
+snapshot and uses two of its company packs, plus three optional lists of its
 own:
 
 | Pack | Companies (snapshot 2026-11-29) | Requests |
@@ -24,13 +24,15 @@ own:
 | Credit agencies (`credit-agencies`) | Besurance HIS, CRIF, EURO-PRO, IHD, infoscore, Regis24, SCHUFA | Access (Art. 15) only: valid credit entries cannot be erased |
 | More address brokers (`more-address-brokers`, off by default) | 28 companies, see [below](#more-address-brokers) | Erasure and objection to direct marketing, like the address traders |
 | More credit agencies (`more-credit-agencies`, off by default) | BFS finance, BFS health finance, DEMDA, Intrum Information Services, see [below](#more-credit-agencies) | Access (Art. 15) only, like the credit agencies |
+| Marketing traders (`marketing-traders`, off by default) | 22 lead and marketing data traders, see [below](#marketing-traders) | Erasure (keeping a blocklist entry) and objection to direct marketing |
 
 A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
 and the objection to direct marketing, but no erasure request. Ikadis
 Finance has no e-mail address in the database: the page has its letters to
 print and post (see [Letters by post](#letters-by-post)). With both packs on (the default), the
 first send is 28 mails to 16 companies per person; `more_address_brokers`
-adds 56 mails to 28 more companies, `more_credit_agencies` 4 mails to 4 more.
+adds 56 mails to 28 more companies, `more_credit_agencies` 4 mails to 4 more,
+`marketing_traders` 44 mails to 22 more.
 
 ### More address brokers
 
@@ -79,6 +81,67 @@ and adds the birth date and the previous addresses it asks for. Such corrections
 they are part of the app (`checked` in the bundled snapshot) and an update of
 the broker list does not undo them.
 
+### Marketing traders
+
+`marketing_traders` (per person, off by default) writes to companies that
+keep data of people who are not their customers and pass it on for
+advertising: lead pools from sweepstakes, co-registration ("I agree to
+receive offers from these sponsors") and sponsor newsletters, own mailing
+lists, and two that build consumer databases or identity graphs. Each of
+them was checked on its own website and privacy policy; the snapshot names
+that page for every company.
+
+| Company | What it does | Gets |
+| --- | --- | --- |
+| ARENA Direkt | Lead generation, own mailing lists | name, e-mail |
+| Aventura Post | E-mail contact programme fed by partner sites | name, e-mail |
+| Best Relations Digital | Own pool of interested people | name, e-mail |
+| Better Mail Media | Lead generation | name, e-mail |
+| blueleads | Savings newsletter with offers from partners | name, e-mail |
+| complead (Skyline Performance) | Lead generation | name, e-mail |
+| Digital Dialog Lab | Sweepstakes, passes postal and e-mail data to sponsors | name, e-mail, address |
+| einsAperformance | Lead generation, co-registration | name, e-mail |
+| GEMINI DIRECT | Consumer database for direct marketing | name, e-mail, address |
+| Green Heads | Own recipient database | name, e-mail |
+| HCC | Prize draws by post and phone, mailings for partners | name, e-mail, address |
+| Inside Lead | Co-sponsoring; sponsors advertise by post and e-mail | name, e-mail, address |
+| Lead Spot Media | Co-sponsoring, co-registration | name, e-mail |
+| LiveRamp | Identity graph from names, postal and e-mail addresses | name, e-mail, address |
+| MyGimi | E-mail contact programme fed by partner sites | name, e-mail |
+| Performance Lead | Sells double opt-in leads | name, e-mail |
+| Performance Profis | Sponsor newsletters, sweepstakes | name, e-mail, address |
+| Supreme Media | Leads, direct mail to German households | name, e-mail, address |
+| Traffego | Own sweepstakes, leads for clients | name, e-mail |
+| Trusted Traffic | Own pool of interested people | name, e-mail |
+| vitalox | Newsletter pools, sweepstakes | name, e-mail |
+| Zarenga | Own mailing lists from its portals | name, e-mail, address |
+
+- These companies keep leads under the e-mail address, so every letter gives
+  the address requests come from (the person's `reply_to` or the shared
+  mailbox). If the person signed up somewhere with another address, add the
+  company with that address as a `custom_brokers` entry or answer its reply.
+- The postal address and previous addresses only go to the companies that
+  work with postal data, so that a letter does not hand a trader an address
+  it did not have.
+- The erasure request lets the company keep an entry on its advertising
+  blocklist. Otherwise it would delete the person everywhere, the blocklist
+  included, and could take the same data from a partner again.
+- Several of them belong together and may answer for each other: Performance
+  Profis, Zarenga, vitalox and Trusted Traffic share an address and a privacy
+  policy text with Green Heads, Best Relations Digital and Digital Dialog Lab;
+  Aventura Post and MyGimi answer through Talk2 GmbH. Such answers come from
+  another domain and are only matched by the reference or as a reply to the
+  request; otherwise set the status by hand.
+- HCC only has an address at a mail provider anybody can use
+  (`email.de`), so its replies only count with the reference (see
+  [After sending](#after-sending)).
+
+Left out: shops, publishers, comparison sites and loyalty programmes such as
+PAYBACK and DeutschlandCard (an erasure would end your account there), ad
+tech that only knows cookie IDs (a letter would give it your name and
+address), agencies that only work on their clients' data, and companies
+that are gone or could not be checked.
+
 The letters are the German Datenanfragen.de templates `erasure-default`,
 `objection-default` and `access-default`; overdue requests use `admonition`
 and `complaint`.
@@ -88,9 +151,10 @@ and `complaint`.
 Each letter only carries what that company's database record asks for:
 
 - the name always, and the current address unless the record asks only for
-  name and e-mail (AmazingHiring, Geno Media Circle, KASPR),
-- the e-mail address where the record asks for it: the person's `reply_to`
-  or the shared mailbox. A company that knows the person under another
+  name and e-mail (AmazingHiring, Geno Media Circle, KASPR and most
+  marketing traders),
+- the e-mail address where the record asks for it (and for every marketing
+  trader): the person's `reply_to` or the shared mailbox. A company that knows the person under another
   address (e.g. at work) may answer that it has no data,
 - previous addresses for address traders that ask for the address (if the
   person wants that pack) and
@@ -206,8 +270,8 @@ persons:
   reply to pick where to add it; the name of whoever writes for others counts
   for all of them. If it finds none or more than one, the reply goes to all.
 - `address_brokers` and `credit_agencies` choose the packs for each person
-  (default: both), `more_address_brokers` and `more_credit_agencies` the two
-  optional lists (default: off). `custom_brokers` get requests for every person.
+  (default: both), `more_address_brokers`, `more_credit_agencies` and
+  `marketing_traders` the optional lists (default: off). `custom_brokers` get requests for every person.
 - All mails go out from the shared mailbox and replies come back to it.
   `reply_to` gives one person a different reply address. The app does not
   read that mailbox, so forward the replies to the shared one or set the
@@ -292,7 +356,9 @@ to a request by:
 2. the `In-Reply-To`/`References` headers,
 3. the sender's domain (all open requests to that company). If it matches
    several requests, a reply that looks done closes none of them: it is
-   added to each, and you set the status.
+   added to each, and you set the status. Addresses at mail providers anybody
+   can use (such as `gmail.com`, `web.de` or `email.de`) are never matched by
+   their domain.
 
 It then guesses what the answer means from its wording, without the quoted
 original below it:
@@ -454,6 +520,7 @@ privacy mailbox each get their own.
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
 | `persons` → `more_address_brokers` | off | The 28 more address brokers for this person |
 | `persons` → `more_credit_agencies` | off | The 4 more credit agencies for this person |
+| `persons` → `marketing_traders` | off | The 22 lead and marketing data traders for this person |
 | `exclude_brokers` | | Slugs to leave out for everybody (pausing is on the page) |
 | `custom_brokers` | | Own companies: `name`, `email`, `requests`, `address` (for letters) |
 | `smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` | port 587, `starttls` | Outgoing mail |
@@ -474,8 +541,8 @@ privacy mailbox each get their own.
 Company records and letter templates: [Datenanfragen.de](https://www.datenanfragen.de),
 repository [datenanfragen/data](https://github.com/datenanfragen/data), released
 under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The app
-ships snapshot `19bf3b5` of 2026-11-29. The `more-address-brokers` and
-`more-credit-agencies` lists are the app's own selection from that data, not
-Datenanfragen.de packs. Where a company's own privacy policy names a different
+ships snapshot `19bf3b5` of 2026-11-29. The `more-address-brokers`,
+`more-credit-agencies` and `marketing-traders` lists are the app's own
+selection from that data, not Datenanfragen.de packs. Where a company's own privacy policy names a different
 privacy address, the app uses that one; the snapshot records the page and the
 day it was read.

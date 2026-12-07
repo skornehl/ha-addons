@@ -15,8 +15,10 @@ app's own packs:
   relevant for Germany, take requests by e-mail and are in neither pack,
   minus the MISFITS below and records that are unverified or ask for requests
   in another language;
-- more-credit-agencies: the hand-picked MORE_CREDIT_AGENCIES below, as long
-  as their records still take requests by e-mail and are in no other pack.
+- more-credit-agencies and marketing-traders: the hand-picked
+  MORE_CREDIT_AGENCIES and MARKETING_TRADERS below, as long as their records
+  still take requests by e-mail (or have a checked address) and are in no
+  other pack.
 
 CHECKED holds corrections from the companies' own privacy policies; they go
 into the snapshot next to the records and win over them in the app.
@@ -83,6 +85,47 @@ MORE_CREDIT_AGENCIES = {
     "intrum-information-services-deutschland-gmbh": "Intrum Information Services: credit agency",
 }
 
+# Lead and marketing data traders for marketing-traders, picked by hand from
+# the records in category "ads" relevant for Germany and checked against the
+# companies' own pages (2026-12-07, snapshot 19bf3b5). Each keeps data of
+# people who are not its customers: lead pools from sweepstakes,
+# co-registration and sponsor newsletters, mailing lists or identity graphs.
+# Left out: shops, publishers, comparison sites and loyalty programmes (an
+# erasure ends your account), ad tech that only knows cookie IDs (a letter
+# would give them your name and address), agencies working on their clients'
+# data, and companies that are gone or could not be checked.
+MARKETING_TRADERS = {
+    "4wave": "blueleads: savings newsletter with offers from partners",
+    "arena-direkt": "ARENA Direkt: lead generation, own mailing lists",
+    "best-relations-digital": "Best Relations Digital: own pool of interested people",
+    "better-mail-media": "Better Mail Media: lead generation",
+    "complead": "complead (Skyline Performance): lead generation",
+    "digital-dialog-lab": "Digital Dialog Lab: sweepstakes, passes data to sponsors",
+    "einsaperformance": "einsAperformance: lead generation, co-registration",
+    "geminidirect": "GEMINI DIRECT: consumer database for direct marketing",
+    "greenheads-onlineperformance": "Green Heads: own recipient database",
+    "hcc-gmbh": "HCC: prize draws by post and phone, mailings for partners",
+    "inside-lead": "Inside Lead: co-sponsoring, sponsors advertise by post and e-mail",
+    "leadspot": "Lead Spot Media: co-sponsoring, co-registration",
+    "liveramp-de": "LiveRamp: identity graph from names, postal and e-mail addresses",
+    "mygimi": "MyGimi: e-mail contact programme fed by partner sites",
+    "aventura": "Aventura Post: e-mail contact programme fed by partner sites",
+    "performance-profis-de": "Performance Profis: sponsor newsletters, sweepstakes",
+    "performancelead-de": "Performance Lead: sells double opt-in leads",
+    "supreme-me": "Supreme Media: leads, direct mail to German households",
+    "traffego": "Traffego: own sweepstakes, leads for clients",
+    "trusted-traffic": "Trusted Traffic: own pool of interested people",
+    "vitalox": "vitalox: newsletter pools, sweepstakes",
+    "zarenga": "Zarenga: own mailing lists from its portals",
+}
+
+# What the marketing traders get to find the person: they keep leads under
+# the e-mail address. The postal address (and previous addresses) only goes
+# to those that work with postal data, so that a letter does not hand a
+# trader an address it did not have.
+NAME_EMAIL = [{"type": "name", "desc": "Name"}, {"type": "email", "desc": "E-Mail"}]
+NAME_EMAIL_ADDRESS = [*NAME_EMAIL, {"type": "address", "desc": "Adresse"}]
+
 # Corrections from the companies' own privacy policies, for records of the
 # app's packs that are out of date at Datenanfragen.de. Every entry names the
 # page ("source") and the day it was read ("checked"); an entry with only
@@ -112,6 +155,131 @@ CHECKED: dict[str, dict[str, Any]] = {
     },
     "intrum-information-services-deutschland-gmbh": {
         "source": "https://www.intrum.de/business-losungen/uber-intrum/datenschutz/",
+        "checked": "2026-12-07",
+    },
+    # marketing-traders
+    "4wave": {
+        "required-elements": NAME_EMAIL,
+        "source": "http://www.blueleads.online/datenschutz.html",
+        "checked": "2026-12-07",
+    },
+    "arena-direkt": {
+        "address": "Südwestpark 67\n90449 Nürnberg\nDeutschland",
+        "required-elements": NAME_EMAIL,
+        "source": "https://www.arena-direkt.de/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "aventura": {
+        "email": "info@de.aventurapost.com",
+        "required-elements": NAME_EMAIL,
+        "note": "replies come from Talk2 GmbH, Darmstadt",
+        "source": "https://www.aventurapost.com/",
+        "checked": "2026-12-07",
+    },
+    "best-relations-digital": {
+        "required-elements": NAME_EMAIL,
+        "source": "https://www.best-relations-digital.de/datenschutz/",
+        "checked": "2026-12-07",
+    },
+    "better-mail-media": {
+        "email": "service@better-mail-media.de",
+        "required-elements": NAME_EMAIL,
+        "source": "https://better-mail-media.de/datenschutzerklaerung/",
+        "checked": "2026-12-07",
+    },
+    "complead": {
+        "name": "Skyline Performance GmbH (complead)",
+        "email": "datenschutz@skyline-performance.de",
+        "address": "Schloßplatz 6\n91054 Erlangen\nDeutschland",
+        "required-elements": NAME_EMAIL,
+        "source": "https://www.complead.de/datenschutz.php",
+        "checked": "2026-12-07",
+    },
+    "digital-dialog-lab": {
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "source": "https://ddl-datenschutz.s3.eu-central-1.amazonaws.com/Digital_Dialog_Lab_Datenschutz.pdf",
+        "checked": "2026-12-07",
+    },
+    "einsaperformance": {
+        "required-elements": NAME_EMAIL,
+        "source": "https://einsaperformance.de/datenschutz.php",
+        "checked": "2026-12-07",
+    },
+    "geminidirect": {
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "source": "https://geminidirect.de/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "greenheads-onlineperformance": {
+        "required-elements": NAME_EMAIL,
+        "source": "https://greenheads-onlineperformance.de/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "hcc-gmbh": {
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "note": "a freemail address: replies only count with the reference",
+        "source": "https://www.hcc-gmbh.net/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "inside-lead": {
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "source": "https://www.inside-lead.com",
+        "checked": "2026-12-07",
+    },
+    "leadspot": {
+        "required-elements": NAME_EMAIL,
+        "source": "https://www.leadspot.de/datenschutz/",
+        "checked": "2026-12-07",
+    },
+    "liveramp-de": {
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "source": "https://liveramp.com/service-privacy-policy/",
+        "checked": "2026-12-07",
+    },
+    "mygimi": {
+        "email": "info@hh.mygimi.com",
+        "required-elements": NAME_EMAIL,
+        "note": "replies come from Talk2 GmbH, Darmstadt",
+        "source": "https://www.mygimi.com",
+        "checked": "2026-12-07",
+    },
+    "performance-profis-de": {
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "source": "https://www.performance-profis.de/datenschutz.php",
+        "checked": "2026-12-07",
+    },
+    "performancelead-de": {
+        "email": "service@performance-lead.com",
+        "address": "Otto-Volger-Str. 19\n65843 Sulzbach (Taunus)\nDeutschland",
+        "required-elements": NAME_EMAIL,
+        "source": "https://www.performancelead.de/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "supreme-me": {
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "source": "https://supreme.me/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "traffego": {
+        "web": "https://traffego.com",
+        "required-elements": NAME_EMAIL,
+        "source": "https://traffego.com/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "trusted-traffic": {
+        "required-elements": NAME_EMAIL,
+        "source": "https://www.trusted-traffic.de/datenschutz/",
+        "checked": "2026-12-07",
+    },
+    "vitalox": {
+        "address": "Breiter Weg 232A\n39104 Magdeburg\nDeutschland",
+        "required-elements": NAME_EMAIL,
+        "source": "https://www.vitalox.de/datenschutz",
+        "checked": "2026-12-07",
+    },
+    "zarenga": {
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "source": "https://www.zarenga.com/datenschutz.php",
         "checked": "2026-12-07",
     },
 }
@@ -249,6 +417,7 @@ def build(
     *,
     misfits: Mapping[str, str] | None = None,
     credit_agencies: Mapping[str, str] | None = None,
+    marketing_traders: Mapping[str, str] | None = None,
     checked: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[directory.Snapshot, dict[str, Pick]]:
     """The snapshot to bundle: both packs, templates, the app's own packs and
@@ -260,9 +429,12 @@ def build(
     chosen = MORE_CREDIT_AGENCIES if credit_agencies is None else credit_agencies
     fixes = CHECKED if checked is None else checked
     credit = pick_chosen(records, taken | set(more.picked), chosen, fixes)
+    traders = MARKETING_TRADERS if marketing_traders is None else marketing_traders
+    marketing = pick_chosen(records, taken | set(more.picked) | set(credit.picked), traders, fixes)
     picks = {
         directory.PACK_MORE_ADDRESS_BROKERS: more,
         directory.PACK_MORE_CREDIT_AGENCIES: credit,
+        directory.PACK_MARKETING_TRADERS: marketing,
     }
     by_slug = {str(r.get("slug")): r for r in records}
     companies = dict(base.companies)

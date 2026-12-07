@@ -167,3 +167,14 @@ def test_load_from_file(tmp_path: Path) -> None:
     assert config.load(path).identity.name == NAME
     with pytest.raises(config.ConfigError):
         config.load(tmp_path / "missing.json")
+
+
+def test_marketing_traders_per_person() -> None:
+    cfg = config.from_mapping(
+        options(persons=[ME, {**ME, "id": "erika", "marketing_traders": True}])
+    )
+    me, erika = cfg.persons
+    assert me.packs == ("address-brokers", "credit-agencies")  # off by default
+    assert erika.packs == ("address-brokers", "credit-agencies", "marketing-traders")
+    with pytest.raises(config.ConfigError, match="marketing_traders must be true or false"):
+        config.from_mapping(person_options(marketing_traders="yes"))

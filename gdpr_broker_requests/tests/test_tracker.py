@@ -385,6 +385,31 @@ def test_a_done_reply_matched_by_domain_to_one_request_counts(snapshot, cfg, clo
     assert [r.status for r in rig.store.all()] == ["done"]
 
 
+def test_a_reply_from_a_shared_mail_provider_needs_the_reference(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = Rig(
+        snapshot,
+        cfg,
+        clock,
+        brokers=[broker(email="info-acme@email.de", requests=("erasure",), source="custom")],
+    )
+    rig.tracker.send_due()
+    (request,) = rig.store.all()
+    stranger = IncomingMail(
+        uid=5,
+        subject="Hallo",
+        sender="someone@email.de",
+        message_id="<s@email.de>",
+        text="Ihre Daten wurden gelöscht.",
+    )
+    assert rig.tracker.apply_mail(stranger) == 0
+    assert rig.store.all()[0].status == "sent"
+    answer = _reply(
+        request.reference, "Ihre Daten wurden gelöscht.", uid=6, sender="info-acme@email.de"
+    )
+    assert rig.tracker.apply_mail(answer) == 1
+    assert rig.store.all()[0].status == "done"
+
+
 def test_a_reply_and_its_status_are_stored_together(snapshot, cfg, clock, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     import sqlite3
 

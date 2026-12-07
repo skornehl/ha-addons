@@ -263,3 +263,17 @@ def test_switching_more_credit_agencies_on_holds_them(snapshot: Snapshot, clock:
     held_due = rig.tracker.held_due()
     assert len(held_due) == 4
     assert {p.kind for p in held_due} == {"access"}
+
+
+def test_switching_marketing_traders_on_holds_them(snapshot: Snapshot, clock: Clock) -> None:
+    cfg = config.from_mapping(options())
+    rig = Rig(snapshot, cfg, clock, brokers=build_brokers(snapshot, cfg))
+    assert rig.tracker.send_due() == 28
+    on = config.from_mapping(options(persons=[{**ME, "marketing_traders": True}]))
+    rig.tracker.cfg = on
+    held = rig.tracker.set_brokers(build_brokers(snapshot, on), hold_new=True)
+    assert len(held) == 22
+    assert rig.tracker.due() == []
+    held_due = rig.tracker.held_due()
+    assert len(held_due) == 2 * 22
+    assert {p.kind for p in held_due} == {"erasure", "objection"}

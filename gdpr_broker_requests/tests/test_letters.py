@@ -10,6 +10,7 @@ from broker_requests.config import Identity
 from broker_requests.directory import (
     PACK_ADDRESS_BROKERS,
     PACK_CREDIT_AGENCIES,
+    PACK_MARKETING_TRADERS,
     PACK_MORE_ADDRESS_BROKERS,
     PACK_MORE_CREDIT_AGENCIES,
     Broker,
@@ -497,3 +498,58 @@ def test_an_optional_only_address_element_is_the_current_address() -> None:
     data, missing = letters.id_data(target, MORE)
     assert data == f"Name: {NAME}\nAdresse: {ADDRESS}\n"
     assert missing == ()
+
+
+# marketing-traders ---------------------------------------------------------------
+
+POSTAL_TRADERS = {
+    "digital-dialog-lab",
+    "geminidirect",
+    "hcc-gmbh",
+    "inside-lead",
+    "liveramp-de",
+    "performance-profis-de",
+    "supreme-me",
+    "zarenga",
+}
+
+
+def test_letters_for_every_marketing_trader(snapshot: Snapshot) -> None:
+    traders = directory.brokers(snapshot, packs=[PACK_MARKETING_TRADERS])
+    assert len(traders) == 22
+    for target in traders:
+        assert letters.plan(target, MORE.packs) == ("erasure", "objection"), target.slug
+        assert letters.plan(target, IDENTITY.packs) == (), target.slug  # off by default
+        for kind in ("erasure", "objection"):
+            letter = letters.request_letter(
+                snapshot.templates, target, MORE, kind=kind, reference="2026-ABCDEFGH", today=TODAY
+            )
+            assert letter.to == target.email
+            assert letter.missing == (), target.slug
+            assert f"Name: {NAME}\nE-Mail: {EMAIL}\n" in letter.body, target.slug
+            postal = target.slug in POSTAL_TRADERS
+            assert (f"Adresse: {ADDRESS}" in letter.body) == postal, target.slug
+            assert (OLD_ADDRESS in letter.body) == postal, target.slug
+            assert "1970" not in letter.body, target.slug
+            assert (letters.KEEP_BLOCKLIST in letter.body) == (kind == "erasure"), target.slug
+            assert not re.search(r"[{}\[\]<>]", letter.body), target.slug
+
+
+def test_blocklist_exception_only_for_marketing_traders(snapshot: Snapshot) -> None:
+    acxiom = next(b for b in directory.brokers(snapshot) if b.slug == "acxiom")
+    letter = letters.request_letter(
+        snapshot.templates, acxiom, MORE, kind="erasure", reference="2026-ABCDEFGH", today=TODAY
+    )
+    assert letters.KEEP_BLOCKLIST not in letter.body
+    erasure = letters.keep_blocklist(
+        snapshot.templates["erasure-default"].replace("[erase_all>", "")
+    )
+    assert f"{letters.ERASE_ALL} {letters.KEEP_BLOCKLIST}" in erasure
+
+
+def test_blocklist_exception_without_the_usual_sentence() -> None:
+    text = "Guten Tag,\n\nich beantrage die Löschung.\n\nMit freundlichen Grüßen\n"
+    assert letters.keep_blocklist(text) == (
+        "Guten Tag,\n\nich beantrage die Löschung.\n\n"
+        f"{letters.KEEP_BLOCKLIST}\n\nMit freundlichen Grüßen\n"
+    )
