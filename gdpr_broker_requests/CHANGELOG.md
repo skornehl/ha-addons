@@ -3,7 +3,8 @@
 ## 0.10.0
 
 - Web forms: when ContactOut, Dealfront, Growbots, infoscore, RocketReach or ZoomInfo answer with "please use our web form", the request's note says so and its page shows a **Web form** box with the link, what to do, and each field's value from the options with a **Copy** button. The app does not fill in or send these forms: each has a human check (CAPTCHA, Turnstile) or a link sent by mail. A to-do item "fill in the web form" carries the link, no personal data.
-- New button **Submitted via the web form**: records the day you sent the form and what it confirmed as a message of the request, and gives the company a new month from that day.
+- New button **Submitted via the web form**: records the day you sent the form and what it confirmed as a message of the request, and gives the company a new month from that day. Not in dry run, for a paused company or an overdue request.
+- Replies now also count as asking for a form when they name an "opt-out form", "privacy form", "Google Form", "privacy center" or "privacy cockpit". A reply that asks you to confirm a link counts as "asks for a confirmation" even when it names the form, as the mail after a submission often does.
 - A form takes only some kinds (ContactOut's and Dealfront's only delete, Growbots' only takes the objection). For the others the mailed request stands, and the page says why.
 - New per-person option `profile_urls`: links to the person's profile at companies whose form asks for one (ContactOut, LinkedIn). Only shown on the app's page.
 - Requests that already need action because a company asked for a form get the box and the to-do item after the update.

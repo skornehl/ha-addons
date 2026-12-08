@@ -1097,6 +1097,37 @@ class Tracker:
             return sent.body
         return self.request_letter(request).body
 
+    def form_offered(self, request: Request) -> webforms.WebForm | None:
+        """The web form the page offers for this request: its company asked for it, or
+        it was submitted there before (to record another submission). Not for an
+        overdue request: the admonition comes next."""
+        if self.cfg.person(request.person_id) is None or request.status not in (
+            "sent",
+            "reply_received",
+            "action_needed",
+        ):
+            return None
+        asked = webforms.asks_for_form(request)
+        if asked is not None:
+            return asked
+        form = webforms.form_for(request.broker_slug, request.kind)
+        if form is None:
+            return None
+        submitted = any(
+            m.direction == "out" and (m.classification or "").endswith(webforms.SUBMITTED)
+            for m in self.store.messages(request.id)
+        )
+        return form if submitted else None
+
+    def form_earliest(self, request: Request) -> date:
+        """The first day a form submission can be dated: not before the request went
+        out (by mail or post), at most POST_DAYS_BACK days ago."""
+        return max(
+            request.sent_date,
+            request.posted_date or request.sent_date,
+            self._today() - timedelta(days=POST_DAYS_BACK),
+        )
+
     def mark_form_submitted(self, reference: str, day: date, confirmation: str = "") -> Request:
         """Record that you sent the request through the company's web form on ``day``.
 
@@ -1107,24 +1138,27 @@ class Tracker:
             request = self.store.by_reference(reference)
             if request is None:
                 raise KeyError(reference)
-            form = webforms.form_for(request.broker_slug, request.kind)
-            if form is None:
+            if webforms.form_for(request.broker_slug, request.kind) is None:
                 raise ValueError(f"{request.broker_name} has no web form for this request")
             if not request.is_open:
                 raise ValueError("only open requests can be submitted")
-            if request.status == "overdue" and request.admonition_sent_at:
-                raise ValueError(
-                    "the admonition is running; submitting the request again would undo it"
-                )
+            if request.status == "overdue":
+                raise ValueError("the request is overdue: the admonition is the next step")
+            if self.cfg.dry_run:
+                raise ValueError("dry run: set mode to send to track the request")
             if self.request_paused(request):
                 raise ValueError(f"{request.broker_name} is paused: resume it on the page first")
+            form = self.form_offered(request)
+            if form is None:
+                raise ValueError(f"{request.broker_name} has not asked for its web form")
             today = self._today()
+            earliest = self.form_earliest(request)
             if day > today:
                 raise ValueError("the day the form was sent cannot be in the future")
-            if day < max(request.sent_date, today - timedelta(days=POST_DAYS_BACK)):
+            if day < earliest:
                 raise ValueError(
-                    "the day the form was sent cannot be before the request or more than "
-                    f"{POST_DAYS_BACK} days ago"
+                    "the day the form was sent cannot be before the request went out (or by "
+                    f"post) or more than {POST_DAYS_BACK} days ago"
                 )
             confirmation = confirmation.strip()[:MAX_CONFIRMATION]
             body = f"Submitted by hand via {form.url} on {day:%d.%m.%Y}."
@@ -1154,7 +1188,7 @@ class Tracker:
                     sender=None,
                     message_id=None,
                     body=body,
-                    classification=f"{request.kind}, web form",
+                    classification=f"{request.kind}{webforms.SUBMITTED}",
                 )
             request = self._reload(request)
         _LOGGER.info(

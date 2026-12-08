@@ -28,15 +28,18 @@ OTHER_FORM_NOTE = (
     "The company points to its web form, which does not take this request; see the page."
 )
 NOT_IN_OPTIONS = "(not in the options)"
+# The classification of the message "Submitted via the web form" keeps: "<kind>, web form".
+SUBMITTED = ", web form"
 
 
 @dataclass(frozen=True)
 class Field:
     """A form field and where its value comes from.
 
-    ``source`` is one of email, name, address, previous_addresses, birth_date,
-    request_text, profile:<host> (a profile URL from the person's options on that
-    host), or empty for the fixed ``value``.
+    ``source`` is one of email, name (the person the request is for), sender (who
+    writes: the person or their representative), address, previous_addresses,
+    birth_date, request_text, for_whom, zoominfo_right, profile:<host> (a profile
+    URL from the person's options on that host), or empty for the fixed ``value``.
     """
 
     label: str
@@ -145,7 +148,7 @@ FORMS: Mapping[str, WebForm] = {
                     "Name of the VeraSafe Client Your Inquiry Is Directed To", value="RocketReach"
                 ),
                 Field("Provide a Detailed Description of Your Inquiry", "request_text"),
-                Field("Your First Name / Your Last Name", "name"),
+                Field("Your First Name / Your Last Name", "sender"),
                 Field("Your Email Address", "email"),
             ),
             checked='2026-12-08, rocketreach.co/privacy ("For EU inquiries")',
@@ -195,12 +198,29 @@ def asks_for_form(request: Request) -> WebForm | None:
 
 
 def form_note(slug: str, kind: str) -> str | None:
-    """The note for a reply that asks for a form: ours if we know the form."""
+    """The note for a reply that asks for a form: ours if we know the form, None to
+    keep the classifier's."""
     if form_for(slug, kind) is not None:
         return FORM_NOTE
-    if slug in FORMS:
+    other = FORMS.get(slug)
+    if other is not None and other.by_mail:
         return OTHER_FORM_NOTE
     return None
+
+
+def by_mail(request: Request) -> str | None:
+    """Why the mailed request stands, for an open request whose company pointed to a
+    form that does not take it."""
+    other = FORMS.get(request.broker_slug)
+    if (
+        other is None
+        or not other.by_mail
+        or request.kind in other.kinds
+        or request.status != "action_needed"
+        or request.status_note not in (OTHER_FORM_NOTE, replies.FORM_NOTE)
+    ):
+        return None
+    return other.by_mail
 
 
 def profile_url(person: Identity, host: str) -> str | None:
@@ -230,6 +250,8 @@ def _value(field: Field, person: Identity, request: Request, request_text: str) 
         return person.email
     if source == "name":
         return person.name
+    if source == "sender":
+        return person.sender
     if source == "address":
         return person.address
     if source == "previous_addresses":

@@ -472,8 +472,10 @@ app knows the form; it was checked by hand (read only, nothing was sent) on
 
 Every one of them has a human check (CAPTCHA, Turnstile), a link sent by mail
 or both, so the app never fills them in or sends them. When such a company
-asks for its form, the request needs action with the note "The company asks
-for its web form", and the request's page shows a **Web form** box: what to
+asks for its form ("Formular", "web form", "opt-out form", "privacy form",
+"Google Form", "privacy center" or "privacy cockpit"), the request needs
+action with the note "The company asks for its web form", and only then the
+request's page shows a **Web form** box: what to
 do, the link, and each field with the value from the options and a **Copy**
 button (the request text for a description field). A profile URL comes from
 the person's `profile_urls`; find your ContactOut profile with a web search
@@ -481,9 +483,14 @@ for your name and contactout.com. A to-do item "fill in the web form" has the
 link but no personal data.
 
 Sent it? Paste what the form showed (a confirmation, a request number) into
-the box and press **Submitted via the web form** with the day you sent it.
-The app keeps that as a message of the request, as proof, and the company has
-a month from that day again, like after a letter by post.
+the box and press **Submitted via the web form** with the day you sent it
+(not before the request went out by mail or post, at most 60 days back). The
+app keeps that as a message of the request, as proof, and the company has a
+month from that day again, like after a letter by post. The box stays on the
+page, so a second submission can be recorded too. Not in `dry_run`, not for
+a paused company, and not for an overdue request: there the admonition comes
+next. A mail that then asks you to confirm a link needs action with the note
+"asks for a confirmation": click the link in that mail.
 
 A form takes only the kinds listed. ContactOut's and Dealfront's forms only
 delete, Growbots' only takes the objection: for the other kinds the mailed
@@ -527,6 +534,7 @@ Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `kind`, `reference`, `deadline` and `status` (an `_action_needed` for a
 letter-only company has `person`, `broker`, `broker_slug` and `reason`; a
 letter marked as posted fires `_sent` or `_admonition_sent` with `by_post:
+true`, a request marked as submitted via a web form `_sent` with `web_form:
 true`). Needing action, deadlines and the
 letter-only companies also create a notification in Home Assistant, and with
 `notify_service` (e.g. `notify.mobile_app_phone`) a push message.

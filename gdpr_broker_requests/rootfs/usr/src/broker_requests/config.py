@@ -180,6 +180,8 @@ class Config:
             secrets[person.email] = "<you>"
             for other in person.other_emails:
                 secrets[other] = "<you>"
+            for url in person.profile_urls:
+                secrets[url] = "<profile>"
             if person.reply_to:
                 secrets[person.reply_to] = "<you>"
             if person.representative:
@@ -547,8 +549,12 @@ def _profile_urls(raw: Any, label: str, problems: list[str]) -> tuple[str, ...]:
         value = str(item).strip()
         if not value:
             continue
-        parts = urlsplit(value)
-        if parts.scheme != "https" or not parts.hostname or any(c.isspace() for c in value):
+        try:
+            parts = urlsplit(value)
+            host = parts.hostname
+        except ValueError:  # "https://[x"
+            host = None
+        if not host or parts.scheme != "https" or any(c.isspace() for c in value):
             problems.append(f"{label}: profile_urls has an entry that is not an https link")
         elif value not in out:
             out.append(value)

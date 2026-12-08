@@ -51,7 +51,9 @@ def _words(most: int) -> str:
 _BITTEN = r"\b(?:wir\s+bitten\s+sie|bitten\s+wir\s+sie)\b"
 
 # What a broker asks for, most specific first (the note names the first label
-# found). Any ask means "needs action", even next to "deleted" wording.
+# found). Any ask means "needs action", even next to "deleted" wording. A
+# confirmation link comes before a form: the mail after a form was sent often
+# names the form too ("Ihre Anfrage über unser Formular ... bestätigen Sie den Link").
 _ASKS: dict[str, list[str]] = {
     "an ID document": [
         r"ausweis",
@@ -66,17 +68,6 @@ _ASKS: dict[str, list[str]] = {
         r"(?:verified|confirmed)\s+your\s+identity",
         r"proof\s+of\s+(?:identity|address)",
     ],
-    FORM_ASK: [r"formular", r"\b(?:web|online|request)\s?form\b"],
-    "more data": [
-        r"(?:weitere|zusätzliche|ergänzende)n?\s+(?:angaben|informationen|daten)",
-        r"benötigen\s+wir\s+(?:noch|zusätzlich|ihr|ihre|ihren|eine|einen|die|den)\b",
-        r"wir\s+benötigen\s+(?:noch\s+|zusätzlich\s+)?(?:ihr|ihre|ihren|eine|einen|die|den)\b",
-        # "bitten wir Sie, uns ... mitzuteilen", "teilen Sie uns bitte ... mit"
-        rf"{_BITTEN}{_words(12)}\s+(?:mitzuteilen|anzugeben|nachzureichen|zu\s+ergänzen)\b",
-        rf"\bteilen\s+sie\s+uns\b{_words(10)}\s+mit\b",
-        r"additional\s+information",
-        rf"\bwe\s+(?:need|require){_words(2)}\s+(?:your|a|an|the|additional|further|more|some)\b",
-    ],
     "a confirmation": [
         rf"\bbestätigen\s+sie\b{_words(8)}\s+\S*(?:link|button|schaltfläche)\b",
         rf"\bklicken\s+sie\b{_words(5)}\s+\S*(?:link|button|schaltfläche)\b",
@@ -86,6 +77,22 @@ _ASKS: dict[str, list[str]] = {
         rf"\bconfirm\b{_words(6)}\s+(?:by\s+clicking|via\s+the\s+link|using\s+the\s+link)",
         r"\bclick\s+(?:on\s+)?(?:the\s+)?(?:following\s+|below\s+)?(?:link|button)\b",
         r"\bverify\s+your\s+(?:e-?mail|request)\b",
+    ],
+    FORM_ASK: [
+        r"formular",
+        r"\b(?:web|online|request|opt-?out|privacy)\s?forms?\b",
+        r"\bgoogle\s+forms?\b",
+        r"\b(?:privacy|datenschutz)[- ]?(?:portal|cockpit|cent(?:er|re))\b",
+    ],
+    "more data": [
+        r"(?:weitere|zusätzliche|ergänzende)n?\s+(?:angaben|informationen|daten)",
+        r"benötigen\s+wir\s+(?:noch|zusätzlich|ihr|ihre|ihren|eine|einen|die|den)\b",
+        r"wir\s+benötigen\s+(?:noch\s+|zusätzlich\s+)?(?:ihr|ihre|ihren|eine|einen|die|den)\b",
+        # "bitten wir Sie, uns ... mitzuteilen", "teilen Sie uns bitte ... mit"
+        rf"{_BITTEN}{_words(12)}\s+(?:mitzuteilen|anzugeben|nachzureichen|zu\s+ergänzen)\b",
+        rf"\bteilen\s+sie\s+uns\b{_words(10)}\s+mit\b",
+        r"additional\s+information",
+        rf"\bwe\s+(?:need|require){_words(2)}\s+(?:your|a|an|the|additional|further|more|some)\b",
     ],
     "a signature": [
         r"unterschrift",

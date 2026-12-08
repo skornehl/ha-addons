@@ -88,9 +88,12 @@ div.copy{display:flex;gap:6px;align-items:flex-start}table.form td:first-child{w
 # Copies the field before the button; plain http (ingress on the LAN) has no clipboard API.
 _COPY = (
     "var f=this.previousElementSibling;f.select();"
-    "if(navigator.clipboard){navigator.clipboard.writeText(f.value)}"
+    "if(navigator.clipboard){navigator.clipboard.writeText(f.value)"
+    ".catch(function(){document.execCommand('copy')})}"
     "else{document.execCommand('copy')}"
 )
+# Characters of a pasted confirmation: well inside MAX_FORM_BYTES, umlauts included.
+MAX_CONFIRMATION_FIELD = 8000
 
 
 @dataclass
@@ -483,29 +486,33 @@ def _posted_form(
 
 
 def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
-    """The company's web form: link, the values to copy, and "submitted" as proof."""
+    """The company's web form, once it asked for it: link, the values to copy, and
+    "submitted" as proof. Or why the mailed request stands, if its form does not take
+    this kind."""
     tracker = app.tracker
-    form = webforms.form_for(request.broker_slug, request.kind)
+    form = tracker.form_offered(request)
     if form is None:
-        other = webforms.FORMS.get(request.broker_slug)
-        if other is None or not other.by_mail or not request.is_open:
+        reason = webforms.by_mail(request)
+        if reason is None:
             return ""
-        return f"<h2>Web form</h2><div class=card><p class=muted>{_e(other.by_mail)}</p></div>"
+        return f"<h2>Web form</h2><div class=card><p class=muted>{_e(reason)}</p></div>"
     person = tracker.cfg.person(request.person_id)
-    if person is None or not request.is_open:
+    if person is None:  # checked by form_offered
         return ""
     rows = []
     values = webforms.values(form, person, request, tracker.request_text(request))
     for item, value in values:
-        if "\n" in value:
-            box = f"<textarea readonly rows=6>{_e(value)}</textarea>"
+        if value == webforms.NOT_IN_OPTIONS:
+            box = f"<span class=muted>{_e(value)}</span>"
         else:
-            box = f'<input class=copy readonly value="{_e(value)}">'
+            field = (
+                f"<textarea readonly rows=6>{_e(value)}</textarea>"
+                if "\n" in value
+                else f'<input class=copy readonly value="{_e(value)}">'
+            )
+            box = f'{field}<button type=button onclick="{_e(_COPY)}">Copy</button>'
         hint = f" <span class=muted>({_e(item.hint)})</span>" if item.hint else ""
-        rows.append(
-            f"<tr><td>{_e(item.label)}{hint}</td><td><div class=copy>{box}"
-            f'<button type=button onclick="{_e(_COPY)}">Copy</button></div></td></tr>'
-        )
+        rows.append(f"<tr><td>{_e(item.label)}{hint}</td><td><div class=copy>{box}</div></td></tr>")
     parts = [
         "<h2>Web form</h2><div class=card>",
         f"<p>{_e(form.steps)}</p>",
@@ -517,8 +524,11 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
     ]
     if paused:
         parts.append("<p class=muted>Paused: resume the company to mark it as submitted.</p>")
-    elif not (request.status == "overdue" and request.admonition_sent_at):
-        today = tracker.today().isoformat()
+    elif tracker.cfg.dry_run:
+        parts.append("<p class=muted>Dry run: set mode to send to mark it as submitted.</p>")
+    else:
+        today = tracker.today()
+        earliest = min(tracker.form_earliest(request), today)
         ask = json.dumps(
             "Mark the request as submitted via the web form? The deadline starts again from "
             "that day."
@@ -530,9 +540,10 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
             f'<input type=hidden name=ref value="{_e(request.reference)}">'
             "<p class=muted>Sent it? Paste what the form showed afterwards (a confirmation, "
             "a request number) as proof; it is kept with the request.</p>"
-            '<textarea name=confirmation rows=3 placeholder="Confirmation (optional)">'
-            "</textarea><p>"
-            f'sent on <input type=date name=day value="{today}" max="{today}" required> '
+            f"<textarea name=confirmation rows=3 maxlength={MAX_CONFIRMATION_FIELD} "
+            'placeholder="Confirmation (optional)"></textarea><p>'
+            f'sent on <input type=date name=day value="{today.isoformat()}" '
+            f'min="{earliest.isoformat()}" max="{today.isoformat()}" required> '
             "<button>Submitted via the web form</button></p></form>"
         )
     parts.append("</div>")
