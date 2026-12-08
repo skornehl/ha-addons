@@ -23,8 +23,8 @@ from typing import Any
 from . import __version__, letters, profiles, replies, webforms
 from .config import Config, Identity
 from .directory import CLOSED_PREFIX, Broker, Snapshot, name_key
-from .store import STATUSES, Request
-from .tracker import ADMONITION_DAYS, Planned, Tracker
+from .store import OPEN_STATUSES, STATUSES, Request
+from .tracker import ADMONITION_DAYS, DETAIL_NAMES, DetailsNotSent, Planned, Tracker
 
 _LOGGER = logging.getLogger(__name__)
 _TOKEN_RE = re.compile(r"token=[^&\s\"]*")
@@ -109,6 +109,22 @@ class App:
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     flash: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    # "Send details" you prepared, by reference: the details and your text, kept
+    # here (not in the database) until you send or discard them
+    details: dict[str, tuple[frozenset[str], str]] = field(default_factory=dict)
+
+    def details_draft(self, reference: str) -> tuple[frozenset[str], str] | None:
+        with self.lock:
+            return self.details.get(reference)
+
+    def set_details_draft(self, reference: str, chosen: frozenset[str], text: str) -> None:
+        with self.lock:
+            self.details[reference] = (chosen, text)
+
+    def drop_details_draft(self, reference: str) -> tuple[frozenset[str], str] | None:
+        """Take the prepared answer away (and return it): a second click finds none."""
+        with self.lock:
+            return self.details.pop(reference, None)
 
     def pop_flash(self) -> list[str]:
         with self.lock:
@@ -814,6 +830,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
             "page under Companies.</div>"
         )
     if not removed:
+        parts.append(_details_card(app, base, request))
         parts.append(_form_card(app, base, request, paused=paused))
     if not removed and tracker.post_offered(request):
         parts.append(_post_card(app, base, request, paused=paused))
@@ -904,6 +921,75 @@ def render_request(app: App, base: str, reference: str) -> str | None:
     return _page(f"{request.broker_name} · GDPR request", "".join(parts))
 
 
+def _details_card(app: App, base: str, request: Request) -> str:
+    """Answer a company's question with details of the request's person: tick them,
+    look at the whole mail, then send it."""
+    tracker = app.tracker
+    if request.status not in OPEN_STATUSES or tracker.company_mail(request) is None:
+        return ""
+    parts = ["<h2>Send details</h2><div class=card>"]
+    blocker = tracker.details_blocker(request)
+    if blocker is not None:
+        app.drop_details_draft(request.reference)
+        return "".join([*parts, f"<p class=muted>Not now: {_e(blocker)}.</p></div>"])
+    draft = app.details_draft(request.reference)
+    if draft is not None:
+        try:
+            letter = tracker.details_letter(request.reference, *draft)
+        except (KeyError, ValueError) as err:
+            app.drop_details_draft(request.reference)
+            parts.append(f"<p class=muted>The prepared mail no longer works: {_e(err)}.</p>")
+        else:
+            parts.append(
+                "<p>This mail goes out exactly as shown, nothing else:</p>"
+                f"<p>To <code>{_e(letter.to)}</code><br>Subject: {_e(letter.subject)}</p>"
+                f"<pre>{_e(letter.body)}</pre>"
+                + _action_form(
+                    app,
+                    base,
+                    "details_send",
+                    "Send this mail",
+                    confirm=f"Send exactly this mail to {letter.to} now?",
+                    ref=request.reference,
+                    digest=tracker.details_digest(request.reference, letter),
+                )
+                + " "
+                + _action_form(app, base, "details_discard", "Discard", ref=request.reference)
+                + "</div>"
+            )
+            return "".join(parts)
+    values = tracker.detail_values(request)
+    boxes = []
+    for key, name in DETAIL_NAMES.items():
+        label = name[:1].upper() + name[1:]
+        if values.get(key):
+            boxes.append(
+                f'<label><input type=checkbox name="give_{_e(key)}" value=1> {_e(label)}: '
+                f"<span class=muted>{_e(values[key])}</span></label><br>"
+            )
+        else:
+            boxes.append(
+                f"<label class=muted><input type=checkbox disabled> {_e(label)}: "
+                "not in the options</label><br>"
+            )
+    parts.append(
+        f'<form method=post action="{_e(base)}/action">'
+        f'<input type=hidden name=token value="{_e(app.token)}">'
+        "<input type=hidden name=action value=details_preview>"
+        f'<input type=hidden name=ref value="{_e(request.reference)}">'
+        f"<p class=muted>Did {_e(request.broker_name)} ask for details to identify "
+        f"{_e(request.person_id)}? Tick what it asked for: only ticked details of this "
+        "person go out, as a reply to its latest mail, and you see the whole mail first. "
+        'If it asked within the deadline and the request is "Needs ID/action", the '
+        "deadline rests from its question until you send (Art. 12(6) GDPR).</p>"
+        + "".join(boxes)
+        + f"<textarea name=details_text rows=3 cols=60 maxlength={letters.DETAILS_TEXT_MAX}"
+        ' placeholder="Your own words (optional), e.g. the address it wrote to"></textarea>'
+        "<br><button>Show the mail</button></form></div>"
+    )
+    return "".join(parts)
+
+
 def _local(stamp: str) -> str:
     """A stored UTC time as local time (the add-on runs in Home Assistant's time zone)."""
     try:
@@ -922,6 +1008,37 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         note = form.get("note", "").strip() or None
         tracker.set_status(reference, status, note)
         app.add_flash(f"Status set to {STATUS_LABELS.get(status, status)}.")
+        return reference
+    if action == "details_preview":
+        chosen = frozenset(d for d in DETAIL_NAMES if form.get(f"give_{d}"))
+        text = form.get("details_text", "")
+        tracker.details_letter(reference, chosen, text)  # refuses what cannot go out
+        app.set_details_draft(reference, chosen, text)
+        app.add_flash("Check the mail under Send details; nothing is sent yet.")
+        return reference
+    if action == "details_send":
+        draft = app.drop_details_draft(reference)  # taken first: a second click sends nothing
+        if draft is None:
+            raise ValueError("nothing prepared: tick the details again")
+        try:
+            request = tracker.send_details(reference, *draft, form.get("digest", ""))
+        except DetailsNotSent:
+            app.set_details_draft(reference, *draft)  # nothing went out: try again
+            raise
+        if request.status == "overdue":
+            app.add_flash(
+                f"Details sent. The deadline {request.deadline_date:%d.%m.%Y} had passed "
+                "already: the request is overdue."
+            )
+        else:
+            app.add_flash(
+                f"Details sent. The request waits for {request.broker_name} again; deadline "
+                f"{request.deadline_date:%d.%m.%Y}."
+            )
+        return reference
+    if action == "details_discard":
+        app.drop_details_draft(reference)
+        app.add_flash("Discarded; nothing was sent.")
         return reference
     if action == "resend":
         new = tracker.resend(reference)

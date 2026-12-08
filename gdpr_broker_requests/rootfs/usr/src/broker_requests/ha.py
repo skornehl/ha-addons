@@ -219,6 +219,16 @@ class HaBridge:
                 lambda: core.call_service(domain, service, {"title": title, "message": message}),
             )
 
+    def dismiss(self, key: str) -> None:
+        core, caller = self._core, self._caller
+        if core is None or caller is None:
+            return
+        data = {"notification_id": NOTIFICATION_PREFIX + key}
+        caller.submit(
+            "persistent_notification",
+            lambda: core.call_service("persistent_notification", "dismiss", data),
+        )
+
     def changed(self) -> None:
         self.publish_states()
         for listener in self._listeners:

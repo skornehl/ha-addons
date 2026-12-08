@@ -6,9 +6,10 @@ reference ("Mein Zeichen") that replies are matched by.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from email.message import EmailMessage
@@ -292,6 +293,77 @@ def admonition_letter(
         body=_frame(reference, today, text, identity),
         reference=reference,
     )
+
+
+# "Send details": what a company may ask for to identify the person (Art. 12(6)
+# GDPR), in the order of the mail. Each goes out only when you tick it.
+DETAIL_LABELS = {
+    "birth_date": "Geburtsdatum",
+    "address": "Anschrift",
+    "previous_addresses": "Frühere Anschriften",
+    "other_emails": "Weitere E-Mail-Adressen",
+    "phone": "Telefonnummer",
+}
+DETAILS_INTRO = "wie erbeten, reiche ich zur Identifikation folgende Angaben nach:"
+DETAILS_TEXT_MAX = 2000
+
+
+def detail_values(identity: Identity) -> dict[str, str]:
+    """The person's value for each detail ("" where the options have none)."""
+    return {
+        "birth_date": german_date(identity.birth_date) if identity.birth_date else "",
+        "address": identity.address,
+        "previous_addresses": "; ".join(identity.previous_addresses),
+        "other_emails": ", ".join(identity.other_emails),
+        "phone": identity.phone,
+    }
+
+
+def reply_subject(subject: str | None, reference: str) -> str:
+    """The answer's subject: Re: and the company's subject, plus the reference."""
+    base = " ".join((subject or "").split())
+    if not re.match(r"(?i)^(re|aw|antw|wg|fwd?)\s*:", base):
+        base = f"Re: {base}" if base else "Re:"
+    if reference not in base:
+        base = f"{base} (Mein Zeichen: {reference})"
+    return base
+
+
+def details_letter(
+    identity: Identity,
+    *,
+    to: str,
+    subject: str,
+    reference: str,
+    details: Iterable[str],
+    text: str,
+    today: date,
+) -> Letter:
+    """A short answer to a company's question: only the chosen details of this
+    person and your own words, no request text."""
+    values = detail_values(identity)
+    chosen = [d for d in DETAIL_LABELS if d in set(details)]
+    lines = [f"{DETAIL_LABELS[d]}: {values[d]}" for d in chosen]
+    parts = [DETAILS_INTRO]
+    if lines:
+        parts.append("\n".join(lines))
+    if text.strip():
+        parts.append(text.strip())
+    body = GREETING + "\n\n".join(parts) + "\n\nMit freundlichen Grüßen\n"
+    return Letter(
+        kind="details",
+        to=to,
+        subject=subject,
+        body=_frame(reference, today, body, identity),
+        reference=reference,
+    )
+
+
+def digest(letter: Letter, *context: str) -> str:
+    """A check that the mail you looked at is the one that goes out (``context``:
+    what else it depends on, such as the mail it answers)."""
+    text = "\n".join([letter.to or "", letter.subject, letter.body, *context])
+    return hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
 def complaint_draft(

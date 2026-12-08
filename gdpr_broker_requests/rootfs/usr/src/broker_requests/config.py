@@ -48,6 +48,7 @@ PACK_OPTIONS = (
 )
 
 _EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
+_PHONE_RE = re.compile(r"^\+?[0-9(][0-9 ()/.-]{4,28}[0-9]$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
 _NOTIFY_RE = re.compile(r"^notify\.[a-z0-9_]+$")
 _TODO_RE = re.compile(r"^todo\.[a-z0-9_]+$")
@@ -88,6 +89,8 @@ class Identity:
     other_emails: tuple[str, ...] = ()
     # Profile pages of the person at companies whose web form asks for one (ContactOut).
     profile_urls: tuple[str, ...] = ()
+    # Only sent when you choose it with "Send details" on a request's page.
+    phone: str = ""
 
     @property
     def represented(self) -> bool:
@@ -189,6 +192,8 @@ class Config:
                 secrets[other] = "<you>"
             for url in person.profile_urls:
                 secrets[url] = "<profile>"
+            if person.phone:
+                secrets[person.phone] = "<phone>"
             if person.reply_to:
                 secrets[person.reply_to] = "<you>"
             if person.representative:
@@ -415,6 +420,10 @@ def _person(
         elif value.lower() not in (o.lower() for o in others):
             others.append(value)
     profiles = _profile_urls(item.get("profile_urls"), label, problems)
+    phone = _text(item, "phone")
+    if phone and not _PHONE_RE.match(phone):
+        phone = ""
+        problems.append(f"{label}: phone must be a phone number like +49 30 1234567")
     birth_raw = _text(item, "birth_date")
     birth: date | None = None
     if birth_raw:
@@ -449,6 +458,7 @@ def _person(
         packs=tuple(packs),
         other_emails=tuple(others),
         profile_urls=profiles,
+        phone=phone,
     )
     missing = [n for n, v in (("full_name", name), ("address", address)) if not v]
     if not missing:

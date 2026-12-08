@@ -409,6 +409,56 @@ status. Taking the person off a mailing, newsletter or advertising list
 ("aus unseren Verteilern entfernt") counts as an advertising block, not as
 deleted.
 
+### Sending details
+
+A company may ask for more details to identify the person (Art. 12(6)): the
+birth date, a phone number, the address it wrote to. Once a request has an
+answer, its page has a **Send details** box:
+
+- Tick what the company asked for: birth date, address, previous addresses,
+  other e-mail addresses, phone number (the per-person option `phone`), and
+  write your own words if needed. Nothing is ticked beforehand; a detail the
+  options lack is greyed out. The values are always those of the request's
+  person: a child's request only gets the child's details.
+- **Show the mail** shows the whole mail as it goes out: to whom, the subject
+  and the text. Only **Send this mail** sends it (after one more question);
+  **Discard** drops it. If anything changed in between (the options, the day,
+  a newer mail from the company), the app refuses: tick and look again.
+- The mail is a reply to the company's latest mail: to its sender (to the
+  request's address if that was a no-reply address), with "Re:" and the
+  company's subject plus the reference, and `In-Reply-To`/`References` set. It
+  says "wie erbeten, reiche ich zur Identifikation folgende Angaben nach:", then
+  only the ticked details and your text; no request text. For a represented
+  person it says who writes for whom. Delivery reports are no company mail, and
+  after a bounce there is no answer.
+- It is kept as a message of the request (stored before it goes out, so it is
+  never sent twice). A "Needs ID/action" request is "Sent" again (waiting for
+  the company), its to-do item and the "needs you" notification on the HA page
+  go away (a push to `notify_service` stays on your phone), and the event
+  `gdpr_broker_requests_details_sent` names the details (not their values).
+
+**The deadline** does not start anew, it rests: from the company's question
+(its latest mail) until you send the details, the month stands still (Art.
+12(6); EDPB Guidelines 01/2022 on the right of access, para. 159: "a
+suspension in time until the controller has obtained the information needed",
+if it asked without undue delay). So the deadline moves by those days; the
+request's note says how many. Answered the same day, it stays. In detail:
+
+- It rests only for a request that is "Needs ID/action", the company's question.
+  If the app took the question for an ordinary reply, set that status first.
+  Further details to the same question, or details nobody asked for, do not
+  move the deadline.
+- A company that asked only after the deadline gets no rest: the request is
+  overdue (with an admonition draft), and an admonition that went out stays with
+  its two weeks.
+- The question's day comes from the company's mail (its `Date`), but counts no
+  earlier than the request or your last mail to it, and no later than today.
+- The rest only holds if the company asked promptly and only for what it needs
+  to identify the person (EDPB para. 68, 70); the app does not judge that.
+
+Not offered in `dry_run`, for a paused company, while a mail is on its way or
+before ContactOut's profile check.
+
 ### Deadlines
 
 Companies have one month to answer (Art. 12(3)). On the deadline day the app
@@ -420,8 +470,10 @@ weeks. If those pass too, the app tells you again and the page shows a
 complaint draft for the data protection authority. The app never sends the
 complaint.
 
-"Needs ID/action" stops the clock: once you sent what was asked and set the
-status back to "Sent" or "Reply received", a new month starts. The same
+"Needs ID/action" stops the clock. With **Send details** it rests until you
+answer (see [Sending details](#sending-details)). If you sent what was asked
+another way and set the status back to "Sent" or "Reply received" by hand, a
+new month starts. The same
 happens when you set an overdue request back (the company asked for the
 extension of Art. 12(3)) or reopen a done one: a new month from that day, and
 a new admonition draft if that one passes too.
@@ -627,8 +679,9 @@ umlaut sorts like its base letter (Ä as A) and ß as ss. With several persons
 the page lists the mails by company and then by person.
 
 Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
-`_deadline` (deadline day), `_overdue`, `_admonition_sent` and
-`_admonition_expired`, each with `person` (the id), `broker`, `broker_slug`,
+`_deadline` (deadline day), `_overdue`, `_admonition_sent`,
+`_admonition_expired` and `_details_sent` (with `details`, the names of the
+details sent), each with `person` (the id), `broker`, `broker_slug`,
 `kind`, `reference`, `deadline` and `status` (an `_action_needed` for a
 letter-only company has `person`, `broker`, `broker_slug` and `reason`; a
 letter marked as posted fires `_sent` or `_admonition_sent` with `by_post:
@@ -644,7 +697,7 @@ and the app ticks it off once the step is resolved:
 
 | Item | When | Ticked off when |
 | --- | --- | --- |
-| `<id>: <company> – reply needed (<kind>)` | The company asked something (an ID document, more data) | The request no longer needs action: a new reply came, or you set the status on the page |
+| `<id>: <company> – reply needed (<kind>)` | The company asked something (an ID document, more data) | The request no longer needs action: a new reply came, you sent details, or you set the status on the page |
 | `… – send the request by post (<kind>)` | The company takes letters only, asked for a letter, got the last request by post, or the mail bounced | You mark the letter as posted |
 | `… – send the admonition (<kind>)` | The deadline passed | The admonition went out or is marked as posted |
 | `… – consider a complaint (<kind>)` | The two weeks of the admonition passed too | The request is done or you set another status |
@@ -719,6 +772,7 @@ changes it.
 | `persons` → `previous_addresses` | | Older addresses, one per entry |
 | `persons` → `other_emails` | | More e-mail addresses of the person (work, old ones), one per entry. They go to companies whose record asks for an e-mail, to the address and marketing traders the person wants and to custom brokers, not to credit agencies |
 | `persons` → `birth_date` | | `1970-01-31` or `31.01.1970` |
+| `persons` → `phone` | | Phone number, only sent when you tick it under [Send details](#sending-details) |
 | `persons` → `profile_urls` | | Links to the person's profile at companies whose [web form](#web-forms) asks for one (ContactOut, LinkedIn), one per entry; only shown on the app's page. A contactout.com link also counts for the [profile check](#contactout-profile-check) |
 | `persons` → `reply_to` | the mailbox | Own reply address (not read by the app) |
 | `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |

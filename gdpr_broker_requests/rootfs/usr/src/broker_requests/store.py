@@ -384,6 +384,15 @@ class Store:
                 ),
             )
 
+    def delete_message(self, request_id: int, message_id: str) -> None:
+        """Remove a stored outgoing mail that did not go out after all."""
+        with self._lock:
+            self._db.execute(
+                "DELETE FROM messages"
+                " WHERE request_id = ? AND message_id = ? AND direction = 'out'",
+                (request_id, message_id),
+            )
+
     def messages(self, request_id: int) -> list[Message]:
         with self._lock:
             rows = self._db.execute(

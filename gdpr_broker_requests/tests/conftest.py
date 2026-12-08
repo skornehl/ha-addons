@@ -147,6 +147,7 @@ class FakeReporter:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.notifications: list[tuple[str, str, str]] = []
+        self.dismissed: list[str] = []
         self.changes = 0
 
     def event(self, kind: str, data: Mapping[str, Any]) -> None:
@@ -154,6 +155,9 @@ class FakeReporter:
 
     def notify(self, key: str, title: str, message: str) -> None:
         self.notifications.append((key, title, message))
+
+    def dismiss(self, key: str) -> None:
+        self.dismissed.append(key)
 
     def changed(self) -> None:
         self.changes += 1
