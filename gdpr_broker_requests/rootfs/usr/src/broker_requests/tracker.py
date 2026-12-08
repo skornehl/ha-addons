@@ -256,6 +256,9 @@ class Tracker:
         self._found_links: dict[str, str] = {}
         self._search_next: dict[str, datetime] = {}  # searches that failed: not before
         self._unfinished_told: set[str] = set()  # forms begun without an answer, told
+        # Takes a "needs you" notification to send it once the mail is read (insights):
+        # (message row id, key, title, message) -> True if it took it.
+        self.notice_hold: Callable[[int, str, str, str], bool] | None = None
 
     def today(self) -> date:
         """The local day (letters are dated with it)."""
@@ -1938,7 +1941,7 @@ class Tracker:
             verdict = replies.Verdict(replies.REPLY, GUESSED_NOTE)
             note = GUESSED_NOTE
         with self.store.transaction():  # the reply and the status together, or neither
-            self._store_reply(request, mail, verdict, now)
+            row = self._store_reply(request, mail, verdict, now)
         status = self._reply_status(request, verdict)
         if status == "action_needed" and verdict.note == replies.CONFIRM_NOTE:
             self._remember_link(request, mail, now)
@@ -1955,12 +1958,14 @@ class Tracker:
             self._reporter.event("action_needed", {**data, "reason": "reply"})
             if self.form_by_app(self._reload(request)) is not None:
                 return  # the app sends the form itself; you hear if it cannot
-            self._reporter.notify(
-                f"request_{request.reference}",
-                f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you",
+            key = f"request_{request.reference}"
+            title = f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you"
+            message = (
                 f"{request.broker_name} answered the {request.kind} request "
-                f"({request.reference}): {note} Check the mail and the app's page.",
+                f"({request.reference}): {note} Check the mail and the app's page."
             )
+            if self.notice_hold is None or not self.notice_hold(row, key, title, message):
+                self._reporter.notify(key, title, message)
         elif status == "done" and request.status != "done":
             self._reporter.event("done", data)
 
@@ -1978,8 +1983,9 @@ class Tracker:
 
     def _store_reply(
         self, request: Request, mail: IncomingMail, verdict: replies.Verdict, now: datetime
-    ) -> None:
-        self.store.add_message(
+    ) -> int:
+        """Store the reply (and the status it brings); returns the mail's row id."""
+        row = self.store.add_message(
             request.id,
             direction="in",
             at=mail.date or now,
@@ -1990,7 +1996,7 @@ class Tracker:
             classification=verdict.status,
         )
         if verdict.note == replies.NOTICE_NOTE:
-            return  # a delay report or read receipt is kept, but it is no answer
+            return row  # a delay report or read receipt is kept, but it is no answer
         values: dict[str, Any] = {"reply_at": (mail.date or now).isoformat(timespec="seconds")}
         if verdict.by_post:
             values["post_asked"] = 1
@@ -2001,6 +2007,7 @@ class Tracker:
             values["status"] = status
             values["status_note"] = verdict.note
         self.store.update(request.id, now, **values)
+        return row
 
     # profile checks (profiles.CHECKS) ---------------------------------------------
 

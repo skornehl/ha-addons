@@ -19,7 +19,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import __version__, config, directory, letters, profiles
+from . import __version__, config, directory, insights, letters, profiles
 from .config import Config
 from .directory import Broker, Snapshot, name_key
 from .ha import BackgroundCaller, Caller, HaBridge, HaMqtt, SupervisorApi
@@ -96,6 +96,19 @@ def connection_checks(cfg: Config) -> list[str]:
             _LOGGER.warning("IMAP login failed: %s", cfg.redact(err))
             problems.append(f"IMAP login failed: {cfg.redact(err)}")
     return problems
+
+
+def mail_reader(cfg: Config, store: Store, bridge: HaBridge) -> insights.Insights | None:
+    """The language model that reads the companies' mails, if ``ollama_url`` is set."""
+    if not cfg.ollama_url:
+        return None
+    return insights.Insights(
+        cfg,
+        store,
+        insights.Ollama(cfg.ollama_url, cfg.ollama_model),
+        bridge,
+        language=cfg.summary_language,
+    )
 
 
 def todo_sync(
@@ -226,6 +239,14 @@ def run(cfg: Config) -> int:
         ),
     )
     tracker_ref.append(tracker)
+    reader_ai = mail_reader(cfg, store, bridge)
+    if reader_ai is not None:
+        tracker.notice_hold = reader_ai.hold
+        bridge.add_listener(reader_ai.wake)  # a new reply: read it now
+        reader_ai.start()
+    else:
+        # notifications held by an earlier run that had it on
+        insights.flush_held(store, bridge)
     tracker.recover_pending()
     tracker.close_removed()  # before the to-do list sees them
     tracker.sync_brokers(hold_new=not cfg.dry_run)  # a new app version may bring new brokers
@@ -263,7 +284,11 @@ def run(cfg: Config) -> int:
         update_directory=update_directory,
         wake=wake.set,
         warnings=tuple(warnings),
-        problems=todos.problems if todos is not None else list,
+        problems=lambda: [
+            *(todos.problems() if todos is not None else []),
+            *(reader_ai.problems() if reader_ai is not None else []),
+        ],
+        insights=reader_ai,
     )
     server = serve(app)
 
@@ -302,6 +327,9 @@ def run(cfg: Config) -> int:
         wake.wait(TICK_SECONDS)
 
     server.shutdown()
+    if reader_ai is not None:
+        reader_ai.stop()
+        reader_ai.join(STOP_WAIT_SECONDS)
     if mqtt_link is not None:
         mqtt_link.stop()
     if caller is not None:

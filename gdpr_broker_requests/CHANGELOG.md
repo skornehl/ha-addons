@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+
+- New, optional: a local language model reads the companies' mails. With `ollama_url` set to an Ollama server (e.g. the Ollama app, `http://76e18fb5-ollama:11434`) and `ollama_model` (default `qwen2.5:7b`), each mail gets a one-sentence summary, what the company asks for, what it offers, the next step and a category, in `summary_language` (`de` or `en`).
+- Shown on the request's page (**Summary of the latest mail**, with **Read again**), under each mail and in the overview's note column. The "needs you" notification waits for the summary (at most 15 minutes) and carries it. Details the company asked for start ticked under **Send details**; nothing is sent without your click.
+- Only a hint: the model never sets a status. An ask is only listed with the words of the mail that say so (an invented ask is dropped), and the page points out where the model reads a mail differently from the status.
+- Only the company's own text goes to the model, without the quoted request and with names, addresses and e-mail addresses replaced. It reads in the background, one mail at a time, newest first; at the start the mails of open requests once. A mail it cannot read is tried three times; when Ollama is away or lacks the model, the overview says so and notifications go out without a summary.
+
 ## 0.11.0
 
 - New **Send details** on a request's page, once the company answered: answer its question for details to identify the person (Art. 12(6) GDPR) in the same thread. Tick birth date, address, previous addresses, other e-mail addresses or phone number, and add your own words if needed. Nothing is ticked beforehand, details the options lack are greyed out, and the values are always those of the request's person (a child's request only gets the child's details).

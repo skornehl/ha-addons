@@ -75,6 +75,16 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_request ON messages (request_id);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS insights (
+    message_id INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+    state TEXT NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0,
+    next_try TEXT,
+    model TEXT,
+    at TEXT NOT NULL,
+    result TEXT,
+    error TEXT
+);
 """
 
 
@@ -140,6 +150,24 @@ class Message:
     message_id: str | None
     body: str | None
     classification: str | None
+
+
+# What the language model made of a company's mail (see insights): queued (to be
+# read, at next_try at the earliest), done (result: JSON), failed (gave up) or
+# skipped (nothing to read, e.g. a delivery report).
+INSIGHT_STATES = ("queued", "done", "failed", "skipped")
+
+
+@dataclass
+class Insight:
+    message_id: int
+    state: str
+    tries: int
+    next_try: str | None
+    model: str | None
+    at: str
+    result: str | None
+    error: str | None
 
 
 _REQUEST_COLUMNS = [f.name for f in fields(Request)]
@@ -367,9 +395,10 @@ class Store:
         message_id: str | None,
         body: str | None,
         classification: str | None,
-    ) -> None:
+    ) -> int:
+        """Store a mail; returns its row id."""
         with self._lock:
-            self._db.execute(
+            cursor = self._db.execute(
                 "INSERT INTO messages (request_id, direction, at, subject, sender, message_id,"
                 " body, classification) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
@@ -383,6 +412,7 @@ class Store:
                     classification,
                 ),
             )
+        return int(cursor.lastrowid or 0)
 
     def delete_message(self, request_id: int, message_id: str) -> None:
         """Remove a stored outgoing mail that did not go out after all."""
@@ -400,6 +430,12 @@ class Store:
             ).fetchall()
         return [Message(*row) for row in rows]
 
+    def message(self, message_id: int) -> Message | None:
+        """A stored mail by its row id."""
+        with self._lock:
+            row = self._db.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+        return None if row is None else Message(*row)
+
     def has_message(self, request_id: int, message_id: str) -> bool:
         with self._lock:
             row = self._db.execute(
@@ -407,6 +443,88 @@ class Store:
                 (request_id, message_id),
             ).fetchone()
         return row is not None
+
+    # insights (what the language model made of a company's mail) -------------------
+
+    def insight(self, message_id: int) -> Insight | None:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM insights WHERE message_id = ?", (message_id,)
+            ).fetchone()
+        return None if row is None else Insight(*row)
+
+    def insights_of(self, request_id: int) -> dict[int, Insight]:
+        """The insights of a request's mails, by message row id."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT i.* FROM insights i JOIN messages m ON m.id = i.message_id"
+                " WHERE m.request_id = ?",
+                (request_id,),
+            ).fetchall()
+        return {row[0]: Insight(*row) for row in rows}
+
+    def set_insight(
+        self,
+        message_id: int,
+        now: datetime,
+        *,
+        state: str,
+        tries: int = 0,
+        next_try: datetime | None = None,
+        model: str | None = None,
+        result: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        if state not in INSIGHT_STATES:
+            raise ValueError(f"unknown insight state {state!r}")
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO insights (message_id, state, tries, next_try, model, at, result,"
+                " error) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (message_id) DO UPDATE SET"
+                " state = excluded.state, tries = excluded.tries, next_try = excluded.next_try,"
+                " model = excluded.model, at = excluded.at, result = excluded.result,"
+                " error = excluded.error",
+                (
+                    message_id,
+                    state,
+                    tries,
+                    next_try.isoformat(timespec="seconds") if next_try else None,
+                    model,
+                    now.isoformat(timespec="seconds"),
+                    result,
+                    error,
+                ),
+            )
+
+    def insight_queue(
+        self, since_id: int, now: datetime | None = None, first: Iterable[int] = ()
+    ) -> list[int]:
+        """Company mails the language model should read, in order: those in ``first``,
+        then the newest. A mail without an insight counts if its request is open or
+        its row id is ``since_id`` or later (older closed ones are left alone); a queued
+        one once its next try is due at ``now`` (None: any time)."""
+        marks = ",".join("?" for _ in OPEN_STATUSES)
+        due = "" if now is None else " AND (i.next_try IS NULL OR i.next_try <= ?)"
+        params: tuple[Any, ...] = (*OPEN_STATUSES, since_id)
+        if now is not None:
+            params = (*params, now.isoformat(timespec="seconds"))
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT m.id FROM messages m JOIN requests r ON r.id = m.request_id"  # noqa: S608 - only marks
+                " LEFT JOIN insights i ON i.message_id = m.id WHERE m.direction = 'in' AND ("
+                f"(i.message_id IS NULL AND (r.status IN ({marks}) OR m.id >= ?))"
+                f" OR (i.state = 'queued'{due})) ORDER BY m.id DESC",
+                params,
+            ).fetchall()
+        ids = [row[0] for row in rows]
+        present = set(ids)
+        wanted = [i for i in dict.fromkeys(first) if i in present]
+        return [*wanted, *(i for i in ids if i not in set(wanted))]
+
+    def last_message_id(self) -> int:
+        with self._lock:
+            row = self._db.execute("SELECT max(id) FROM messages").fetchone()
+        return int(row[0] or 0)
 
     # meta -----------------------------------------------------------------------
 
