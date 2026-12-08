@@ -490,6 +490,12 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
     "submitted" as proof. Or why the mailed request stands, if its form does not take
     this kind."""
     tracker = app.tracker
+    if tracker.form_by_app(request) is not None:
+        return (
+            "<h2>Web form</h2><div class=card><p>The app sends this form itself "
+            "(submit_web_forms) in its next run, once. If it cannot, the link and the values "
+            "show here.</p></div>"
+        )
     form = tracker.form_offered(request)
     if form is None:
         reason = webforms.by_mail(request)
@@ -519,8 +525,13 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
         f'<p><a class=button href="{_e(form.url)}" target=_blank rel="noopener noreferrer">'
         f"Open the form</a> <span class=muted>{_e(form.url)}</span></p>",
         f"<table class=form>{''.join(rows)}</table>",
-        "<p class=muted>The app never fills in or sends the form: it has a human check. "
-        f"Checked {_e(form.checked)}.</p>",
+        "<p class=muted>"
+        + (
+            "The app sends this form itself only with submit_web_forms, once. "
+            if form.auto is not None
+            else "The app never fills in or sends the form: it has a human check. "
+        )
+        + f"Checked {_e(form.checked)}.</p>",
     ]
     if paused:
         parts.append("<p class=muted>Paused: resume the company to mark it as submitted.</p>")

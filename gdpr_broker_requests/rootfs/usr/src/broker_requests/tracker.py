@@ -8,6 +8,7 @@ are only ever drafts.
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import logging
 import re
@@ -47,6 +48,18 @@ META_PAUSED = "paused_brokers"
 META_POST_REFERENCES = "post_references"
 # Confirmation links waiting to be opened once: {"<reference>": "<url>"}.
 META_CONFIRM_LINKS = "confirmation_links"
+META_OPENED_LINKS = "confirmation_links_opened"  # hashes: a link is never opened twice
+MAX_OPENED_LINKS = 200
+# What a form or link the app handled resets, as a letter by post does.
+_RESTART = {
+    "reminded_at": None,
+    "overdue_at": None,
+    "admonition_text": None,
+    "admonition_sent_at": None,
+    "admonition_deadline": None,
+    "admonition_reminded_at": None,
+    "admonition_posted_on": None,
+}
 # A web form the network kept from sending: tried again after this, at most FORM_TRIES times.
 FORM_RETRY = timedelta(hours=1)
 FORM_TRIES = 3
@@ -206,6 +219,7 @@ class Tracker:
         self._skipped: deque[str] = deque(maxlen=MAX_SKIPPED)
         self._web = web
         self._form_tries: dict[str, tuple[int, datetime]] = {}
+        self._forms_tried: set[str] = set()  # sent or about to be, in this process
 
     def today(self) -> date:
         """The local day (letters are dated with it)."""
@@ -1575,6 +1589,8 @@ class Tracker:
         self._reporter.event("reply", data)
         if status == "action_needed" and request.status != "action_needed":
             self._reporter.event("action_needed", {**data, "reason": "reply"})
+            if self.form_by_app(self._reload(request)) is not None:
+                return  # the app sends the form itself; you hear if it cannot
             self._reporter.notify(
                 f"request_{request.reference}",
                 f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you",
@@ -1639,10 +1655,16 @@ class Tracker:
         if not self.cfg.submit_web_forms or self.cfg.dry_run:
             return None
         form = webforms.waits_for_app(request)
-        if form is None or self.cfg.person(request.person_id) is None:
+        if (
+            form is None
+            or request.reference in self._forms_tried
+            or self.cfg.person(request.person_id) is None
+            or self.request_paused(request)
+        ):
             return None
-        if self._app_messages(request, webforms.SUBMITTED) or self._app_messages(
-            request, webforms.NOT_SENT
+        if any(
+            self._app_messages(request, suffix)
+            for suffix in (webforms.SUBMITTED, webforms.NOT_SENT, webforms.SENDING)
         ):
             return None  # tried before, or submitted by hand
         return form
@@ -1666,13 +1688,14 @@ class Tracker:
         for request in self.store.open():
             form = self.form_by_app(request)
             person = self.cfg.person(request.person_id)
-            if form is None or person is None or self.request_paused(request):
+            if form is None or person is None:
                 continue
             tries, after = self._form_tries.get(request.reference, (0, now))
             if after > now:
                 continue
+            http = self._web()
             try:
-                answer = webforms.submit(form, self._web(), person.email)
+                prepared = webforms.prepare(form, http, person.email)
             except webforms.NotSent as err:
                 if err.retry and tries + 1 < FORM_TRIES:
                     self._form_tries[request.reference] = (tries + 1, now + FORM_RETRY)
@@ -1687,6 +1710,12 @@ class Tracker:
                 done.append(self._form_not_sent(request, form, err.problem))
                 continue
             self._form_tries.pop(request.reference, None)
+            # Never twice: noted (and committed) before anything goes out. If that
+            # fails, nothing is sent; if the app stops while sending, the note
+            # says to check it.
+            self._forms_tried.add(request.reference)
+            self._form_sending(request, form)
+            answer = webforms.send(form, http, prepared)
             done.append(self._form_sent(request, form, answer))
         if done:
             self._reporter.changed()
@@ -1721,6 +1750,22 @@ class Tracker:
         )
         return self._reload(request)
 
+    def _form_sending(self, request: Request, form: webforms.WebForm) -> None:
+        now = self._clock()
+        with self.lock, self.store.transaction():
+            self.store.add_message(
+                request.id,
+                direction="out",
+                at=now,
+                subject=f"Web form {form.url}",
+                sender=None,
+                message_id=None,
+                body=f"The app sends the web form {form.url} at "
+                f"{now.isoformat(timespec='seconds')}; what it answered follows.",
+                classification=f"{request.kind}{webforms.SENDING}",
+            )
+            self.store.update(request.id, now, status_note=webforms.UNSURE_NOTE)
+
     def _form_sent(
         self, request: Request, form: webforms.WebForm, answer: webforms.Answer
     ) -> Request:
@@ -1738,8 +1783,7 @@ class Tracker:
                 "status": "sent",
                 "status_note": webforms.APP_SENT_NOTE.format(day=f"{today:%d.%m.%Y}"),
                 "deadline": add_months(today, 1).isoformat(),
-                "reminded_at": None,
-                "overdue_at": None,
+                **_RESTART,
             }
         else:
             values = {"status_note": webforms.UNSURE_NOTE}
@@ -1793,17 +1837,25 @@ class Tracker:
             or self._app_messages(request, webforms.LINK_OPENED)
         ):
             return
-        # when the app read it, not the mail's own Date (it may lack a time zone)
-        sent = [
-            m
-            for m in self._app_messages(request, webforms.SUBMITTED)
-            if (m.body or "").startswith(webforms.APP_SENT)
+        # now: when the app read it, not the mail's own Date (it may lack a time zone)
+        if not self._sent_by_app_lately(request, now):
+            return
+        # Which submission does it confirm? With two of the app's own (two persons)
+        # the link is left to you.
+        others = [
+            r
+            for r in self.store.open()
+            if r.id != request.id
+            and webforms.form_for(r.broker_slug, r.kind) is form
+            and self._sent_by_app_lately(r, now)
         ]
-        recent = any(
-            timedelta(0) <= now - datetime.fromisoformat(m.at) <= timedelta(days=webforms.LINK_DAYS)
-            for m in sent
-        )
-        if not recent:
+        if others:
+            _LOGGER.info(
+                "%s sent a confirmation mail for %s; it is left to you (more than one form "
+                "the app sent)",
+                request.broker_name,
+                request.reference,
+            )
             return
         link = webforms.confirmation_link(form, mail.sender, mail.links)
         if link is None:
@@ -1817,6 +1869,23 @@ class Tracker:
         links = self._pending_links()
         links[request.reference] = link
         self.store.set_meta(META_CONFIRM_LINKS, json.dumps(links, sort_keys=True))
+
+    def _sent_by_app_lately(self, request: Request, now: datetime) -> bool:
+        """The request's last web form submission is the app's own, within LINK_DAYS."""
+        sent = self._app_messages(request, webforms.SUBMITTED)
+        if not sent:
+            return False
+        last = max(sent, key=lambda m: m.at)
+        return (last.body or "").startswith(webforms.APP_SENT) and timedelta(0) <= (
+            now - datetime.fromisoformat(last.at)
+        ) <= timedelta(days=webforms.LINK_DAYS)
+
+    def _opened_links(self) -> list[str]:
+        try:
+            raw = json.loads(self.store.get_meta(META_OPENED_LINKS) or "[]")
+        except ValueError:
+            return []
+        return [str(h) for h in raw] if isinstance(raw, list) else []
 
     def _pending_links(self) -> dict[str, str]:
         try:
@@ -1844,8 +1913,11 @@ class Tracker:
             ):
                 continue
             form = webforms.form_for(request.broker_slug, request.kind)
-            if form is None:
+            key = hashlib.sha256(url.encode()).hexdigest()
+            opened = self._opened_links()
+            if form is None or key in opened:
                 continue
+            self.store.set_meta(META_OPENED_LINKS, json.dumps([*opened, key][-MAX_OPENED_LINKS:]))
             answer = webforms.open_link(form, self._web(), url)
             done.append(self._link_opened(request, answer))
         if done:
@@ -1855,11 +1927,11 @@ class Tracker:
     def _link_opened(self, request: Request, answer: webforms.Answer) -> Request:
         now = self._clock()
         today = self._today()
-        parts = urllib.parse.urlsplit(answer.url)
-        shown = f"{parts.scheme}://{parts.netloc}{parts.path}"  # not the token in the query
+        # Only the site: path and query may carry the token.
+        host = urllib.parse.urlsplit(answer.url).hostname or "?"
         body = (
-            f"Opened by the app: {shown} at {now.isoformat(timespec='seconds')}, "
-            f"HTTP {answer.status}."
+            f"Opened by the app: the confirmation link of the company's mail on {host} at "
+            f"{now.isoformat(timespec='seconds')}, HTTP {answer.status}."
         )
         if answer.text:
             body += f"\n\nWhat the page showed:\n{answer.text}"
@@ -1868,8 +1940,7 @@ class Tracker:
                 "status": "sent",
                 "status_note": webforms.LINK_OPENED_NOTE.format(day=f"{today:%d.%m.%Y}"),
                 "deadline": add_months(today, 1).isoformat(),
-                "reminded_at": None,
-                "overdue_at": None,
+                **_RESTART,
             }
         else:
             values = {"status_note": webforms.LINK_MORE_NOTE.format(problem=answer.problem)}

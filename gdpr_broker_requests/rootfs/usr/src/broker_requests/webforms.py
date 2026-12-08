@@ -41,6 +41,7 @@ NOT_IN_OPTIONS = "(not in the options)"
 # The classification of the message "Submitted via the web form" keeps: "<kind>, web form".
 SUBMITTED = ", web form"
 NOT_SENT = ", web form not sent"  # the app tried, nothing went out
+SENDING = ", web form sending"  # written before the app sends: never twice, even after a crash
 LINK_OPENED = ", confirmation link"
 APP_SENT = "Sent by the app via"  # how the body of the app's own submission starts
 APP_SENT_NOTE = "Sent by the app via the web form on {day}."
@@ -56,7 +57,9 @@ LINK_MORE_NOTE = (
 )
 LINK_DAYS = 14  # a confirmation mail later than this after the form is left to you
 MAX_PROOF = 20000  # characters of an answer page kept as proof
-_LINK_WORDS = ("confirm", "verif", "bestaetig", "bestätig", "activat", "optin", "opt-in", "token")
+_LINK_WORDS = ("confirm", "verif", "bestaetig", "bestätig", "activat", "optin", "opt-in")
+# A confirmation page that says something went wrong, whatever else it says.
+_LINK_FAILED = ("expired", "invalid", "abgelaufen", "ungültig", "not found", "error", "fehler")
 _CHECKS = ("recaptcha", "hcaptcha", "turnstile", 'captcha-on-form-submit="true"')
 _SCRIPT_RE = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -71,6 +74,8 @@ class GoogleForm:
 
     entry: str  # e.g. entry.1596228221
     done: tuple[str, ...]  # text of the answer page that confirms it, lower case
+    # text of the page behind the confirmation link that confirms it, lower case
+    link_done: tuple[str, ...] = ()
 
 
 class NotSent(Exception):
@@ -91,6 +96,14 @@ class Answer:
     url: str
     text: str  # the page as text, for the proof
     problem: str = ""
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """A form checked and ready to send: where to and what."""
+
+    target: str
+    data: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -200,6 +213,7 @@ FORMS: Mapping[str, WebForm] = {
             auto=GoogleForm(
                 entry="entry.1596228221",
                 done=("confirmation link", "sent an email to your address"),
+                link_done=("confirmed", "verified", "bestätigt", "successfully"),
             ),
             link_domains=("growbots.com",),
         ),
@@ -365,12 +379,15 @@ def page_text(page: str) -> str:
 
 
 def submit(form: WebForm, http: Http, email: str) -> Answer:
-    """Send ``form`` (one with ``auto``) with the e-mail address only.
+    """Check ``form`` (one with ``auto``) and send it with the e-mail address only."""
+    return send(form, http, prepare(form, http, email))
 
-    Raises NotSent if nothing went out: the form is gone, changed or got a human
-    check, or the network failed before sending. After the POST it never raises:
-    an unclear answer is an Answer with ok False (it may have gone through, so the
-    app does not send it again).
+
+def prepare(form: WebForm, http: Http, email: str) -> Prepared:
+    """Open the form and check it is still as checked by hand; nothing is sent.
+
+    Raises NotSent if the form is gone, changed or got a human check, or the
+    network failed (``retry``).
     """
     auto = form.auto
     if auto is None:
@@ -395,14 +412,27 @@ def submit(form: WebForm, http: Http, email: str) -> Answer:
     if seed is not None:
         data["fbzx"] = seed.group(1)
         data["partialResponse"] = f'[null,null,"{seed.group(1)}"]'
-    target = form.url.replace("/viewform", "/formResponse")
+    return Prepared(form.url.replace("/viewform", "/formResponse"), data)
+
+
+def send(form: WebForm, http: Http, prepared: Prepared) -> Answer:
+    """Send a prepared form. Never raises: an unclear answer is an Answer with ok
+    False (it may have gone through, so the app does not send it again)."""
+    auto = form.auto
+    target = prepared.target
     try:
-        answer = http.post(target, data)
+        answer = http.post(target, prepared.data)
     except _NET_ERRORS as err:
         return Answer(False, 0, target, "", f"no answer: {type(err).__name__}")
     text = page_text(answer.text)
     lowered = text.lower().replace("\u2019", "'")
-    ok = answer.status == 200 and any(mark in lowered for mark in auto.done)
+    ok = (
+        auto is not None
+        and answer.status == 200
+        and any(mark in lowered for mark in auto.done)
+        # the form shown again (a check failed) is no confirmation, whatever it says
+        and auto.entry not in answer.text
+    )
     problem = "" if ok else f"HTTP {answer.status}, no confirmation on the page"
     return Answer(ok, answer.status, target, text, problem)
 
@@ -429,7 +459,9 @@ def confirmation_link(form: WebForm, sender: str, links: Iterable[str]) -> str |
     found = {
         link
         for link in (raw.strip().rstrip(".,;:)>]'\"") for raw in links)
-        if _on(link, domains) and any(word in link.lower() for word in _LINK_WORDS)
+        if _on(link, domains)
+        and "#" not in link  # a fragment is never sent: such a link needs a browser
+        and any(word in link.lower() for word in _LINK_WORDS)
     }
     return found.pop() if len(found) == 1 else None
 
@@ -437,23 +469,30 @@ def confirmation_link(form: WebForm, sender: str, links: Iterable[str]) -> str |
 def open_link(form: WebForm, http: Http, url: str, redirects: int = 3) -> Answer:
     """GET a confirmation link once; redirects only within the company's domains.
 
-    ok when the final page answers 200 and asks for nothing more (no form on it).
+    ok when the final page answers 200, asks for nothing more (no form on it) and
+    says the request is confirmed (``link_done``), not that something went wrong.
     """
+    done = form.auto.link_done if form.auto is not None else ()
     current = url
     for _ in range(redirects + 1):
         if not _on(current, form.link_domains):
             return Answer(False, 0, current, "", "the link leads off the company's site")
         try:
             page: Page = http.get(current)
+            if page.status in (301, 302, 303, 307, 308) and page.location:
+                current = urljoin(current, page.location)
+                continue
         except _NET_ERRORS as err:
             return Answer(False, 0, current, "", f"no answer: {type(err).__name__}")
-        if page.status in (301, 302, 303, 307, 308) and page.location:
-            current = urljoin(current, page.location)
-            continue
         text = page_text(page.text)
+        lowered = text.lower()
         if page.status != 200:
             return Answer(False, page.status, current, text, f"HTTP {page.status}")
         if "<form" in page.text.lower():
             return Answer(False, page.status, current, text, "the page has a form")
+        if any(mark in lowered for mark in _LINK_FAILED):
+            return Answer(False, page.status, current, text, "the page reports a problem")
+        if not any(mark in lowered for mark in done):
+            return Answer(False, page.status, current, text, "the page does not confirm it")
         return Answer(True, page.status, current, text)
     return Answer(False, 0, current, "", "too many redirects")

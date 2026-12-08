@@ -4,23 +4,26 @@ client: no test reaches a real form or link. Only invented persons."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import sqlite3
 from collections.abc import Mapping
+from datetime import timedelta
 from email.message import EmailMessage
 from http.client import IncompleteRead
 from typing import Any
 
 import pytest
 
-from broker_requests import config, mailbox, replies, todo, webforms
+from broker_requests import config, mailbox, replies, todo, web, webforms
 from broker_requests.directory import Snapshot
 from broker_requests.mailbox import IncomingMail
 from broker_requests.store import Request
-from broker_requests.tracker import FORM_RETRY, META_CONFIRM_LINKS, add_months
+from broker_requests.tracker import FORM_RETRY, META_CONFIRM_LINKS, Tracker, add_months
 from broker_requests.webclient import Page, UrllibHttp
-from conftest import EMAIL, NAME, Clock, Rig, options
-from test_webforms import ask_for_form, traders
+from conftest import CHILD, EMAIL, ME, NAME, Clock, Rig, options
+from test_webforms import app_for, ask_for_form, traders
 
 GROWBOTS = webforms.FORMS["growbots"]
 FORM_PAGE = (
@@ -195,6 +198,11 @@ def test_the_app_sends_the_form_once_and_keeps_proof(
     rig, http = auto_rig(snapshot, clock)
     asked = ask_for_form(rig, "growbots", "objection")
     assert webforms.waits_for_app(asked) is GROWBOTS
+    # the app's turn: no "needs you", and the page says the app sends it
+    assert not rig.reporter.notifications
+    page = web.render_request(app_for(rig, snapshot), "", asked.reference)
+    assert page is not None and "The app sends this form itself" in page
+    assert "Copy" not in page
     clock.advance(days=3)
     rig.tracker.web_forms()
     request = reload(rig, asked)
@@ -351,6 +359,12 @@ def test_the_confirmation_link_of_a_mail() -> None:
         "javascript:confirm(1)",
     ):
         assert webforms.confirmation_link(GROWBOTS, sender, [link]) is None, link
+    # a token after # is never sent: it needs a browser
+    assert webforms.confirmation_link(GROWBOTS, sender, [LINK + "#t=1"]) is None
+    # a login or opt-out link with a token is no confirmation
+    assert (
+        webforms.confirmation_link(GROWBOTS, sender, ["https://growbots.com/login?token=1"]) is None
+    )
     # two candidates: which one? left to you
     two = [LINK, "https://app.growbots.com/verify?token=2"]
     assert webforms.confirmation_link(GROWBOTS, sender, two) is None
@@ -396,8 +410,9 @@ def test_the_app_opens_the_confirmation_link_once(snapshot: Snapshot, clock: Clo
     assert request.deadline == add_months(today, 1).isoformat()
     proof = out_messages(rig, request)[-1]
     assert proof.classification == "objection, confirmation link"
-    assert "https://app.growbots.com/gdpr/confirm" in proof.body
-    assert "secret-token" not in proof.body  # the token stays out of the proof
+    assert "app.growbots.com" in proof.body
+    # the token stays out of the proof, also when it is in the path
+    assert "secret-token" not in proof.body and "gdpr" not in proof.body
     assert "your request is confirmed" in proof.body
     assert rig.store.get_meta(META_CONFIRM_LINKS) is None
     assert http.calls.count(("GET", LINK, None)) == 1
@@ -415,6 +430,10 @@ def test_the_app_opens_the_confirmation_link_once(snapshot: Snapshot, clock: Clo
         ([Page(410, LINK, "gone")], "HTTP 410"),
         ([TimeoutError()], "no answer: TimeoutError"),
         ([IncompleteRead(b"")], "no answer: IncompleteRead"),
+        ([Page(302, LINK, "", "https://[x")], "no answer: ValueError"),
+        # an app shell that needs JavaScript, or a page that says nothing
+        ([Page(200, LINK, "<div id=root></div><script>confirmed()</script>")], "not confirm"),
+        ([Page(200, LINK, "<p>This link has expired, not confirmed.</p>")], "reports a problem"),
     ],
 )
 def test_a_link_that_asks_for_more_is_left_to_you(
@@ -520,3 +539,128 @@ def test_the_client_opens_https_only(url: str) -> None:
         client.get(url)
     with pytest.raises(ValueError, match="only https"):
         client.post(url, {})
+
+
+def test_a_form_shown_again_is_no_confirmation() -> None:
+    again = FakeHttp(
+        {
+            GROWBOTS.url: [Page(200, GROWBOTS.url, FORM_PAGE)],
+            response_url(): [Page(200, response_url(), FORM_PAGE + DONE_PAGE)],
+        }
+    )
+    answer = webforms.submit(GROWBOTS, again, EMAIL)
+    assert not answer.ok
+
+
+class FailingWrites:
+    """Makes the store fail on messages with this classification suffix."""
+
+    def __init__(self, rig: Rig, suffix: str) -> None:
+        self.add = rig.store.add_message
+        self.suffix = suffix
+
+    def __call__(self, request_id: int, **kw: Any) -> Any:
+        if (kw.get("classification") or "").endswith(self.suffix):
+            raise sqlite3.OperationalError("database or disk is full")
+        return self.add(request_id, **kw)
+
+
+def test_never_twice_when_the_proof_cannot_be_written(
+    snapshot: Snapshot, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, http = auto_rig(snapshot, clock)
+    asked = ask_for_form(rig, "growbots", "objection")
+    monkeypatch.setattr(rig.store, "add_message", FailingWrites(rig, webforms.SUBMITTED))
+    with pytest.raises(sqlite3.OperationalError):
+        rig.tracker.web_forms()
+    assert len(http.posts()) == 1
+    for _ in range(3):  # the next runs, and after a restart
+        clock.advance(minutes=1)
+        with contextlib.suppress(sqlite3.OperationalError):
+            rig.tracker.web_forms()
+    again = Tracker(rig.cfg, rig.store, list(rig.tracker.brokers.values()), {}, web=http)
+    again.web_forms()
+    assert len(http.posts()) == 1
+    # what is left: check it yourself
+    request = reload(rig, asked)
+    assert request.status_note == webforms.UNSURE_NOTE
+    assert rig.tracker.form_offered(request) is GROWBOTS
+    assert out_messages(rig, request)[-1].classification == "objection, web form sending"
+
+
+def test_nothing_is_sent_when_the_note_before_cannot_be_written(
+    snapshot: Snapshot, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, http = auto_rig(snapshot, clock)
+    ask_for_form(rig, "growbots", "objection")
+    monkeypatch.setattr(rig.store, "add_message", FailingWrites(rig, webforms.SENDING))
+    with pytest.raises(sqlite3.OperationalError):
+        rig.tracker.web_forms()
+    assert http.posts() == []
+
+
+def test_the_app_resets_an_old_admonition(snapshot: Snapshot, clock: Clock) -> None:
+    rig, _ = auto_rig(snapshot, clock)
+    request = rig.store.latest("growbots", "objection", "max")
+    assert request is not None
+    clock.set_day(add_months(clock.today(), 1) + timedelta(days=1))
+    rig.tracker.check_deadlines()
+    rig.tracker.send_admonition(request.reference)
+    assert reload(rig, request).admonition_sent_at
+    asked = ask_for_form(rig, "growbots", "objection")
+    assert asked.status == "action_needed"
+    rig.tracker.web_forms()
+    sent = reload(rig, asked)
+    assert sent.status == "sent"
+    assert sent.admonition_sent_at is None and sent.admonition_text is None
+    assert sent.admonition_deadline is None and sent.overdue_at is None
+
+
+def test_two_persons_leave_the_link_to_you(snapshot: Snapshot, clock: Clock) -> None:
+    http = working_form((LINK, [Page(200, LINK, CONFIRMED_PAGE)]))
+    cfg = config.from_mapping(
+        options(persons=[ME, CHILD], submit_web_forms=True, open_confirmation_links=True)
+    )
+    rig = Rig(snapshot, cfg, clock, brokers=traders(), web=http)
+    rig.tracker.send_due()
+    asked = []
+    for person in ("max", "kind1"):
+        request = rig.store.latest("growbots", "objection", person)
+        assert request is not None
+        rig.tracker.apply_mail(
+            IncomingMail(
+                uid=1,
+                subject=f"AW: Antrag (Mein Zeichen: {request.reference})",
+                sender="noreply@elsewhere.example",
+                message_id=f"<form-{request.reference}@example>",
+                text="Bitte nutzen Sie unser Web-Formular.",
+            )
+        )
+        asked.append(request)
+    rig.tracker.web_forms()
+    assert len(http.posts()) == 2
+    for request in asked:
+        rig.tracker.apply_mail(confirmation_mail(request))
+    rig.tracker.web_forms()
+    assert not [c for c in http.calls if c[1] == LINK]  # which one? left to you
+    assert all(reload(rig, r).status_note == replies.CONFIRM_NOTE for r in asked)
+
+
+def test_no_link_after_you_sent_the_form_again(snapshot: Snapshot, clock: Clock) -> None:
+    http = FakeHttp(
+        {
+            GROWBOTS.url: [Page(200, GROWBOTS.url, FORM_PAGE)],
+            response_url(): [Page(200, response_url(), "<p>Hmm</p>")],
+            LINK: [Page(200, LINK, CONFIRMED_PAGE)],
+        }
+    )
+    rig, _ = auto_rig(snapshot, clock, http=http)
+    asked = ask_for_form(rig, "growbots", "objection")
+    rig.tracker.web_forms()
+    assert reload(rig, asked).status_note == webforms.UNSURE_NOTE
+    clock.advance(minutes=10)
+    rig.tracker.mark_form_submitted(asked.reference, clock.today())  # sent by hand
+    clock.advance(minutes=10)
+    rig.tracker.apply_mail(confirmation_mail(asked))
+    rig.tracker.web_forms()
+    assert not [c for c in http.calls if c[1] == LINK]
