@@ -21,7 +21,7 @@ from typing import Any
 
 from . import __version__, config, directory, letters
 from .config import Config
-from .directory import Broker, Snapshot
+from .directory import Broker, Snapshot, name_key
 from .ha import BackgroundCaller, Caller, HaBridge, HaMqtt, SupervisorApi
 from .mailbox import ImapReader, SmtpSender
 from .store import Store
@@ -71,8 +71,11 @@ def _held_names(held: list[tuple[str, Broker]], cfg: Config) -> str:
     for person, broker in held:
         ids.setdefault(broker.name, []).append(person)
     if len(cfg.persons) <= 1:
-        return ", ".join(sorted(ids))
-    return ", ".join(f"{name} ({', '.join(keys)})" for name, keys in sorted(ids.items()))
+        return ", ".join(sorted(ids, key=name_key))
+    return ", ".join(
+        f"{name} ({', '.join(keys)})"
+        for name, keys in sorted(ids.items(), key=lambda item: name_key(item[0]))
+    )
 
 
 def connection_checks(cfg: Config) -> list[str]:

@@ -23,7 +23,7 @@ from typing import Any, Protocol
 
 from . import letters, pdf, replies
 from .config import Config, Identity
-from .directory import Broker, Element
+from .directory import Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
 
@@ -290,7 +290,8 @@ class Tracker:
                     self._label(p.broker.name, p.person.key)
                     for p in self.held_due()
                     if p.hold_key in chosen
-                }
+                },
+                key=name_key,
             )
             self._set_held(held - chosen)
         self._reporter.changed()
@@ -555,9 +556,12 @@ class Tracker:
                 + (f" Next try {when.astimezone():%H:%M}." if when else "")
             )
         with self.lock:
-            blocked = sorted(self._blocked.items())
+            blocked = list(self._blocked.items())
+        rows = []
         for (person_id, slug, kind), block in blocked:
             name = self._label(self.brokers[slug].name if slug in self.brokers else slug, person_id)
+            rows.append((name_key(name), kind, name, block))
+        for _, kind, name, block in sorted(rows, key=lambda row: row[:2]):
             later = (
                 f"next try {block.retry_at.astimezone():%d.%m. %H:%M}"
                 if block.retry_at
@@ -754,7 +758,7 @@ class Tracker:
         if not new:
             return
         many = self.several_persons()
-        names = sorted({self._label(p.broker.name, p.person.key, many) for p in new})
+        names = sorted({self._label(p.broker.name, p.person.key, many) for p in new}, key=name_key)
         self._reporter.notify(
             "letter_only",
             "GDPR requests: send by letter",
@@ -1581,7 +1585,10 @@ class Tracker:
     def _names(self, requests: list[Request]) -> str:
         many = self.several_persons()
         return ", ".join(
-            sorted(self._label(f"{r.broker_name} ({r.kind})", r.person_id, many) for r in requests)
+            sorted(
+                (self._label(f"{r.broker_name} ({r.kind})", r.person_id, many) for r in requests),
+                key=name_key,
+            )
         )
 
     def _event_data(self, request: Request) -> dict[str, Any]:
@@ -1633,7 +1640,7 @@ class Tracker:
                 out.next_deadline = request.deadline_date
                 out.next_deadline_broker = label
         for names in out.by_status.values():
-            names.sort()
+            names.sort(key=name_key)
         return out
 
 

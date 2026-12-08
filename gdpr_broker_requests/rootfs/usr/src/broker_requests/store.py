@@ -11,6 +11,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from .directory import name_key
+
 DEFAULT_PATH = Path("/data/requests.sqlite3")
 SCHEMA_VERSION = 1
 MAX_LOOKUP_IDS = 50  # Message-IDs looked up per mail (a hostile header can carry thousands)
@@ -326,7 +328,12 @@ class Store:
         return [row[0] for row in rows]
 
     def all(self) -> list[Request]:
-        return self._all("SELECT * FROM requests ORDER BY broker_name, kind, cycle DESC", ())
+        """Every request: by company name (see ``directory.name_key``), person, kind,
+        newest cycle first."""
+        return sorted(
+            self._all("SELECT * FROM requests", ()),
+            key=lambda r: (name_key(r.broker_name), r.person_id, r.kind, -r.cycle),
+        )
 
     def open(self) -> list[Request]:
         marks = ",".join("?" for _ in OPEN_STATUSES)

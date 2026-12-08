@@ -26,6 +26,7 @@ import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
 from . import __version__
+from .directory import name_key
 from .tracker import Summary
 
 _LOGGER = logging.getLogger(__name__)
@@ -431,7 +432,7 @@ def _counter_messages(base: str, summary: Summary) -> list[tuple[str, str]]:
     ]
     return [
         (f"{base}/open", str(summary.open)),
-        (f"{base}/open/attributes", json.dumps({"requests": sorted(open_names)})),
+        (f"{base}/open/attributes", json.dumps({"requests": sorted(open_names, key=name_key)})),
         (f"{base}/overdue", str(summary.overdue)),
         (f"{base}/overdue/attributes", json.dumps({"requests": by_status.get("overdue", [])})),
         (f"{base}/action_needed", str(summary.action_needed)),

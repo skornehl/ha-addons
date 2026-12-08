@@ -481,6 +481,11 @@ Counts follow the latest cycle per person, company and request type. The
 totals list each request with the person's id in brackets. The status page
 filters by person.
 
+Companies are in alphabetical order everywhere: on the page, in the sensor
+attributes, in notifications and on the to-do list. Case does not matter, an
+umlaut sorts like its base letter (Ä as A) and ß as ss. With several persons
+the page lists the mails by company and then by person.
+
 Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `_deadline` (deadline day), `_overdue`, `_admonition_sent` and
 `_admonition_expired`, each with `person` (the id), `broker`, `broker_slug`,
@@ -509,6 +514,14 @@ app's page. An item you delete is not added again for the same step, one you
 tick off yourself stays ticked; if the company asks again later, a new item
 comes. A paused company gets no items: pausing ticks its items off, resuming
 brings them back. In `dry_run` the app only checks the list and adds nothing.
+
+The app keeps its open items in alphabetical order (company, then person) on
+the places they hold on the list: new items are moved in among the others.
+Items you added yourself and ticked-off items are never moved. Moving goes
+through the Home Assistant WebSocket API (`todo/item/move`, with the same
+Supervisor access as the other calls); Local To-do supports it. A list that
+cannot reorder items stays in the order the items came; if moving fails, the
+items are added all the same, the log says why, and the next run tries again.
 
 To create a list: **Settings** → **Devices & services** → **Add
 integration** → **Local To-do**, and give it a name such as "GDPR requests".

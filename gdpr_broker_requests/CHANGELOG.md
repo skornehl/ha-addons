@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.3
+
+- Companies are in alphabetical order everywhere: the requests table, the mails due or held (with several persons by company, then person), Companies, By post, the sensor attributes and the notifications. Case does not matter, Ä sorts as A and ß as ss. Before, the requests table put "eGENTIC" after "Regis24".
+- The to-do list is kept in alphabetical order (company, then person): new items are moved in among the app's other open items over the Home Assistant WebSocket API (`todo/item/move`). Your own items and ticked-off ones are never moved. A list that cannot reorder items is left as it is; if moving fails, the items are added all the same and the log says why.
+- New dependency `websocket-client` for the WebSocket API.
+
 ## 0.9.2
 
 - A reply to an erasure request only marks it done when it confirms the deletion or says that no data is stored. A reply that only confirms an advertising block (such as "in unsere Werbesperrliste aufgenommen" or "added to our suppression list"), the objection or an access answer no longer closes it, since nothing was deleted. Its note says "No deletion confirmed (advertising block); read it and set the status." or names what was found instead. Since 0.9.1 every erasure to an address or marketing trader allows a blocklist entry, so such replies are more likely. Objection and access requests are done as before.

@@ -2,3 +2,4 @@ fonttools==4.69.1
 fpdf2==2.9.0
 paho-mqtt==2.2.0
 pillow==13.0.0
+websocket-client==1.9.2

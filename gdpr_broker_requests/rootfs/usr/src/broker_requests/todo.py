@@ -11,6 +11,10 @@ one you tick off stays ticked. When the step comes back later (a company asks
 again after you answered), it gets a new item.
 
 The calls go through the Supervisor's Core API proxy (``homeassistant_api``).
+The app keeps its open items in alphabetical order (company, then person) on
+the places they hold on the list; the REST API cannot move items, so that goes
+through the Core WebSocket API (``ws://supervisor/core/websocket``, ``todo/item/move``)
+with the same Supervisor token. Items you added yourself are never moved.
 """
 
 from __future__ import annotations
@@ -21,14 +25,17 @@ import logging
 import re
 import threading
 import urllib.error
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date
 from http import HTTPStatus
 from typing import Any, Protocol
 
+import websocket
+
 from . import replies
-from .ha import Caller, SupervisorApi
+from .directory import name_key
+from .ha import SUPERVISOR_URL, Caller, SupervisorApi
 from .store import Request
 from .tracker import Planned, Tracker
 
@@ -43,6 +50,7 @@ DASH = "\u2013"  # en dash between company and step
 # TodoListEntityFeature (homeassistant/components/todo/const.py)
 FEATURE_CREATE = 1
 FEATURE_UPDATE = 4
+FEATURE_MOVE = 8
 FEATURE_DUE_DATE = 16
 FEATURE_DESCRIPTION = 64
 
@@ -76,6 +84,12 @@ STATES = (ADDING, OPEN, TICKED, DELETED)
 
 # Home Assistant away, restarting or answering garbage: nothing changes, next run again.
 ERRORS = (OSError, ValueError, http.client.HTTPException)
+# Sorting the list failed: the items are there all the same, the next run tries again.
+SORT_ERRORS = (*ERRORS, websocket.WebSocketException)
+WEBSOCKET_TIMEOUT = 10  # seconds per answer
+WEBSOCKET_SKIP = 20  # other messages read while waiting for one answer
+# "<person id>: " at the start of an item (see ``summary``)
+_PERSON_PREFIX = re.compile(r"^([a-z0-9][a-z0-9_]{0,23}): (.*)$", re.DOTALL)
 
 
 class CoreApi(Protocol):
@@ -84,6 +98,8 @@ class CoreApi(Protocol):
     def service_response(self, domain: str, service: str, data: Mapping[str, Any]) -> Any: ...
 
     def state(self, entity_id: str) -> Mapping[str, Any] | None: ...
+
+    def move_items(self, entity_id: str, moves: Sequence[tuple[str, str | None]]) -> None: ...
 
 
 class Meta(Protocol):
@@ -94,6 +110,47 @@ class Meta(Protocol):
 
 class TodoApi(SupervisorApi):
     """The Core API calls the to-do list needs, through the Supervisor proxy."""
+
+    def __init__(
+        self,
+        token: str | None = None,
+        base_url: str = SUPERVISOR_URL,
+        connect: Callable[..., Any] | None = None,
+    ) -> None:
+        super().__init__(token, base_url)
+        self._connect = connect or websocket.create_connection
+
+    def move_items(self, entity_id: str, moves: Sequence[tuple[str, str | None]]) -> None:
+        """Move items with ``todo/item/move`` over the Core WebSocket API.
+
+        Each ``(uid, previous_uid)`` puts the item right after ``previous_uid``, or
+        first for None. One connection for all moves; any failure raises.
+        """
+        if not moves:
+            return
+        url = "ws" + self._base.removeprefix("http") + "/core/websocket"
+        ws = self._connect(url, timeout=WEBSOCKET_TIMEOUT)
+        try:
+            _expect(ws, "auth_required")
+            ws.send(json.dumps({"type": "auth", "access_token": self._token}))
+            _expect(ws, "auth_ok")
+            for number, (uid, previous) in enumerate(moves, start=1):
+                command: dict[str, Any] = {
+                    "id": number,
+                    "type": "todo/item/move",
+                    "entity_id": entity_id,
+                    "uid": uid,
+                }
+                if previous is not None:
+                    command["previous_uid"] = previous
+                ws.send(json.dumps(command))
+                answer = _answer(ws, number)
+                if not answer.get("success"):
+                    error = answer.get("error")
+                    reason = error.get("message") if isinstance(error, Mapping) else None
+                    raise ValueError(f"todo/item/move was refused: {reason or answer}")
+        finally:
+            ws.close()
 
     def service_response(self, domain: str, service: str, data: Mapping[str, Any]) -> Any:
         """Call an action that answers with data (``?return_response``)."""
@@ -262,6 +319,7 @@ class TodoList:
         self._check_problem: str | None = None
         self._sync_problem: str | None = None
         self._logged: str | None = None
+        self._sort_logged: str | None = None
 
     @property
     def problem(self) -> str | None:
@@ -325,6 +383,39 @@ class TodoList:
                 self._save(records)
             self._sync_problem = None
             self._log(self.problem)
+            self._sort(records, lists)
+
+    def _sort(self, records: Mapping[str, Mapping[str, Any]], lists: _Lists) -> None:
+        """Put the app's open items in alphabetical order (company, then person).
+
+        A list that cannot move items stays as it is. A failure is logged: the
+        items are on the list all the same, and the next run tries again.
+        """
+        if not (self._features or 0) & FEATURE_MOVE:
+            return
+        ours = {
+            str(record["uid"])
+            for record in records.values()
+            if record["entity"] == self.entity_id and record.get("uid") and record["state"] == OPEN
+        }
+        try:
+            moves = sort_moves(lists.items(self.entity_id), ours) if len(ours) > 1 else []
+            self._api.move_items(self.entity_id, moves)
+        except SORT_ERRORS as err:
+            self._log_sort(f"The to-do list {self.entity_id} could not be sorted: {err}")
+            return
+        if moves:
+            _LOGGER.info("Sorted %d items on the to-do list %s", len(moves), self.entity_id)
+        self._log_sort(None)
+
+    def _log_sort(self, problem: str | None) -> None:
+        if problem == self._sort_logged:
+            return
+        if problem:
+            _LOGGER.warning("%s", problem)
+        elif self._sort_logged:
+            _LOGGER.info("The to-do list %s can be sorted again", self.entity_id)
+        self._sort_logged = problem
 
     def _settle(
         self, records: dict[str, dict[str, Any]], wanted: Mapping[str, Step], lists: _Lists
@@ -389,7 +480,10 @@ class TodoList:
     def _add(
         self, records: dict[str, dict[str, Any]], wanted: Mapping[str, Step], lists: _Lists
     ) -> None:
-        new = [step for key, step in wanted.items() if key not in records]
+        new = sorted(
+            (step for key, step in wanted.items() if key not in records),
+            key=lambda step: item_key(step.summary),
+        )
         if not new or not self._can_add():
             return
         features = self._features or 0
@@ -498,6 +592,67 @@ class _Lists:
         if entity_id not in self._gone:
             self._gone[entity_id] = self._api.state(entity_id) is None
         return self._gone[entity_id]
+
+
+def item_key(summary: str) -> tuple[Any, ...]:
+    """Sort key of an item text "<person id>: <company> \u2013 <step>": company, person, step."""
+    match = _PERSON_PREFIX.match(summary)
+    person, rest = (match.group(1), match.group(2)) if match else ("", summary)
+    company = rest.rsplit(f" {DASH} ", 1)[0]
+    return name_key(company), person, name_key(rest)
+
+
+def sort_moves(items: Sequence[Item], ours: Set[str]) -> list[tuple[str, str | None]]:
+    """Moves that put the open items with a uid in ``ours`` into alphabetical order.
+
+    They keep the places they hold on the list; every other item (yours, ticked
+    off ones) stays where it is and is never moved. Empty if the order is right
+    already, or if an item has no uid to move it after.
+    """
+    if any(item.uid is None for item in items):
+        return []
+    order = [str(item.uid) for item in items]
+    slots = [i for i, item in enumerate(items) if item.uid in ours and item.status == NEEDS_ACTION]
+    wanted = sorted((items[i] for i in slots), key=lambda item: item_key(item.summary))
+    target = list(order)
+    for slot, item in zip(slots, wanted, strict=True):
+        target[slot] = str(item.uid)
+    if target == order:
+        return []
+    moves: list[tuple[str, str | None]] = []
+    current = list(order)
+    for slot in slots:
+        uid = target[slot]
+        previous = target[slot - 1] if slot else None
+        at = current.index(uid)
+        if (previous is None and at == 0) or (
+            previous is not None and at == current.index(previous) + 1
+        ):
+            continue
+        current.pop(at)
+        current.insert(0 if previous is None else current.index(previous) + 1, uid)
+        moves.append((uid, previous))
+    return moves if current == target else []
+
+
+def _expect(ws: Any, kind: str) -> None:
+    message = json.loads(ws.recv())
+    if not isinstance(message, Mapping) or message.get("type") != kind:
+        found = message.get("type") if isinstance(message, Mapping) else message
+        raise ValueError(f"the WebSocket API answered {found!r}, not {kind!r}")
+
+
+def _answer(ws: Any, number: int) -> Mapping[str, Any]:
+    """The result for command ``number``; other messages are skipped."""
+    for _ in range(WEBSOCKET_SKIP):
+        message = json.loads(ws.recv())
+        if (
+            isinstance(message, Mapping)
+            and message.get("id") == number
+            and message.get("type") == "result"
+        ):
+            return message
+    raise ValueError(f"no answer to todo/item/move {number}")
 
 
 def _refused(err: urllib.error.HTTPError) -> bool:

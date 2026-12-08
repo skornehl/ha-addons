@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import unicodedata
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -134,6 +135,13 @@ class Element:
     type: str
     desc: str
     optional: bool = False
+
+
+def name_key(name: str) -> tuple[str, str]:
+    """Sort key for company names (and labels that start with one): case does not
+    matter, umlauts sort like their base letter (Ä as A) and ß as ss."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+    return plain.casefold(), name
 
 
 @dataclass(frozen=True)
@@ -432,4 +440,4 @@ def brokers(
     for broker in custom:
         if broker.slug not in excluded and broker.slug not in in_packs:
             out.append(broker)
-    return sorted(out, key=lambda b: b.name.casefold())
+    return sorted(out, key=lambda b: name_key(b.name))
