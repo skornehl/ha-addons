@@ -25,7 +25,7 @@ from typing import Any, Protocol
 
 from . import letters, pdf, replies, webforms
 from .config import Config, Identity
-from .directory import REMOVED, REMOVED_NOTE, Broker, Element, name_key
+from .directory import ACCESS_ONLY, CLOSED_PREFIX, REMOVED, REMOVED_NOTE, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
 from .webclient import Http, UrllibHttp
@@ -1321,8 +1321,10 @@ class Tracker:
     # deadlines --------------------------------------------------------------------
 
     def close_removed(self) -> list[Request]:
-        """Close the open requests to companies taken out of the list for good
-        (``directory.REMOVED``): no reminder, admonition, to-do item or re-send.
+        """Close the open requests the company no longer gets: all to a company taken
+        out of the list for good (``directory.REMOVED``), and those of another kind
+        than access to a company that gets access requests only
+        (``directory.ACCESS_ONLY``). No reminder, admonition, to-do item or re-send.
 
         It runs with every deadline check, so one set back to open by hand is
         closed again. No ``_done`` event: the company confirmed nothing.
@@ -1331,25 +1333,39 @@ class Tracker:
         with self.lock:
             now = self._clock()
             for request in self.store.open():
-                reason = REMOVED.get(request.broker_slug)
-                if reason is None or request.broker_slug in self.brokers:
+                note = self._closed_note(request)
+                if note is None:
                     continue
                 self.store.update(
                     request.id,
                     now,
                     status="done",
                     closed_at=now.isoformat(timespec="seconds"),
-                    status_note=f"{REMOVED_NOTE} {reason}.",
+                    status_note=note,
                 )
                 closed.append(request)
         if closed:
             _LOGGER.info(
-                "Closed %d requests to companies removed from the list: %s",
+                "Closed %d requests their companies no longer get: %s",
                 len(closed),
                 self._names(closed),
             )
             self._reporter.changed()
         return closed
+
+    def _closed_note(self, request: Request) -> str | None:
+        """The note to close an open request with, or None to keep it."""
+        slug = request.broker_slug
+        broker = self.brokers.get(slug)
+        if broker is not None and broker.source == "custom":
+            return None  # a broker of yours under that slug: your own kinds
+        removed = REMOVED.get(slug)
+        if removed is not None and broker is None:
+            return f"{REMOVED_NOTE} {removed}."
+        only = ACCESS_ONLY.get(slug)
+        if only is not None and request.kind != "access":
+            return f"{CLOSED_PREFIX}{only}"
+        return None
 
     def check_deadlines(self) -> None:
         """Reminder on the deadline day, overdue (with admonition draft) the day after."""

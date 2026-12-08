@@ -22,7 +22,7 @@ from typing import Any
 
 from . import __version__, letters, replies, webforms
 from .config import Config
-from .directory import REMOVED_NOTE, Broker, Snapshot, name_key
+from .directory import CLOSED_PREFIX, Broker, Snapshot, name_key
 from .store import STATUSES, Request
 from .tracker import ADMONITION_DAYS, Planned, Tracker
 
@@ -127,8 +127,9 @@ def _e(value: object) -> str:
 def _status_badge(request: Request) -> str:
     label = STATUS_LABELS.get(request.status, request.status)
     if request.status == "done":
-        # closed by the app because the company was taken out for good: nothing confirmed
-        removed = (request.status_note or "").startswith(REMOVED_NOTE)
+        # closed by the app (company taken out for good, or a kind it no longer gets):
+        # nothing confirmed
+        removed = (request.status_note or "").startswith(CLOSED_PREFIX)
         label = "Closed" if removed else DONE_LABELS.get(request.kind, "Answered")
     return f'<span class="badge s-{_e(request.status)}">{_e(label)}</span>'
 

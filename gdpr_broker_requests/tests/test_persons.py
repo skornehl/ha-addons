@@ -233,7 +233,7 @@ def test_requests_run_per_person_and_company(two: Rig) -> None:
     due = two.tracker.due()
     mine = [p for p in due if p.person.key == "max"]
     childs = [p for p in due if p.person.key == "kind1"]
-    assert len(mine) == 28
+    assert len(mine) == 27
     assert {p.kind for p in childs} == {"erasure", "objection"}  # no credit agencies
     assert len(childs) == 2 * len(
         [b for b in two.tracker.email_brokers() if "address-brokers" in b.packs]
@@ -332,7 +332,7 @@ def test_a_reply_by_domain_never_closes_with_several_persons(two: Rig) -> None:
 
 def test_a_new_person_is_held_until_released(snapshot: Snapshot, clock: Clock) -> None:
     rig = Rig(snapshot, config.from_mapping(options()), clock)
-    assert rig.tracker.send_due() == 28
+    assert rig.tracker.send_due() == 27
     rig.tracker.cfg = family()  # the child is added and the app restarts
     rig.tracker.sync_brokers(hold_new=True)
     assert rig.tracker.due() == []

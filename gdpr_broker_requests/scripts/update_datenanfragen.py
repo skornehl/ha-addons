@@ -525,6 +525,8 @@ def main(argv: list[str]) -> int:
             print(f"  MISFITS entry {slug} matches no candidate any more")
     for slug, reason in directory.REMOVED.items():
         print(f"removed for good: {slug}: {reason}")
+    for slug, reason in directory.ACCESS_ONLY.items():
+        print(f"access requests only: {slug}: {reason}")
     for line in checked_lines(new, CHECKED):
         print(line)
     if old is not None:

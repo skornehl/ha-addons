@@ -26,11 +26,15 @@ own:
 | More credit agencies (`more-credit-agencies`, off by default) | BFS finance, BFS health finance, DEMDA, Intrum Information Services, see [below](#more-credit-agencies) | Access (Art. 15) only, like the credit agencies |
 | Marketing traders (`marketing-traders`, off by default) | 21 lead and marketing data traders, see [below](#marketing-traders) | Erasure and objection to direct marketing, like the address traders |
 
-A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
-and the objection to direct marketing, but no erasure request. Ikadis
+A company in both packs (CRIF, EURO-PRO) gets the access request and the
+objection to direct marketing, but no erasure request. Regis24 is in both
+packs too, but gets the access request only, as a credit agency: on
+2026-12-08 it confirmed that it uses no data for advertising and passes none
+to address traders or advertisers, and it refuses erasure under Art. 6(1)(f)
+GDPR. So a person with the address traders only gets nothing from it. Ikadis
 Finance has no e-mail address in the database: the page has its letters to
 print and post (see [Letters by post](#letters-by-post)). With both packs on (the default), the
-first send is 28 mails to 16 companies per person; `more_address_brokers`
+first send is 27 mails to 16 companies per person; `more_address_brokers`
 adds 56 mails to 28 more companies, `more_credit_agencies` 4 mails to 4 more,
 `marketing_traders` 42 mails to 21 more.
 
@@ -636,6 +640,13 @@ or re-send, and no `_done` event. One you set back to an open status is closed
 again at the next check. A company of your own in `custom_brokers` is not
 affected, and `exclude_brokers` may still name a removed slug without a
 warning.
+
+The same way the app closes the open requests a company no longer gets: so
+far the objection and erasure requests to Regis24, which gets access requests
+only (see [Which companies get what](#which-companies-get-what)). Their note
+is "Closed: Regis24 is a credit agency, only access requests (no advertising
+use confirmed 08.12.2026)". Its access requests stay as they are, and no update
+changes it.
 
 ## Options
 
