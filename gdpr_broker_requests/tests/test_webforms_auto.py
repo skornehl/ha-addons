@@ -434,6 +434,8 @@ def test_the_app_opens_the_confirmation_link_once(snapshot: Snapshot, clock: Clo
         # an app shell that needs JavaScript, or a page that says nothing
         ([Page(200, LINK, "<div id=root></div><script>confirmed()</script>")], "not confirm"),
         ([Page(200, LINK, "<p>This link has expired, not confirmed.</p>")], "reports a problem"),
+        ([Page(200, LINK, "<p>Your request could not be confirmed.</p>")], "reports a problem"),
+        ([Page(200, LINK, "<p>Anfrage nicht bestätigt.</p>")], "reports a problem"),
     ],
 )
 def test_a_link_that_asks_for_more_is_left_to_you(
@@ -578,7 +580,13 @@ def test_never_twice_when_the_proof_cannot_be_written(
         clock.advance(minutes=1)
         with contextlib.suppress(sqlite3.OperationalError):
             rig.tracker.web_forms()
-    again = Tracker(rig.cfg, rig.store, list(rig.tracker.brokers.values()), {}, web=http)
+    # you are told once that it may have gone out
+    told = [n for n in rig.reporter.notifications if "kept no answer" in n[2]]
+    assert len(told) == 1 and told[0][0] == f"request_{asked.reference}"
+    again = Tracker(
+        rig.cfg, rig.store, list(rig.tracker.brokers.values()), {}, web=http,
+        reporter=rig.reporter,
+    )  # fmt: skip
     again.web_forms()
     assert len(http.posts()) == 1
     # what is left: check it yourself
@@ -662,5 +670,37 @@ def test_no_link_after_you_sent_the_form_again(snapshot: Snapshot, clock: Clock)
     rig.tracker.mark_form_submitted(asked.reference, clock.today())  # sent by hand
     clock.advance(minutes=10)
     rig.tracker.apply_mail(confirmation_mail(asked))
+    rig.tracker.web_forms()
+    assert not [c for c in http.calls if c[1] == LINK]
+
+
+def test_no_link_when_another_person_sent_the_form_by_hand(
+    snapshot: Snapshot, clock: Clock
+) -> None:
+    http = working_form((LINK, [Page(200, LINK, CONFIRMED_PAGE)]))
+    cfg = config.from_mapping(
+        options(persons=[ME, CHILD], submit_web_forms=True, open_confirmation_links=True)
+    )
+    rig = Rig(snapshot, cfg, clock, brokers=traders(), web=http)
+    rig.tracker.send_due()
+    asked = {}
+    for person in ("max", "kind1"):
+        request = rig.store.latest("growbots", "objection", person)
+        assert request is not None
+        rig.tracker.apply_mail(
+            IncomingMail(
+                uid=1,
+                subject=f"AW: Antrag (Mein Zeichen: {request.reference})",
+                sender="noreply@elsewhere.example",
+                message_id=f"<form-{request.reference}@example>",
+                text="Bitte nutzen Sie unser Web-Formular.",
+            )
+        )
+        asked[person] = request
+    rig.tracker.mark_form_submitted(asked["kind1"].reference, clock.today())  # by hand
+    rig.tracker.web_forms()
+    assert len(http.posts()) == 1  # only the other person's
+    # whose submission does the mail confirm? left to you
+    rig.tracker.apply_mail(confirmation_mail(asked["max"]))
     rig.tracker.web_forms()
     assert not [c for c in http.calls if c[1] == LINK]

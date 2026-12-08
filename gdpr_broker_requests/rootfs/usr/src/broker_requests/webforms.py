@@ -59,7 +59,23 @@ LINK_DAYS = 14  # a confirmation mail later than this after the form is left to 
 MAX_PROOF = 20000  # characters of an answer page kept as proof
 _LINK_WORDS = ("confirm", "verif", "bestaetig", "bestätig", "activat", "optin", "opt-in")
 # A confirmation page that says something went wrong, whatever else it says.
-_LINK_FAILED = ("expired", "invalid", "abgelaufen", "ungültig", "not found", "error", "fehler")
+_LINK_FAILED = (
+    "expired",
+    "invalid",
+    "not found",
+    "not confirmed",
+    "could not",
+    "couldn't",
+    "unable",
+    "failed",
+    "error",
+    "abgelaufen",
+    "ungültig",
+    "nicht bestätigt",
+    "nicht möglich",
+    "fehlgeschlagen",
+    "fehler",
+)
 _CHECKS = ("recaptcha", "hcaptcha", "turnstile", 'captcha-on-form-submit="true"')
 _SCRIPT_RE = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")

@@ -220,6 +220,7 @@ class Tracker:
         self._web = web
         self._form_tries: dict[str, tuple[int, datetime]] = {}
         self._forms_tried: set[str] = set()  # sent or about to be, in this process
+        self._unfinished_told: set[str] = set()  # forms begun without an answer, told
 
     def today(self) -> date:
         """The local day (letters are dated with it)."""
@@ -1661,9 +1662,34 @@ class Tracker:
         the confirmation links waiting (open_confirmation_links). Mode send only."""
         if self.cfg.dry_run:
             return
+        self._unfinished_forms()
         if self.cfg.submit_web_forms:
             self.submit_forms()
         self.open_confirmation_links()
+
+    def _unfinished_forms(self) -> None:
+        """Tell you once about a form the app began to send without keeping the
+        answer (it stopped, or the database failed): it may have gone out."""
+        for request in self.store.open():
+            if (
+                request.reference in self._unfinished_told
+                or not self._app_messages(request, webforms.SENDING)
+                or self._app_messages(request, webforms.SUBMITTED)
+            ):
+                continue
+            self._unfinished_told.add(request.reference)
+            _LOGGER.warning(
+                "The web form of %s (%s) may have gone out, the app kept no answer; check it",
+                request.broker_name,
+                request.reference,
+            )
+            self._reporter.notify(
+                f"request_{request.reference}",
+                f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you",
+                f"The app began to send the web form of {request.broker_name} "
+                f"({request.reference}) but kept no answer. Check it on the app's page; the "
+                "app does not send it again.",
+            )
 
     def form_by_app(self, request: Request) -> webforms.WebForm | None:
         """The form the app sends itself for this request (submit_web_forms): the
@@ -1856,14 +1882,14 @@ class Tracker:
         # now: when the app read it, not the mail's own Date (it may lack a time zone)
         if not self._sent_by_app_lately(request, now):
             return
-        # Which submission does it confirm? With two of the app's own (two persons)
-        # the link is left to you.
+        # Which submission does it confirm? With another one of the same form, the
+        # app's or yours (two persons), the link is left to you.
         others = [
             r
             for r in self.store.open()
             if r.id != request.id
             and webforms.form_for(r.broker_slug, r.kind) is form
-            and self._sent_by_app_lately(r, now)
+            and self._last_submission(r, now) is not None
         ]
         if others:
             _LOGGER.info(
@@ -1886,15 +1912,20 @@ class Tracker:
         links[request.reference] = link
         self.store.set_meta(META_CONFIRM_LINKS, json.dumps(links, sort_keys=True))
 
-    def _sent_by_app_lately(self, request: Request, now: datetime) -> bool:
-        """The request's last web form submission is the app's own, within LINK_DAYS."""
+    def _last_submission(self, request: Request, now: datetime) -> Any | None:
+        """The request's last web form submission (the app's or yours), if it is at
+        most LINK_DAYS old."""
         sent = self._app_messages(request, webforms.SUBMITTED)
         if not sent:
-            return False
+            return None
         last = max(sent, key=lambda m: m.at)
-        return (last.body or "").startswith(webforms.APP_SENT) and timedelta(0) <= (
-            now - datetime.fromisoformat(last.at)
-        ) <= timedelta(days=webforms.LINK_DAYS)
+        age = now - datetime.fromisoformat(last.at)
+        return last if timedelta(0) <= age <= timedelta(days=webforms.LINK_DAYS) else None
+
+    def _sent_by_app_lately(self, request: Request, now: datetime) -> bool:
+        """The request's last web form submission is the app's own, within LINK_DAYS."""
+        last = self._last_submission(request, now)
+        return last is not None and (last.body or "").startswith(webforms.APP_SENT)
 
     def _opened_links(self) -> list[str]:
         try:

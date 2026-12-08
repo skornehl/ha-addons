@@ -518,7 +518,8 @@ connection it tries again an hour later, three times in all. If the answer
 page does not confirm it, the app does not send it again; check it and send it
 by hand if needed. A form you marked as submitted yourself is not sent again.
 The app notes the submission before it sends, so it never sends twice, not
-even after a restart; if it stopped in between, the note says to check it.
+even after a restart; if it stopped in between, the note says to check it and
+you get a notification.
 Until the app has tried, the page says it sends the form itself, and there is
 no to-do item or notification yet.
 Growbots says it usually does not handle requests from free mail addresses
@@ -535,8 +536,8 @@ nothing. Only if the page says the request is confirmed, Growbots has a
 month from that day again; the page is kept as proof, with the site's name but
 not the link and its token. Anything else stays with you: a page with a form,
 an error or no confirmation, a second link, another sender, a form you sent
-again by hand, or a second person whose form the app sent too (which mail is
-whose?). Then the request needs action and you open the link in the mail
+again by hand, or a second person's form sent within those 14 days, by the app
+or by you (which mail is whose?). Then the request needs action and you open the link in the mail
 yourself. A link is never opened twice.
 
 ### Re-send cycle
