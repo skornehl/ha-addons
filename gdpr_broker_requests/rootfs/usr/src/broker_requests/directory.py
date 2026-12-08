@@ -76,6 +76,14 @@ RECORD_FIELDS = (
     "quality",
 )
 
+# Companies taken out of every pack for good, with the reason: a list update
+# never brings them back, and the tracker closes their open requests.
+REMOVED: Mapping[str, str] = {
+    "4wave": (
+        "blueleads GmbH cannot be reached: the domain blueleads-service.com does not exist "
+        "and datenschutz@blueleads.online is unknown, both addresses bounce (2026-12-08)"
+    ),
+}
 # Mail providers anybody can use: a reply from there is no sign that it comes
 # from the company, so it only counts with our reference or as an answer to
 # our mail.
@@ -419,7 +427,7 @@ def brokers(
             in_packs.setdefault(slug, []).append(pack)
     out = []
     for slug, member_of in in_packs.items():
-        if slug in excluded:
+        if slug in excluded or slug in REMOVED:
             continue
         record = snapshot.record(slug)
         out.append(

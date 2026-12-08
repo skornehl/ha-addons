@@ -220,6 +220,7 @@ def run(cfg: Config) -> int:
     )
     tracker_ref.append(tracker)
     tracker.recover_pending()
+    tracker.close_removed()  # before the to-do list sees them
     tracker.sync_brokers(hold_new=not cfg.dry_run)  # a new app version may bring new brokers
     todos = todo_sync(cfg, store, tracker, caller)
     if todos is not None:

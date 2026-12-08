@@ -5,6 +5,7 @@
 - Companies are in alphabetical order everywhere: the requests table, the mails due or held (with several persons by company, then person), Companies, By post, the sensor attributes and the notifications. Case does not matter, Ä sorts as A and ß as ss. Before, the requests table put "eGENTIC" after "Regis24".
 - The to-do list is kept in alphabetical order (company, then person): new items are moved in among the app's other open items over the Home Assistant WebSocket API (`todo/item/move`). Your own items and ticked-off ones are never moved. A list that cannot reorder items is left as it is; if moving fails, the items are added all the same and the log says why.
 - New dependency `websocket-client` for the WebSocket API.
+- blueleads GmbH (`4wave`) is out of the marketing traders for good (21 left): `datenschutz@blueleads.online` is unknown and the domain of `complaints@blueleads-service.com` does not exist, both bounce. No update brings it back. At the first start of this version the app closes the open requests to blueleads as "Closed", with the note "Closed: company removed from the list." and the reason: no reminder, admonition, to-do item or re-send for them.
 
 ## 0.9.2
 

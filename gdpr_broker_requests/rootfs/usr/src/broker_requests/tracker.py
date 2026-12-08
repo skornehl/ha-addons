@@ -23,7 +23,7 @@ from typing import Any, Protocol
 
 from . import letters, pdf, replies
 from .config import Config, Identity
-from .directory import Broker, Element, name_key
+from .directory import REMOVED, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
 
@@ -1182,8 +1182,36 @@ class Tracker:
 
     # deadlines --------------------------------------------------------------------
 
+    def close_removed(self) -> list[Request]:
+        """Close the open requests to companies taken out of the list for good
+        (``directory.REMOVED``): no reminder, admonition, to-do item or re-send."""
+        closed = []
+        with self.lock:
+            now = self._clock()
+            for request in self.store.open():
+                reason = REMOVED.get(request.broker_slug)
+                if reason is None or request.broker_slug in self.brokers:
+                    continue
+                self.store.update(
+                    request.id,
+                    now,
+                    status="done",
+                    closed_at=now.isoformat(timespec="seconds"),
+                    status_note=f"Closed: company removed from the list. {reason}.",
+                )
+                closed.append(request)
+        if closed:
+            _LOGGER.info(
+                "Closed %d requests to companies removed from the list: %s",
+                len(closed),
+                self._names(closed),
+            )
+            self._reporter.changed()
+        return closed
+
     def check_deadlines(self) -> None:
         """Reminder on the deadline day, overdue (with admonition draft) the day after."""
+        self.close_removed()
         today = self._today()
         now = self._clock()
         stamp = now.isoformat(timespec="seconds")

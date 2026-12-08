@@ -27,7 +27,7 @@ configuration:
       address_brokers and credit_agencies: which packs apply (default both).
       more_address_brokers: 28 more address and contact data traders (default off).
       more_credit_agencies: 4 more credit agencies and receivables databases, access requests only (default off).
-      marketing_traders: 22 lead and marketing data traders, erasure and objection (default off).
+      marketing_traders: 21 lead and marketing data traders, erasure and objection (default off).
   exclude_brokers:
     name: Skip brokers
     description: >-
