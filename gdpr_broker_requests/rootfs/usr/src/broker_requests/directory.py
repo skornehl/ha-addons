@@ -86,6 +86,20 @@ REMOVED: Mapping[str, str] = {
 }
 # The start of the note on a request the app closed for that reason.
 REMOVED_NOTE = "Closed: company removed from the list."
+# Companies that get the access request (Art. 15) only, for good, whatever pack
+# they are in, with the reason: they count as credit agencies only. A list update
+# never changes it, and the tracker closes their open requests of other kinds
+# (no admonition, no re-send).
+ACCESS_ONLY: Mapping[str, str] = {
+    # Regis24's answer of 2026-12-08 to an objection: no use for advertising, no
+    # transfer to address traders or advertisers; erasure refused under Art. 6(1)(f)
+    # GDPR. A credit agency (credit checks, identity checks).
+    "regis24": (
+        "Regis24 is a credit agency, only access requests (no advertising use confirmed 08.12.2026)"
+    ),
+}
+# How the note on every request the app closed itself starts (REMOVED, ACCESS_ONLY).
+CLOSED_PREFIX = "Closed: "
 # Mail providers anybody can use: a reply from there is no sign that it comes
 # from the company, so it only counts with our reference or as an answer to
 # our mail.
@@ -428,9 +442,14 @@ def brokers(
         for slug in snapshot.packs.get(pack, []):
             in_packs.setdefault(slug, []).append(pack)
     out = []
-    for slug, member_of in in_packs.items():
+    for slug, listed in in_packs.items():
         if slug in excluded or slug in REMOVED:
             continue
+        member_of = listed
+        if slug in ACCESS_ONLY:  # a credit agency only, whatever list it is on
+            member_of = [p for p in listed if p not in TRADER_PACKS]
+            if not member_of:
+                continue
         record = snapshot.record(slug)
         out.append(
             Broker(
@@ -447,7 +466,8 @@ def brokers(
                 web=record.get("web"),
             )
         )
+    taken = {b.slug for b in out}
     for broker in custom:
-        if broker.slug not in excluded and broker.slug not in in_packs:
+        if broker.slug not in excluded and broker.slug not in taken:
             out.append(broker)
     return sorted(out, key=lambda b: name_key(b.name))

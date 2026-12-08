@@ -157,6 +157,26 @@ CHECKED: dict[str, dict[str, Any]] = {
         "source": "https://www.intrum.de/business-losungen/uber-intrum/datenschutz/",
         "checked": "2026-12-07",
     },
+    # more-address-brokers
+    "dealfront-group-gmbh": {
+        "email": "privacy@leadfeeder.com",
+        "note": (
+            "Dealfront's Art. 14 notice (Feb 2026, section 8) names privacy@leadfeeder.com for all "
+            "rights; its privacy cockpit only deletes"
+        ),
+        "source": "https://www.leadfeeder.com/privacy/privacy-center/",
+        "checked": "2026-12-08",
+    },
+    "rocketreach": {
+        "email": "privacy@rocketreach.co",
+        "note": (
+            "RocketReach's privacy policy names privacy@rocketreach.co for privacy requests and "
+            "as its data protection officer; VeraSafe (article27@verasafe.com) is only its EU "
+            "representative"
+        ),
+        "source": "https://rocketreach.co/privacy",
+        "checked": "2026-12-08",
+    },
     # marketing-traders
     "arena-direkt": {
         "address": "Südwestpark 67\n90449 Nürnberg\nDeutschland",
@@ -505,6 +525,8 @@ def main(argv: list[str]) -> int:
             print(f"  MISFITS entry {slug} matches no candidate any more")
     for slug, reason in directory.REMOVED.items():
         print(f"removed for good: {slug}: {reason}")
+    for slug, reason in directory.ACCESS_ONLY.items():
+        print(f"access requests only: {slug}: {reason}")
     for line in checked_lines(new, CHECKED):
         print(line)
     if old is not None:

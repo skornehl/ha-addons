@@ -26,11 +26,15 @@ own:
 | More credit agencies (`more-credit-agencies`, off by default) | BFS finance, BFS health finance, DEMDA, Intrum Information Services, see [below](#more-credit-agencies) | Access (Art. 15) only, like the credit agencies |
 | Marketing traders (`marketing-traders`, off by default) | 21 lead and marketing data traders, see [below](#marketing-traders) | Erasure and objection to direct marketing, like the address traders |
 
-A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
-and the objection to direct marketing, but no erasure request. Ikadis
+A company in both packs (CRIF, EURO-PRO) gets the access request and the
+objection to direct marketing, but no erasure request. Regis24 is in both
+packs too, but gets the access request only, as a credit agency: on
+2026-12-08 it confirmed that it uses no data for advertising and passes none
+to address traders or advertisers, and it refuses erasure under Art. 6(1)(f)
+GDPR. So a person with the address traders only gets nothing from it. Ikadis
 Finance has no e-mail address in the database: the page has its letters to
 print and post (see [Letters by post](#letters-by-post)). With both packs on (the default), the
-first send is 28 mails to 16 companies per person; `more_address_brokers`
+first send is 27 mails to 16 companies per person; `more_address_brokers`
 adds 56 mails to 28 more companies, `more_credit_agencies` 4 mails to 4 more,
 `marketing_traders` 42 mails to 21 more.
 
@@ -45,7 +49,9 @@ Deutschland, E2Ma, Fabian Wolf – Data Services (adressbar), Geno Media Circle,
 Global Group TDA, Growbots, KASPR, Media Information Systems, N.F.O ("Me"
 app), Nexiga, panadress, RB Information Services, RocketReach, Sales.Rocks,
 SAZ Services, useArtemis, WINDATEN and ZoomInfo. That is 56 more mails per
-person.
+person. Dealfront and RocketReach get mail at the address their own privacy
+notice names (`privacy@leadfeeder.com`, `privacy@rocketreach.co`), not the one
+of their Datenanfragen.de record.
 
 Many of them trade business contact data (name, work e-mail and phone of
 people in companies) rather than home addresses, so they matter most if you
@@ -455,6 +461,85 @@ the company two weeks. Replies by e-mail are matched by the reference. Answers
 that come by post you enter yourself: set the status on the request's page.
 In `dry_run` mode the letters can be printed but not marked as posted.
 
+### Web forms
+
+Some companies answer a mail with "please use our web form". For these the
+app knows the form; it was checked by hand (read only, nothing was sent) on
+2026-12-08:
+
+| Company | Form | Takes | What it needs |
+| --- | --- | --- | --- |
+| ContactOut | [contactout.com/optout](https://contactout.com/optout) | erasure | e-mail, then a link by mail; name and profile URL; human checks |
+| Dealfront | [privacycockpit.leadfeeder.com](https://privacycockpit.leadfeeder.com/?locale=de-DE) | erasure | e-mail, then a link by mail; you delete each record; hidden check |
+| Growbots | [Google form](https://forms.gle/S7vW6zXPwgtnZ9ZF9) | objection | e-mail; then the confirmation link in Growbots' mail |
+| infoscore | [selbstauskunft.experian.de](https://selbstauskunft.experian.de/) | access | name, birth date, addresses; image code; no ID document |
+| RocketReach | [VeraSafe form](https://verasafe.com/public-resources/contact-data-protection-representative/) | all three | name, e-mail, the request text; browser check |
+| ZoomInfo | [privacy request](https://www.zoominfo.com/trust-center/privacy-request) | all three | e-mail, country, the right; human check |
+
+All but Growbots' form have a human check (CAPTCHA, Turnstile), a link sent by
+mail or both, so the app never fills them in or sends them (Growbots' it may
+send, see below). When such a company
+asks for its form ("Formular", "web form", "opt-out form", "privacy form",
+"Google Form", "privacy center" or "privacy cockpit"), the request needs
+action with the note "The company asks for its web form", and only then the
+request's page shows a **Web form** box: what to
+do, the link, and each field with the value from the options and a **Copy**
+button (the request text for a description field). A profile URL comes from
+the person's `profile_urls`; find your ContactOut profile with a web search
+for your name and contactout.com. A to-do item "fill in the web form" has the
+link but no personal data.
+
+Sent it? Paste what the form showed (a confirmation, a request number) into
+the box and press **Submitted via the web form** with the day you sent it
+(not before the request went out by mail or post, at most 60 days back). The
+app keeps that as a message of the request, as proof, and the company has a
+month from that day again, like after a letter by post. The box stays on the
+page, so a second submission can be recorded too. Not in `dry_run`, not for
+a paused company, and not for an overdue request: there the admonition comes
+next. A mail that then asks you to confirm a link needs action with the note
+"asks for a confirmation": click the link in that mail.
+
+A form takes only the kinds listed. ContactOut's and Dealfront's forms only
+delete, Growbots' only takes the objection: for the other kinds the mailed
+request stands, as the company's own privacy notice names the e-mail address
+for them, and the page says so. infoscore's auto-reply says it handles the
+mailed request too, so its form is only needed if it does not.
+
+**Sent by the app (optional).** Growbots' objection form has no human check
+and asks for the e-mail address only. With `submit_web_forms: true` (off by
+default, `send` mode only) the app sends it itself right after the mailbox
+check that found Growbots' answer: once, with the person's e-mail address and
+nothing else. It keeps the time, the form's address, the HTTP status and the
+text of the answer page as a message of the request, and Growbots has a month
+from that day again. If the form changed, got a human check or asks for a
+Google sign-in, the app sends nothing and leaves it to you: the note says
+why, and you get the box, the to-do item and a notification. Without a
+connection it tries again an hour later, three times in all. If the answer
+page does not confirm it, the app does not send it again; check it and send it
+by hand if needed. A form you marked as submitted yourself is not sent again.
+The app notes the submission before it sends, so it never sends twice, not
+even after a restart; if it stopped in between, the note says to check it and
+you get a notification.
+Until the app has tried, the page says it sends the form itself, and there is
+no to-do item or notification yet.
+Growbots says it usually does not handle requests from free mail addresses
+(Gmail and the like).
+
+**Confirmation link (optional).** Growbots then mails a link to confirm the
+request. With `open_confirmation_links: true` as well (off by default) the app
+opens it once, right after the mailbox check that found the mail, and only if
+all of this holds: the app sent the form itself (not you) at most 14 days
+before, the mail comes from Growbots' own domain (`growbots.com`), it has
+exactly one https link to `growbots.com` that looks like a confirmation, and a
+redirect stays on `growbots.com`. The app only opens the page and fills in
+nothing. Only if the page says the request is confirmed, Growbots has a
+month from that day again; the page is kept as proof, with the site's name but
+not the link and its token. Anything else stays with you: a page with a form,
+an error or no confirmation, a second link, another sender, a form you sent
+again by hand, or a second person's form sent within those 14 days, by the app
+or by you (which mail is whose?). Then the request needs action and you open the link in the mail
+yourself. A link is never opened twice.
+
 ### Re-send cycle
 
 Address traders buy data again. A request that is done goes out again after
@@ -491,7 +576,8 @@ Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `kind`, `reference`, `deadline` and `status` (an `_action_needed` for a
 letter-only company has `person`, `broker`, `broker_slug` and `reason`; a
 letter marked as posted fires `_sent` or `_admonition_sent` with `by_post:
-true`). Needing action, deadlines and the
+true`, a request marked as submitted via a web form `_sent` with `web_form:
+true`, and `by_app: true` when the app sent the form itself). Needing action, deadlines and the
 letter-only companies also create a notification in Home Assistant, and with
 `notify_service` (e.g. `notify.mobile_app_phone`) a push message.
 
@@ -506,6 +592,7 @@ and the app ticks it off once the step is resolved:
 | `… – send the request by post (<kind>)` | The company takes letters only, asked for a letter, got the last request by post, or the mail bounced | You mark the letter as posted |
 | `… – send the admonition (<kind>)` | The deadline passed | The admonition went out or is marked as posted |
 | `… – consider a complaint (<kind>)` | The two weeks of the admonition passed too | The request is done or you set another status |
+| `… – fill in the web form (<kind>)` | The company asked for its [web form](#web-forms) | You mark the request as submitted via the web form, or set another status |
 
 `<id>` is the person's id; items never carry a name, an address or a birth
 date. The description has the reference; the drafts and letters are on the
@@ -555,6 +642,13 @@ again at the next check. A company of your own in `custom_brokers` is not
 affected, and `exclude_brokers` may still name a removed slug without a
 warning.
 
+The same way the app closes the open requests a company no longer gets: so
+far the objection and erasure requests to Regis24, which gets access requests
+only (see [Which companies get what](#which-companies-get-what)). Their note
+is "Closed: Regis24 is a credit agency, only access requests (no advertising
+use confirmed 08.12.2026)". Its access requests stay as they are, and no update
+changes it.
+
 ## Options
 
 | Option | Default | Meaning |
@@ -568,6 +662,7 @@ warning.
 | `persons` → `previous_addresses` | | Older addresses, one per entry |
 | `persons` → `other_emails` | | More e-mail addresses of the person (work, old ones), one per entry. They go to companies whose record asks for an e-mail, to the address and marketing traders the person wants and to custom brokers, not to credit agencies |
 | `persons` → `birth_date` | | `1970-01-31` or `31.01.1970` |
+| `persons` → `profile_urls` | | Links to the person's profile at companies whose [web form](#web-forms) asks for one (ContactOut, LinkedIn), one per entry; only shown on the app's page |
 | `persons` → `reply_to` | the mailbox | Own reply address (not read by the app) |
 | `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
@@ -587,6 +682,8 @@ warning.
 | `ha_mqtt_discovery` | on | Sensors through MQTT |
 | `notify_service` | | Optional push notification service |
 | `todo_entity` | | Optional to-do list for the steps that wait for you, e.g. `todo.gdpr_requests` |
+| `submit_web_forms` | off | Send a company's [web form](#web-forms) without a human check itself (Growbots' objection form), once, in `send` mode only |
+| `open_confirmation_links` | off | After a form the app sent itself, open the confirmation link of the company's mail once: only on the company's own domain, within 14 days; needs `submit_web_forms` |
 | `log_level` | `info` | Log detail |
 
 ## Data source

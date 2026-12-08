@@ -35,6 +35,10 @@ ACK_NOTE = "Acknowledgement or auto-reply."
 NOTICE_NOTE = "Delivery notice (delayed or read), no answer yet."
 POST_ASK = "a letter by post"
 POST_NOTE = f"The broker asks for {POST_ASK}."
+FORM_ASK = "a form"
+FORM_NOTE = f"The broker asks for {FORM_ASK}."
+CONFIRM_ASK = "a confirmation"
+CONFIRM_NOTE = f"The broker asks for {CONFIRM_ASK}."
 # To an erasure only these mean the data is gone. The letter may let the broker
 # keep a blocklist entry, and an answer to the objection deletes nothing either.
 ERASED = ("deleted", "no data stored")
@@ -49,7 +53,9 @@ def _words(most: int) -> str:
 _BITTEN = r"\b(?:wir\s+bitten\s+sie|bitten\s+wir\s+sie)\b"
 
 # What a broker asks for, most specific first (the note names the first label
-# found). Any ask means "needs action", even next to "deleted" wording.
+# found). Any ask means "needs action", even next to "deleted" wording. A
+# confirmation link comes before a form: the mail after a form was sent often
+# names the form too ("Ihre Anfrage über unser Formular ... bestätigen Sie den Link").
 _ASKS: dict[str, list[str]] = {
     "an ID document": [
         r"ausweis",
@@ -64,7 +70,22 @@ _ASKS: dict[str, list[str]] = {
         r"(?:verified|confirmed)\s+your\s+identity",
         r"proof\s+of\s+(?:identity|address)",
     ],
-    "a form": [r"formular", r"\b(?:web|online|request)\s?form\b"],
+    CONFIRM_ASK: [
+        rf"\bbestätigen\s+sie\b{_words(8)}\s+\S*(?:link|button|schaltfläche)\b",
+        rf"\bklicken\s+sie\b{_words(5)}\s+\S*(?:link|button|schaltfläche)\b",
+        rf"\b\S*(?:link|button|schaltfläche){_words(4)}\s+(?:bestätigen|anklicken|aufrufen)\b",
+        rf"{_BITTEN}{_words(12)}\s+zu\s+bestätigen\b",
+        r"\bplease\s+confirm\s+(?:your|the|this)\s+(?:request|identity|e-?mail|address)",
+        rf"\bconfirm\b{_words(6)}\s+(?:by\s+clicking|via\s+the\s+link|using\s+the\s+link)",
+        r"\bclick\s+(?:on\s+)?(?:the\s+)?(?:following\s+|below\s+)?(?:link|button)\b",
+        r"\bverify\s+your\s+(?:e-?mail|request)\b",
+    ],
+    FORM_ASK: [
+        r"formular",
+        r"\b(?:web|online|request|opt-?out|privacy)\s?forms?\b",
+        r"\bgoogle\s+forms?\b",
+        r"\b(?:privacy|datenschutz)[- ]?(?:portal|cockpit|cent(?:er|re))\b",
+    ],
     "more data": [
         r"(?:weitere|zusätzliche|ergänzende)n?\s+(?:angaben|informationen|daten)",
         r"benötigen\s+wir\s+(?:noch|zusätzlich|ihr|ihre|ihren|eine|einen|die|den)\b",
@@ -74,16 +95,6 @@ _ASKS: dict[str, list[str]] = {
         rf"\bteilen\s+sie\s+uns\b{_words(10)}\s+mit\b",
         r"additional\s+information",
         rf"\bwe\s+(?:need|require){_words(2)}\s+(?:your|a|an|the|additional|further|more|some)\b",
-    ],
-    "a confirmation": [
-        rf"\bbestätigen\s+sie\b{_words(8)}\s+\S*(?:link|button|schaltfläche)\b",
-        rf"\bklicken\s+sie\b{_words(5)}\s+\S*(?:link|button|schaltfläche)\b",
-        rf"\b\S*(?:link|button|schaltfläche){_words(4)}\s+(?:bestätigen|anklicken|aufrufen)\b",
-        rf"{_BITTEN}{_words(12)}\s+zu\s+bestätigen\b",
-        r"\bplease\s+confirm\s+(?:your|the|this)\s+(?:request|identity|e-?mail|address)",
-        rf"\bconfirm\b{_words(6)}\s+(?:by\s+clicking|via\s+the\s+link|using\s+the\s+link)",
-        r"\bclick\s+(?:on\s+)?(?:the\s+)?(?:following\s+|below\s+)?(?:link|button)\b",
-        r"\bverify\s+your\s+(?:e-?mail|request)\b",
     ],
     "a signature": [
         r"unterschrift",
@@ -153,7 +164,7 @@ _ASK_EXCEPTIONS = {
         r"|\bwe\s+(?:have\s+)?(?:received|verified|deleted|destroyed)\b"
     ),
     # "nutzen Sie gerne unser Kontaktformular" is an offer
-    "a form": (
+    FORM_ASK: (
         r"kontakt\w*\s+(?:\S+\s+)?(?:gerne|gern|jederzeit|auch)\b"
         r"|\b(?:gerne|gern|jederzeit|auch)\b.*\bkontakt|\bfeel\s+free\b"
     ),
@@ -163,7 +174,7 @@ _ASK_EXCEPTIONS = {
         r"|nachreichen|erforderlich|need\w*|require\w*|provide|send)\b)"
         r".*\b(?:kein\w*|nicht|no|not)\b"
     ),
-    "a confirmation": r"abmelden|abzumelden|abbestellen|newsletter|unsubscribe",
+    CONFIRM_ASK: r"abmelden|abzumelden|abbestellen|newsletter|unsubscribe",
     "a signature": (
         r"ohne\s+(?:\S+\s+)?unterschrift\s+(?:\S+\s+)?(?:gültig|wirksam)"
         r"|maschinell|automatisch\s+erstellt"

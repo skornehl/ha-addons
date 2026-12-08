@@ -20,9 +20,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from . import __version__, letters, replies
+from . import __version__, letters, replies, webforms
 from .config import Config
-from .directory import REMOVED_NOTE, Broker, Snapshot, name_key
+from .directory import CLOSED_PREFIX, Broker, Snapshot, name_key
 from .store import STATUSES, Request
 from .tracker import ADMONITION_DAYS, Planned, Tracker
 
@@ -81,7 +81,19 @@ border:1px solid var(--line);background:var(--card);color:var(--fg)}
 a{color:var(--accent)}form.inline{display:inline}
 a.button{display:inline-block;background:var(--accent);color:#fff;border-radius:6px;
 padding:6px 12px;text-decoration:none}
+input.copy,textarea{font:inherit;width:100%;box-sizing:border-box;padding:4px;border-radius:6px;
+border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+div.copy{display:flex;gap:6px;align-items:flex-start}table.form td:first-child{width:30%}
 """
+# Copies the field before the button; plain http (ingress on the LAN) has no clipboard API.
+_COPY = (
+    "var f=this.previousElementSibling;f.select();"
+    "if(navigator.clipboard){navigator.clipboard.writeText(f.value)"
+    ".catch(function(){document.execCommand('copy')})}"
+    "else{document.execCommand('copy')}"
+)
+# Characters of a pasted confirmation: well inside MAX_FORM_BYTES, umlauts included.
+MAX_CONFIRMATION_FIELD = 8000
 
 
 @dataclass
@@ -115,8 +127,9 @@ def _e(value: object) -> str:
 def _status_badge(request: Request) -> str:
     label = STATUS_LABELS.get(request.status, request.status)
     if request.status == "done":
-        # closed by the app because the company was taken out for good: nothing confirmed
-        removed = (request.status_note or "").startswith(REMOVED_NOTE)
+        # closed by the app (company taken out for good, or a kind it no longer gets):
+        # nothing confirmed
+        removed = (request.status_note or "").startswith(CLOSED_PREFIX)
         label = "Closed" if removed else DONE_LABELS.get(request.kind, "Answered")
     return f'<span class="badge s-{_e(request.status)}">{_e(label)}</span>'
 
@@ -473,6 +486,82 @@ def _posted_form(
     )
 
 
+def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
+    """The company's web form, once it asked for it: link, the values to copy, and
+    "submitted" as proof. Or why the mailed request stands, if its form does not take
+    this kind."""
+    tracker = app.tracker
+    if tracker.form_by_app(request) is not None:
+        return (
+            "<h2>Web form</h2><div class=card><p>The app sends this form itself "
+            "(submit_web_forms) in its next run, once. If it cannot, the link and the values "
+            "show here.</p></div>"
+        )
+    form = tracker.form_offered(request)
+    if form is None:
+        reason = webforms.by_mail(request)
+        if reason is None:
+            return ""
+        return f"<h2>Web form</h2><div class=card><p class=muted>{_e(reason)}</p></div>"
+    person = tracker.cfg.person(request.person_id)
+    if person is None:  # checked by form_offered
+        return ""
+    rows = []
+    values = webforms.values(form, person, request, tracker.request_text(request))
+    for item, value in values:
+        if value == webforms.NOT_IN_OPTIONS:
+            box = f"<span class=muted>{_e(value)}</span>"
+        else:
+            field = (
+                f"<textarea readonly rows=6>{_e(value)}</textarea>"
+                if "\n" in value
+                else f'<input class=copy readonly value="{_e(value)}">'
+            )
+            box = f'{field}<button type=button onclick="{_e(_COPY)}">Copy</button>'
+        hint = f" <span class=muted>({_e(item.hint)})</span>" if item.hint else ""
+        rows.append(f"<tr><td>{_e(item.label)}{hint}</td><td><div class=copy>{box}</div></td></tr>")
+    parts = [
+        "<h2>Web form</h2><div class=card>",
+        f"<p>{_e(form.steps)}</p>",
+        f'<p><a class=button href="{_e(form.url)}" target=_blank rel="noopener noreferrer">'
+        f"Open the form</a> <span class=muted>{_e(form.url)}</span></p>",
+        f"<table class=form>{''.join(rows)}</table>",
+        "<p class=muted>"
+        + (
+            "The app sends this form itself only with submit_web_forms, once. "
+            if form.auto is not None
+            else "The app never fills in or sends the form: it has a human check. "
+        )
+        + f"Checked {_e(form.checked)}.</p>",
+    ]
+    if paused:
+        parts.append("<p class=muted>Paused: resume the company to mark it as submitted.</p>")
+    elif tracker.cfg.dry_run:
+        parts.append("<p class=muted>Dry run: set mode to send to mark it as submitted.</p>")
+    else:
+        today = tracker.today()
+        earliest = min(tracker.form_earliest(request), today)
+        ask = json.dumps(
+            "Mark the request as submitted via the web form? The deadline starts again from "
+            "that day."
+        )
+        parts.append(
+            f'<form method=post action="{_e(base)}/action" onsubmit="return confirm({_e(ask)})">'
+            f'<input type=hidden name=token value="{_e(app.token)}">'
+            "<input type=hidden name=action value=form_submitted>"
+            f'<input type=hidden name=ref value="{_e(request.reference)}">'
+            "<p class=muted>Sent it? Paste what the form showed afterwards (a confirmation, "
+            "a request number) as proof; it is kept with the request.</p>"
+            f"<textarea name=confirmation rows=3 maxlength={MAX_CONFIRMATION_FIELD} "
+            'placeholder="Confirmation (optional)"></textarea><p>'
+            f'sent on <input type=date name=day value="{today.isoformat()}" '
+            f'min="{earliest.isoformat()}" max="{today.isoformat()}" required> '
+            "<button>Submitted via the web form</button></p></form>"
+        )
+    parts.append("</div>")
+    return "".join(parts)
+
+
 def _post_card(app: App, base: str, request: Request, *, paused: bool) -> str:
     """Print the request as a letter and mark it as posted."""
     tracker = app.tracker
@@ -576,6 +665,8 @@ def render_request(app: App, base: str, reference: str) -> str | None:
             "Replies are still matched and the deadline still runs. Resume it on the overview "
             "page under Companies.</div>"
         )
+    if not removed:
+        parts.append(_form_card(app, base, request, paused=paused))
     if not removed and tracker.post_offered(request):
         parts.append(_post_card(app, base, request, paused=paused))
     if not removed and tracker.resend_blocker(request) is None:
@@ -731,6 +822,17 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         day = _posted_day(form)
         request = tracker.mark_request_posted(reference, day)
         app.add_flash(_posted_flash(day, request.deadline_date))
+        return reference
+    if action == "form_submitted":
+        try:
+            day = date.fromisoformat(form.get("day", ""))
+        except ValueError:
+            raise ValueError("enter the day you sent the form") from None
+        request = tracker.mark_form_submitted(reference, day, form.get("confirmation", ""))
+        app.add_flash(
+            f"Marked as submitted via the web form on {day:%d.%m.%Y}; the answer is due by "
+            f"{request.deadline_date:%d.%m.%Y}."
+        )
         return reference
     if action == "admonition_posted":
         day = _posted_day(form)

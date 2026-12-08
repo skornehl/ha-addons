@@ -41,7 +41,7 @@ def test_a_paused_company_gets_nothing_new(rig: Rig) -> None:
     assert rig.tracker.pause("acxiom") == ACXIOM
     assert "acxiom" not in {p.broker.slug for p in rig.tracker.due()}
     assert keys(rig.tracker.paused_due()) == {("max", "acxiom")}
-    assert rig.tracker.send_due() == 26
+    assert rig.tracker.send_due() == 25
     assert all("acxiom" not in str(m["To"]) for m in rig.sender.sent)
     # kept in the store in /data: a restart still knows it
     again = Tracker(rig.cfg, rig.store, list(rig.tracker.brokers.values()), {})
@@ -68,7 +68,7 @@ def test_a_pause_during_a_running_batch_counts(rig: Rig) -> None:
         rig.tracker.pause("schufa")  # clicked on the page between two mails
 
     rig.tracker._sleep = pause_while_waiting
-    assert rig.tracker.send_due() == 27
+    assert rig.tracker.send_due() == 26
     assert all("schufa" not in str(m["To"]) for m in rig.sender.sent)
     assert keys(rig.tracker.paused_due()) == {("max", "schufa")}
 
@@ -183,11 +183,11 @@ def test_companies_section_pauses_and_resumes(rig: Rig, snapshot: Snapshot) -> N
     assert app.pop_flash() == [f"Paused {ACXIOM}: the app sends it nothing new."]
     page = web.render_index(app, "")
     assert "1 paused" in page
-    assert "Due, sent at the next run (26)" in page
+    assert "Due, sent at the next run (25)" in page
     assert f"2 more mails wait for paused companies ({ACXIOM})" in page
     web.handle_action(app, {"action": "resume", "slug": "acxiom"})
     assert app.pop_flash() == [f"Resumed {ACXIOM}."]
-    assert "Due, sent at the next run (28)" in web.render_index(app, "")
+    assert "Due, sent at the next run (27)" in web.render_index(app, "")
 
 
 def test_companies_section_per_person(two: Rig, snapshot: Snapshot) -> None:
@@ -196,7 +196,7 @@ def test_companies_section_per_person(two: Rig, snapshot: Snapshot) -> None:
     assert "Companies (16)" in page
     assert "<th>Persons</th>" in page
     child = web.render_index(app, "", "kind1")
-    assert "Companies (12)" in child  # address traders only, Ikadis by letter
+    assert "Companies (11)" in child  # address traders only, Ikadis by letter
     assert "<th>Persons</th>" not in child
     web.handle_action(app, {"action": "pause", "slug": "acxiom", "person": "kind1"})
     assert app.pop_flash() == [f"Paused {ACXIOM} for kind1: the app sends it nothing new."]
@@ -235,13 +235,13 @@ def test_more_address_brokers_only_for_who_wants_them(snapshot: Snapshot, clock:
     more = [p for p in due if PACK_MORE_ADDRESS_BROKERS in p.broker.packs]
     assert {p.person.key for p in more} == {"kind1"}
     assert len(more) == 2 * 28
-    assert len([p for p in due if p.person.key == "max"]) == 28
+    assert len([p for p in due if p.person.key == "max"]) == 27
 
 
 def test_switching_the_pack_on_holds_its_companies(snapshot: Snapshot, clock: Clock) -> None:
     cfg = config.from_mapping(options())
     rig = Rig(snapshot, cfg, clock, brokers=build_brokers(snapshot, cfg))
-    assert rig.tracker.send_due() == 28
+    assert rig.tracker.send_due() == 27
     on = config.from_mapping(options(persons=[{**ME, "more_address_brokers": True}]))
     rig.tracker.cfg = on  # the option is switched on and the app restarts
     held = rig.tracker.set_brokers(build_brokers(snapshot, on), hold_new=True)
@@ -254,7 +254,7 @@ def test_switching_the_pack_on_holds_its_companies(snapshot: Snapshot, clock: Cl
 def test_switching_more_credit_agencies_on_holds_them(snapshot: Snapshot, clock: Clock) -> None:
     cfg = config.from_mapping(options())
     rig = Rig(snapshot, cfg, clock, brokers=build_brokers(snapshot, cfg))
-    assert rig.tracker.send_due() == 28
+    assert rig.tracker.send_due() == 27
     on = config.from_mapping(options(persons=[{**ME, "more_credit_agencies": True}]))
     rig.tracker.cfg = on
     held = rig.tracker.set_brokers(build_brokers(snapshot, on), hold_new=True)
@@ -268,7 +268,7 @@ def test_switching_more_credit_agencies_on_holds_them(snapshot: Snapshot, clock:
 def test_switching_marketing_traders_on_holds_them(snapshot: Snapshot, clock: Clock) -> None:
     cfg = config.from_mapping(options())
     rig = Rig(snapshot, cfg, clock, brokers=build_brokers(snapshot, cfg))
-    assert rig.tracker.send_due() == 28
+    assert rig.tracker.send_due() == 27
     on = config.from_mapping(options(persons=[{**ME, "marketing_traders": True}]))
     rig.tracker.cfg = on
     held = rig.tracker.set_brokers(build_brokers(snapshot, on), hold_new=True)

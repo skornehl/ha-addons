@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .directory import (
     DEFAULT_PACKS,
@@ -85,6 +86,8 @@ class Identity:
     reply_to: str | None = None
     packs: tuple[str, ...] = DEFAULT_PACKS
     other_emails: tuple[str, ...] = ()
+    # Profile pages of the person at companies whose web form asks for one (ContactOut).
+    profile_urls: tuple[str, ...] = ()
 
     @property
     def represented(self) -> bool:
@@ -134,6 +137,10 @@ class Config:
     ha_mqtt_discovery: bool = True
     notify_service: str | None = None
     todo_entity: str | None = None  # the to-do list for the steps you have to take
+    # Send a known web form without a human check by itself (Growbots), mode send only.
+    submit_web_forms: bool = False
+    # Open the confirmation link in the mail after such a form, once, on the company's domain.
+    open_confirmation_links: bool = False
     log_level: str = "info"
     warnings: tuple[str, ...] = ()
 
@@ -177,6 +184,8 @@ class Config:
             secrets[person.email] = "<you>"
             for other in person.other_emails:
                 secrets[other] = "<you>"
+            for url in person.profile_urls:
+                secrets[url] = "<profile>"
             if person.reply_to:
                 secrets[person.reply_to] = "<you>"
             if person.representative:
@@ -254,10 +263,19 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     interval = _int(options, "check_interval_minutes", 30, (5, 1440), problems)
     pause = _int(options, "send_pause_seconds", 20, (1, 600), problems)
 
-    discovery = options.get("ha_mqtt_discovery", True)
-    if not isinstance(discovery, bool):
-        problems.append("ha_mqtt_discovery must be true or false")
-        discovery = True
+    discovery = _bool(options, "ha_mqtt_discovery", True, problems)
+    submit_forms = _bool(options, "submit_web_forms", False, problems)
+    open_links = _bool(options, "open_confirmation_links", False, problems)
+    if (submit_forms or open_links) and not sending:
+        warnings.append(
+            "submit_web_forms and open_confirmation_links only work in mode send: the dry run "
+            "sends no form and opens no link"
+        )
+    if open_links and not submit_forms:
+        warnings.append(
+            "open_confirmation_links only opens links after a form the app sent itself: turn "
+            "on submit_web_forms too"
+        )
     notify_service = str(options.get("notify_service") or "").strip() or None
     if notify_service is not None and not _NOTIFY_RE.match(notify_service):
         problems.append("notify_service must look like notify.mobile_app_phone")
@@ -284,6 +302,8 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         ha_mqtt_discovery=discovery,
         notify_service=notify_service,
         todo_entity=todo_entity,
+        submit_web_forms=submit_forms,
+        open_confirmation_links=open_links,
         log_level=log_level,
         warnings=tuple(warnings),
     )
@@ -383,6 +403,7 @@ def _person(
             problems.append(f"{label}: other_emails has an entry that is not an e-mail address")
         elif value.lower() not in (o.lower() for o in others):
             others.append(value)
+    profiles = _profile_urls(item.get("profile_urls"), label, problems)
     birth_raw = _text(item, "birth_date")
     birth: date | None = None
     if birth_raw:
@@ -416,6 +437,7 @@ def _person(
         reply_to=reply_to,
         packs=tuple(packs),
         other_emails=tuple(others),
+        profile_urls=profiles,
     )
     missing = [n for n, v in (("full_name", name), ("address", address)) if not v]
     if not missing:
@@ -525,6 +547,42 @@ def _custom_brokers(items: list[Any], problems: list[str]) -> tuple[Broker, ...]
                 postal_address=str(item.get("address") or "").strip() or None,
             )
         )
+    return tuple(out)
+
+
+def _bool(options: Mapping[str, Any], name: str, default: bool, problems: list[str]) -> bool:
+    value = options.get(name, default)
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        problems.append(f"{name} must be true or false")
+        return default
+    return value
+
+
+def _profile_urls(raw: Any, label: str, problems: list[str]) -> tuple[str, ...]:
+    """``profile_urls``: https links to the person's profile pages. Problems never quote one."""
+    if isinstance(raw, str):  # also "https://a.example/x https://b.example/y"
+        raw = raw.split()
+    if not raw:
+        return ()
+    if not isinstance(raw, Iterable):
+        problems.append(f"{label}: profile_urls must be a list")
+        return ()
+    out: list[str] = []
+    for item in raw:
+        value = str(item).strip()
+        if not value:
+            continue
+        try:
+            parts = urlsplit(value)
+            host = parts.hostname
+        except ValueError:  # "https://[x"
+            host = None
+        if not host or parts.scheme != "https" or any(c.isspace() for c in value):
+            problems.append(f"{label}: profile_urls has an entry that is not an https link")
+        elif value not in out:
+            out.append(value)
     return tuple(out)
 
 

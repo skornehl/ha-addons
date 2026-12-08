@@ -25,7 +25,7 @@ def test_index_in_dry_run_shows_the_mails(snapshot: Snapshot, clock) -> None:  #
     rig = Rig(snapshot, config.from_mapping(options(mode="dry_run")), clock)
     page = web.render_index(make_app(rig, snapshot), "/api/hassio_ingress/abc")
     assert "Dry run." in page
-    assert "Mails a send would write (28)" in page
+    assert "Mails a send would write (27)" in page
     assert "Werbewiderspruch gemäß Art. 21 Abs. 2 DSGVO" in page
     assert "datenschutz@schufa.de" in page
     assert "No request sent yet." in page
@@ -39,7 +39,7 @@ def test_index_and_detail_after_sending(rig: Rig, snapshot: Snapshot) -> None:
     rig.tracker.send_due()
     app = make_app(rig, snapshot)
     page = web.render_index(app, "")
-    assert "Requests (28)" in page
+    assert "Requests (27)" in page
     assert "Mails a send would write" not in page
     reference = rig.store.all()[0].reference
     assert f'href="/?ref={reference}"' in page

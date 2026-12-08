@@ -30,19 +30,19 @@ def test_first_send(rig: Rig) -> None:
     due = rig.tracker.due()
     # 12 traders by e-mail x 2 (3 of them also credit agencies: access + objection)
     # + 4 pure credit agencies x 1 access
-    assert len(due) == 28
+    assert len(due) == 27
     changes_before = rig.reporter.changes
-    assert rig.tracker.send_due() == 28
-    assert len(rig.sender.sent) == 28
+    assert rig.tracker.send_due() == 27
+    assert len(rig.sender.sent) == 27
     # the counts reach Home Assistant after every mail, not only at the end
-    assert rig.reporter.changes - changes_before == 28
-    assert rig.slept == [20] * 27
+    assert rig.reporter.changes - changes_before == 27
+    assert rig.slept == [20] * 26
     requests = rig.store.all()
     assert {r.status for r in requests} == {"sent"}
     assert {r.deadline for r in requests} == {"2027-01-07"}
     assert all(r.message_id for r in requests)
     assert rig.tracker.due() == []
-    assert rig.reporter.kinds().count("sent") == 28
+    assert rig.reporter.kinds().count("sent") == 27
     # the letter-only broker is announced once
     assert [n[0] for n in rig.reporter.notifications] == ["letter_only"]
     assert rig.reporter.events[0] == (
@@ -60,7 +60,7 @@ def test_first_send(rig: Rig) -> None:
 
 def test_dry_run_sends_nothing(snapshot: Snapshot, clock) -> None:  # type: ignore[no-untyped-def]
     dry = Rig(snapshot, config.from_mapping(options(mode="dry_run")), clock)
-    assert len(dry.tracker.due()) == 28
+    assert len(dry.tracker.due()) == 27
     assert dry.tracker.send_due() == 0
     assert dry.sender.sent == []
     assert dry.store.all() == []
@@ -70,7 +70,7 @@ def test_temporary_refusal_is_retried_after_a_pause(snapshot: Snapshot, cfg, clo
     rig = Rig(snapshot, cfg, clock)
     rig.sender.fail_for = {"datenschutz@schufa.de"}
     rig.sender.temporary = True
-    assert rig.tracker.send_due() == 27
+    assert rig.tracker.send_due() == 26
     assert [p.broker.slug for p in rig.tracker.due()] == ["schufa"]
     assert rig.store.latest("schufa", "access") is None  # nothing recorded
     rig.sender.fail_for = set()
@@ -84,7 +84,7 @@ def test_temporary_refusal_is_retried_after_a_pause(snapshot: Snapshot, cfg, clo
 def test_permanent_refusal_waits_for_a_list_update(snapshot: Snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = Rig(snapshot, cfg, clock)
     rig.sender.fail_for = {"datenschutz@schufa.de"}
-    assert rig.tracker.send_due() == 27
+    assert rig.tracker.send_due() == 26
     rig.sender.fail_for = set()
     rig.clock.advance(days=3)
     assert rig.tracker.send_due() == 0
@@ -113,9 +113,9 @@ def test_server_failure_stops_the_batch_and_backs_off(snapshot: Snapshot, cfg, c
     assert rig.store.all() == []
     rig.sender.down = None
     rig.clock.advance(minutes=1)
-    assert rig.tracker.send_due() == 28
+    assert rig.tracker.send_due() == 27
     assert rig.tracker.send_problems() == []
-    assert rig.slept == [20] * 27  # the pause sits between mails
+    assert rig.slept == [20] * 26  # the pause sits between mails
 
 
 def test_a_lost_confirmation_is_never_sent_again(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
