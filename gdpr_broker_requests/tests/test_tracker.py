@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from broker_requests import config
+from broker_requests import config, replies
 from broker_requests.directory import Snapshot
 from broker_requests.mailbox import IncomingMail
 from broker_requests.tracker import APPLY_ATTEMPTS, REFUSED_IN_A_ROW, add_months
@@ -335,6 +335,22 @@ def test_replies_update_status(snapshot, cfg, clock) -> None:  # type: ignore[no
     assert [m.direction for m in messages] == ["out", "in"]
 
 
+def test_a_blocklist_entry_closes_the_objection_not_the_erasure(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    rig = _one_broker_rig(snapshot, cfg, clock)
+    rig.tracker.send_due()
+    erasure, objection = sorted(rig.store.all(), key=lambda r: r.kind)
+    both = _reply(
+        erasure.reference,
+        "Ihre Daten wurden in unsere Werbesperrliste aufgenommen.",
+        subject=f"AW: Ihre Anträge {erasure.reference} und {objection.reference}",
+    )
+    assert rig.tracker.apply_mail(both) == 2
+    erased = rig.store.by_reference(erasure.reference)
+    assert erased is not None and erased.status == "reply_received"
+    assert erased.status_note == replies.NO_DELETION_NOTE.format("advertising block")
+    assert rig.store.by_reference(objection.reference).status == "done"  # type: ignore[union-attr]
+
+
 def test_reply_matched_by_domain_marks_all_open_requests(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = _one_broker_rig(snapshot, cfg, clock)
     rig.tracker.send_due()
@@ -357,7 +373,7 @@ def test_a_done_reply_matched_only_by_domain_closes_none_of_several(snapshot, cf
         subject="Ihre Werbesperre",
         sender="service@acme.example",
         message_id="<y@acme.example>",
-        text="Ihre Daten wurden für Werbung gesperrt.",
+        text="Ihre Daten wurden gelöscht und für Werbung gesperrt.",  # done for both kinds
     )
     assert rig.tracker.apply_mail(mail) == 2
     requests = rig.store.all()

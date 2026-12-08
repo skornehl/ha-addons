@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.2
+
+- A reply to an erasure request only marks it done when it confirms the deletion or says that no data is stored. A reply that only confirms an advertising block (such as "in unsere Werbesperrliste aufgenommen" or "added to our suppression list"), the objection or an access answer no longer closes it, since nothing was deleted. Its note says "No deletion confirmed (advertising block); read it and set the status." or names what was found instead. Since 0.9.1 every erasure to an address or marketing trader allows a blocklist entry, so such replies are more likely. Objection and access requests are done as before.
+- Taking the person off a mailing, newsletter or advertising list ("aus unseren Verteilern entfernt", "removed you from our mailing list") counts as an advertising block, no longer as deleted. "Ihre Daten wurden gelöscht und aus dem Verteiler entfernt" and "aus unseren Adresslisten gelöscht" are still deleted.
+- Erasure requests the app already closed this way stay done. Look on their page for the notes "Looks done (advertising block).", "Looks done (objection noted)." and "Looks done (access answered).", and "Looks done (deleted)." where the mail only took the person off a list.
+
 ## 0.9.1
 
 - Erasure requests to the address traders (`address-brokers`, `more-address-brokers`) now also let the company keep an entry on its advertising blocklist, like the marketing traders since 0.7.0. Without it a trader deletes the person everywhere and may buy the address again later. The entry is limited to the data the company needs for it (also for the marketing traders). Requests already sent keep their text; the next cycle, **Send again now** and printed letters use the new one, so print a letter by post that is not posted yet again before you mark it as posted. Custom brokers do not get the sentence.
