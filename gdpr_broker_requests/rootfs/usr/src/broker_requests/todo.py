@@ -65,6 +65,8 @@ STEP_ADMONITION = "admonition"  # the deadline passed
 STEP_COMPLAINT = "complaint"  # the admonition's deadline passed too
 STEP_LETTER = "letter"  # a request due by post (letters only, or posted last time)
 STEP_FORM = "form"  # the company asked for its web form
+STEP_PROFILE = "profile"  # check whether the company has a profile (profiles.CHECKS)
+PROFILE_KIND = "profile"  # the kind part of its key: it is for every request kind
 STEP_TEXTS = {
     STEP_REPLY: "reply needed",
     STEP_POST: "send the request by post",
@@ -72,11 +74,16 @@ STEP_TEXTS = {
     STEP_COMPLAINT: "consider a complaint",
     STEP_LETTER: "send the request by post",
     STEP_FORM: "fill in the web form",
+    STEP_PROFILE: "check whether it has a profile",
 }
 PAGE_HINT = "Details and drafts on the GDPR requests page in Home Assistant."
 FORM_HINT = (
     "The company's form: {url}\nThe values to copy are on the GDPR requests page in Home "
     "Assistant; mark the request as submitted there."
+)
+PROFILE_HINT = (
+    "Nothing goes to the company until you checked it. The search link and the buttons "
+    '"Profile found" and "No profile" are on the GDPR requests page in Home Assistant.'
 )
 LETTER_HINT = (
     "Print the letter on the GDPR requests page in Home Assistant and mark it as posted there."
@@ -216,8 +223,9 @@ def tracker_steps(tracker: Tracker) -> list[Step]:
     """Everything the requests need from you now.
 
     Nothing for a paused company (its items are ticked off and come back when
-    you resume it), nothing for a person no longer in the options, and nothing
-    for a form the app sends itself (submit_web_forms) until it could not.
+    you resume it), nothing for a person no longer in the options, nothing
+    for a form the app sends itself (submit_web_forms) until it could not, and
+    only the profile check for a request that waits for it (profile_first).
     """
     # No tracker.lock: the store reads are atomic, and a send holds the lock for a
     # while, which would hold up the events behind this run.
@@ -229,9 +237,33 @@ def tracker_steps(tracker: Tracker) -> list[Step]:
         if cfg.person(r.person_id) is not None
         and not tracker.request_paused(r)
         and tracker.form_by_app(r) is None
+        and tracker.profile_first(r) is None  # its only item: the profile check
     ]
     due_by_post = tracker.post_due()  # without paused companies
-    return [*request_steps(requests, today), *letter_steps(due_by_post)]
+    return [
+        *request_steps(requests, today),
+        *letter_steps(due_by_post),
+        *profile_steps(tracker),
+    ]
+
+
+def profile_steps(tracker: Tracker) -> list[Step]:
+    """Profile checks that wait for you: no search key, a represented person, or the
+    search failed. Without names: the search link is only on the page."""
+    steps = []
+    for person, check in tracker.profile_needed():
+        if tracker.profile_by_search(person):
+            continue
+        broker = tracker.brokers.get(check.slug)
+        company = broker.name if broker is not None else check.company
+        steps.append(
+            Step(
+                key=step_key(person.key, check.slug, PROFILE_KIND, STEP_PROFILE),
+                summary=summary(person.key, company, STEP_TEXTS[STEP_PROFILE]),
+                description=PROFILE_HINT,
+            )
+        )
+    return steps
 
 
 def request_steps(requests: Iterable[Request], today: date) -> list[Step]:

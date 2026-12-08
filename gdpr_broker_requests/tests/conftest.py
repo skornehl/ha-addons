@@ -13,6 +13,7 @@ from broker_requests import config, directory
 from broker_requests.config import Config
 from broker_requests.directory import Broker, Snapshot
 from broker_requests.mailbox import MaybeSent, NotSent
+from broker_requests.profiles import Search
 from broker_requests.store import Store
 from broker_requests.tracker import Tracker
 from broker_requests.webclient import Http, Page
@@ -184,6 +185,8 @@ class Rig:
         clock: Clock,
         brokers: list[Broker] | None = None,
         web: Callable[[], Http] = NoNetwork,
+        *,
+        search: Search | None = None,
     ) -> None:
         self.cfg = cfg
         self.clock = clock
@@ -202,6 +205,7 @@ class Rig:
             sleep=self.slept.append,
             local_today=clock.today,
             web=web,
+            search=search,
         )
         # as at the start of the app, after the first mailbox check
         self.tracker.sync_brokers(hold_new=False)

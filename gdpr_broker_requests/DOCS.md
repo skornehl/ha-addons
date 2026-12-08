@@ -49,7 +49,9 @@ Deutschland, E2Ma, Fabian Wolf – Data Services (adressbar), Geno Media Circle,
 Global Group TDA, Growbots, KASPR, Media Information Systems, N.F.O ("Me"
 app), Nexiga, panadress, RB Information Services, RocketReach, Sales.Rocks,
 SAZ Services, useArtemis, WINDATEN and ZoomInfo. That is 56 more mails per
-person. Dealfront and RocketReach get mail at the address their own privacy
+person; ContactOut's two go out only once it is known to have a profile of
+the person (see [ContactOut profile check](#contactout-profile-check)).
+Dealfront and RocketReach get mail at the address their own privacy
 notice names (`privacy@leadfeeder.com`, `privacy@rocketreach.co`), not the one
 of their Datenanfragen.de record.
 
@@ -485,8 +487,8 @@ action with the note "The company asks for its web form", and only then the
 request's page shows a **Web form** box: what to
 do, the link, and each field with the value from the options and a **Copy**
 button (the request text for a description field). A profile URL comes from
-the person's `profile_urls`; find your ContactOut profile with a web search
-for your name and contactout.com. A to-do item "fill in the web form" has the
+the person's `profile_urls`, else from the link you entered at the
+[ContactOut profile check](#contactout-profile-check). A to-do item "fill in the web form" has the
 link but no personal data.
 
 Sent it? Paste what the form showed (a confirmation, a request number) into
@@ -539,6 +541,58 @@ an error or no confirmation, a second link, another sender, a form you sent
 again by hand, or a second person's form sent within those 14 days, by the app
 or by you (which mail is whose?). Then the request needs action and you open the link in the mail
 yourself. A link is never opened twice.
+
+### ContactOut profile check
+
+ContactOut (one of the [more address brokers](#more-address-brokers)) sells
+contact data of people it has a profile of. A request to it for someone it
+has no profile of would only hand it a name and an e-mail address. So the app
+writes to ContactOut, by mail or through its form, only once it is known to
+have a profile of the person.
+
+Until then its mails and letters wait. The overview has a **ContactOut profile** card
+with a line per person: the state, a **Search the web** link (a Google search
+for the name and contactout.com that you open yourself; the app never reads
+search pages), a field for the profile link and the buttons **Profile found**
+and **No profile**. Below it are the mails that wait. A to-do item "check
+whether it has a profile" says so too; it carries the person's id, no name.
+
+- **Profile found**, with or without the link: the mails go out at the next
+  run. A link you enter (https on contactout.com) fills the profile URL in the
+  [web form](#web-forms) box. A link on contactout.com in the person's
+  `profile_urls` counts as found by itself; "No profile" is refused then
+  (remove the link from the options first).
+- **No profile**: nothing goes to ContactOut for that person. Requests to it
+  that went out before and are still open are closed with the note "Closed:
+  no ContactOut profile found (checked <day>)": no reminder, admonition, to-do
+  item or re-send, and no `_done` event, since ContactOut confirmed nothing.
+  Open requests nobody has checked stay open, but they wait for the check
+  too: until then their page offers no admonition and no web form, and their
+  only to-do item is the check.
+
+A check counts for one cycle (`resend_months`); then it is due again (with
+`resend_months: 0` it counts for good). You can override it at any time:
+**Profile found** after "no profile" lets the mails go out, and a closed
+request can go out with **Send again now** on its page.
+
+**Searched by the app (optional).** With `brave_search_api_key`, your own key
+of the [Brave Search API](https://brave.com/search/api/) (a free monthly
+credit covers about 1000 searches; a card is needed), the app searches for
+`"<name>" site:contactout.com` itself in `send` mode, right after the mailbox
+check, once per person and cycle. A link like
+`contactout.com/<first>-<last>-email-<digits>` counts as a profile if it
+starts with the person's first name and shares a last name with it; ü, ue
+and u count as the same, titles ("Dr.") and a maiden name ("geb. …") do not
+count. It errs towards a profile, since "no profile" closes requests.
+Anything else counts as no profile. The app
+keeps only found yes/no and the day, as Brave's terms allow search results to
+be stored only transiently: the link it found is shown on the card until the
+app restarts, and **Use this link** takes it over as your entry. If the search
+fails (a refused key, no connection), the log says why with the person's id,
+the check is yours meanwhile (to-do item), and the app tries again a day
+later. The name of a represented person (a child) goes to no search service:
+their check is always yours. A search index can miss a profile; if you know
+better, press **Profile found**. In `dry_run` nothing is searched.
 
 ### Re-send cycle
 
@@ -593,6 +647,7 @@ and the app ticks it off once the step is resolved:
 | `… – send the admonition (<kind>)` | The deadline passed | The admonition went out or is marked as posted |
 | `… – consider a complaint (<kind>)` | The two weeks of the admonition passed too | The request is done or you set another status |
 | `… – fill in the web form (<kind>)` | The company asked for its [web form](#web-forms) | You mark the request as submitted via the web form, or set another status |
+| `… – check whether it has a profile` | ContactOut's mails or letters wait for its [profile check](#contactout-profile-check), or a request to it is open, and nobody checked this cycle; not while the app searches itself | You press **Profile found** or **No profile**, or the search answered |
 
 `<id>` is the person's id; items never carry a name, an address or a birth
 date. The description has the reference; the drafts and letters are on the
@@ -662,7 +717,7 @@ changes it.
 | `persons` → `previous_addresses` | | Older addresses, one per entry |
 | `persons` → `other_emails` | | More e-mail addresses of the person (work, old ones), one per entry. They go to companies whose record asks for an e-mail, to the address and marketing traders the person wants and to custom brokers, not to credit agencies |
 | `persons` → `birth_date` | | `1970-01-31` or `31.01.1970` |
-| `persons` → `profile_urls` | | Links to the person's profile at companies whose [web form](#web-forms) asks for one (ContactOut, LinkedIn), one per entry; only shown on the app's page |
+| `persons` → `profile_urls` | | Links to the person's profile at companies whose [web form](#web-forms) asks for one (ContactOut, LinkedIn), one per entry; only shown on the app's page. A contactout.com link also counts for the [profile check](#contactout-profile-check) |
 | `persons` → `reply_to` | the mailbox | Own reply address (not read by the app) |
 | `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
@@ -684,6 +739,7 @@ changes it.
 | `todo_entity` | | Optional to-do list for the steps that wait for you, e.g. `todo.gdpr_requests` |
 | `submit_web_forms` | off | Send a company's [web form](#web-forms) without a human check itself (Growbots' objection form), once, in `send` mode only |
 | `open_confirmation_links` | off | After a form the app sent itself, open the confirmation link of the company's mail once: only on the company's own domain, within 14 days; needs `submit_web_forms` |
+| `brave_search_api_key` | | Optional key of the Brave Search API: the app checks itself whether ContactOut has a profile of a person who writes for themselves, in `send` mode only; see [ContactOut profile check](#contactout-profile-check) |
 | `log_level` | `info` | Log detail |
 
 ## Data source

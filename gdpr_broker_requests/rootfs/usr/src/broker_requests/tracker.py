@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 
-from . import letters, pdf, replies, webforms
+from . import letters, pdf, profiles, replies, webforms
 from .config import Config, Identity
 from .directory import ACCESS_ONLY, CLOSED_PREFIX, REMOVED, REMOVED_NOTE, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
@@ -48,6 +48,9 @@ META_PAUSED = "paused_brokers"
 META_POST_REFERENCES = "post_references"
 # Confirmation links waiting to be opened once: {"<reference>": "<url>"}.
 META_CONFIRM_LINKS = "confirmation_links"
+META_PROFILES = "profile_checks"  # "<person>/<slug>" -> found, checked, by (profiles)
+SEARCH_RETRY = timedelta(days=1)  # a profile search that got no answer is tried again
+PROFILE_FIRST = "first check whether {company} has a profile (see the overview)"
 META_OPENED_LINKS = "confirmation_links_opened"  # hashes: a link is never opened twice
 MAX_OPENED_LINKS = 200
 # What a form or link the app handled resets, as a letter by post does.
@@ -194,6 +197,7 @@ class Tracker:
         local_today: Callable[[], date] | None = None,
         stopping: Callable[[], bool] = lambda: False,
         web: Callable[[], Http] = UrllibHttp,
+        search: profiles.Search | None = None,
     ) -> None:
         self.cfg = cfg
         self.store = store
@@ -220,6 +224,11 @@ class Tracker:
         self._web = web
         self._form_tries: dict[str, tuple[int, datetime]] = {}
         self._forms_tried: set[str] = set()  # sent or about to be, in this process
+        self._search = search
+        # "<person>/<slug>" -> the profile link a search found: shown until a restart,
+        # never stored (the search's terms allow only transient storage)
+        self._found_links: dict[str, str] = {}
+        self._search_next: dict[str, datetime] = {}  # searches that failed: not before
         self._unfinished_told: set[str] = set()  # forms begun without an answer, told
 
     def today(self) -> date:
@@ -385,7 +394,21 @@ class Tracker:
         return [
             p
             for p in self._due()
-            if p.hold_key not in held and not self.is_paused(p.person.key, p.broker.slug, paused)
+            if p.hold_key not in held
+            and not self.is_paused(p.person.key, p.broker.slug, paused)
+            and not self._waits_for_profile(p)
+        ]
+
+    def profile_waiting(self) -> list[Planned]:
+        """Due requests, by e-mail or by post, that wait for the check whether the
+        company has a profile of the person (profiles.CHECKS), or that it found none."""
+        held, paused = self.held(), self.paused()
+        return [
+            p
+            for p in self._planned()
+            if (p.by_post or p.hold_key not in held)
+            and not self.is_paused(p.person.key, p.broker.slug, paused)
+            and self._waits_for_profile(p)
         ]
 
     def held_due(self) -> list[Planned]:
@@ -437,7 +460,9 @@ class Tracker:
         return [
             p
             for p in self._planned()
-            if p.by_post and not self.is_paused(p.person.key, p.broker.slug, paused)
+            if p.by_post
+            and not self.is_paused(p.person.key, p.broker.slug, paused)
+            and not self._waits_for_profile(p)
         ]
 
     def preview(self, planned: Planned, reference: str | None = None) -> letters.Letter:
@@ -535,9 +560,12 @@ class Tracker:
         return sent
 
     def _withheld(self, planned: Planned) -> bool:
-        """Whether a request of the running batch was paused or held since it started."""
-        return planned.hold_key in self.held() or self.is_paused(
-            planned.person.key, planned.broker.slug
+        """Whether a request of the running batch was paused or held since it started,
+        or its company's profile check found no profile meanwhile."""
+        return (
+            planned.hold_key in self.held()
+            or self.is_paused(planned.person.key, planned.broker.slug)
+            or self._waits_for_profile(planned)
         )
 
     def _send_order(self, due: list[Planned]) -> list[Planned]:
@@ -826,6 +854,9 @@ class Tracker:
                 raise ValueError(f"person {request.person_id} is no longer in the options")
             if self.request_paused(request):
                 raise ValueError(f"{request.broker_name} is paused: resume it on the page first")
+            waits = self.profile_first(request)
+            if waits is not None:
+                raise ValueError(waits)
             letter = self.admonition(request)
             now = self._clock()
             message = letters.to_message(letter, person, self.cfg.smtp.from_address, now)
@@ -1125,7 +1156,10 @@ class Tracker:
     def form_offered(self, request: Request) -> webforms.WebForm | None:
         """The web form the page offers for this request: its company asked for it, or
         it was submitted there before (to record another submission). Not for an
-        overdue request: the admonition comes next."""
+        overdue request: the admonition comes next. Not while the company's profile
+        check is due (profile_first)."""
+        if self.profile_first(request) is not None:
+            return None
         if self.cfg.person(request.person_id) is None or request.status not in (
             "sent",
             "reply_received",
@@ -1325,7 +1359,9 @@ class Tracker:
         """Close the open requests the company no longer gets: all to a company taken
         out of the list for good (``directory.REMOVED``), and those of another kind
         than access to a company that gets access requests only
-        (``directory.ACCESS_ONLY``). No reminder, admonition, to-do item or re-send.
+        (``directory.ACCESS_ONLY``), and those to a company whose profile check found
+        no profile of the person (``profiles.CHECKS``). No reminder, admonition, to-do
+        item or re-send.
 
         It runs with every deadline check, so one set back to open by hand is
         closed again. No ``_done`` event: the company confirmed nothing.
@@ -1366,6 +1402,11 @@ class Tracker:
         only = ACCESS_ONLY.get(slug)
         if only is not None and request.kind != "access":
             return f"{CLOSED_PREFIX}{only}"
+        check = self.profile_check(slug)
+        if check is not None:
+            result = self.profile_result(request.person_id, slug)
+            if result is not None and not result.found:
+                return f"{CLOSED_PREFIX}{profiles.note(check, result)}"
         return None
 
     def check_deadlines(self) -> None:
@@ -1667,6 +1708,225 @@ class Tracker:
             values["status"] = status
             values["status_note"] = verdict.note
         self.store.update(request.id, now, **values)
+
+    # profile checks (profiles.CHECKS) ---------------------------------------------
+
+    def _profile_records(self) -> dict[str, Any]:
+        try:
+            raw = json.loads(self.store.get_meta(META_PROFILES) or "{}")
+        except ValueError:
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def profile_check(self, slug: str) -> profiles.ProfileCheck | None:
+        """The profile check the company needs, or None (also for a broker of yours
+        under its slug)."""
+        broker = self.brokers.get(slug)
+        if broker is not None and broker.source == "custom":
+            return None
+        return profiles.CHECKS.get(slug)
+
+    def profile_result(self, person_id: str, slug: str) -> profiles.Result | None:
+        """The check that counts now for this person and company, or None.
+
+        A profile link of the person in the options counts as found. A check counts
+        for one cycle (``resend_months``), then it is due again.
+        """
+        check = profiles.CHECKS.get(slug)
+        person = self.cfg.person(person_id)
+        if check is None or person is None:
+            return None
+        for url in person.profile_urls:
+            if profiles.on_site(check, url):
+                return profiles.Result(True, self._today(), "options")
+        record = self._profile_records().get(f"{person_id}/{slug}")
+        if not isinstance(record, dict):
+            return None
+        try:
+            checked = date.fromisoformat(str(record["checked"]))
+        except (KeyError, ValueError):
+            return None
+        if (
+            self.cfg.resend_months > 0
+            and add_months(checked, self.cfg.resend_months) <= self._today()
+        ):
+            return None  # from an earlier cycle: check again
+        return profiles.Result(
+            bool(record.get("found")),
+            checked,
+            str(record.get("by") or "you"),
+            str(record.get("url") or ""),
+        )
+
+    def profile_first(self, request: Request) -> str | None:
+        """Why an open request waits for its company's profile check (no admonition,
+        web form or to-do item but the check until then), or None."""
+        check = self.profile_check(request.broker_slug)
+        if check is None or self.profile_result(request.person_id, check.slug) is not None:
+            return None
+        return PROFILE_FIRST.format(company=check.company)
+
+    def adopted_profiles(self, person_id: str) -> dict[str, str]:
+        """The profile links you entered on the page, by site (for the web forms)."""
+        out = {}
+        records = self._profile_records()
+        for slug, check in profiles.CHECKS.items():
+            record = records.get(f"{person_id}/{slug}")
+            if isinstance(record, dict) and record.get("url"):
+                out[check.site] = str(record["url"])
+        return out
+
+    def found_link(self, person_id: str, slug: str) -> str | None:
+        """The profile link the last search found (until a restart)."""
+        return self._found_links.get(f"{person_id}/{slug}")
+
+    def set_profile(self, person_id: str, slug: str, found: bool, url: str = "") -> profiles.Result:
+        """Record what you found on the page: whether the company has a profile of the
+        person, and its link if you enter one.
+
+        No profile: nothing goes to the company, and its open requests to the person
+        are closed. A link is only kept when you enter it.
+        """
+        result = self._record_profile(person_id, slug, found, url, by="you")
+        if result is None:  # only a search keeps a check made meanwhile
+            raise RuntimeError("the check was not recorded")
+        return result
+
+    def _record_profile(
+        self, person_id: str, slug: str, found: bool, url: str = "", *, by: str
+    ) -> profiles.Result | None:
+        """Record a check; a search (``by="search"``) keeps one made meanwhile and
+        returns None then."""
+        check = self.profile_check(slug)
+        if check is None:
+            raise ValueError(f"{slug} needs no profile check")
+        person = self.cfg.person(person_id)
+        if person is None:
+            raise ValueError(f"person {person_id} is not in the options")
+        url = url.strip()
+        if url and not found:
+            raise ValueError("a profile link only goes with a profile found")
+        if url and not profiles.on_site(check, url):
+            raise ValueError(f"the profile link must be an https link on {check.site}")
+        if not found and any(profiles.on_site(check, u) for u in person.profile_urls):
+            raise ValueError(
+                f"the options have a {check.site} link in profile_urls of {person_id}: "
+                "remove it there first"
+            )
+        today = self._today()
+        record: dict[str, Any] = {"found": found, "checked": today.isoformat(), "by": by}
+        if url:
+            record["url"] = url
+        with self.lock:
+            if by == "search" and self.profile_result(person_id, slug) is not None:
+                return None  # you checked it while the search ran
+            records = self._profile_records()
+            records[f"{person_id}/{slug}"] = record
+            self.store.set_meta(META_PROFILES, json.dumps(records, sort_keys=True))
+        if by == "you":
+            self._found_links.pop(f"{person_id}/{slug}", None)
+        _LOGGER.info(
+            "%s profile of %s: %s (checked by %s)",
+            check.company,
+            person_id,
+            "found" if found else "none",
+            by,
+        )
+        if not found:
+            self.close_removed()
+        self._reporter.changed()
+        return profiles.Result(found, today, by, url)
+
+    def _waits_for_profile(self, planned: Planned) -> bool:
+        if self.profile_check(planned.broker.slug) is None:
+            return False
+        result = self.profile_result(planned.person.key, planned.broker.slug)
+        return result is None or not result.found
+
+    def profile_needed(self) -> list[tuple[Identity, profiles.ProfileCheck]]:
+        """Persons and companies whose check is due: a request waits for it, or one
+        that went out is still open, and no check counts for them now."""
+        paused = self.paused()
+        held = self.held()
+        wanted = {
+            (p.person.key, p.broker.slug)
+            for p in self._planned()
+            if (p.by_post or p.hold_key not in held)
+            and not self.is_paused(p.person.key, p.broker.slug, paused)
+        } | {(r.person_id, r.broker_slug) for r in self.store.open() if not self.request_paused(r)}
+        out = []
+        for person in self.cfg.persons:
+            for slug in profiles.CHECKS:
+                check = self.profile_check(slug)
+                if (
+                    check is not None
+                    and (person.key, slug) in wanted
+                    and self.profile_result(person.key, slug) is None
+                ):
+                    out.append((person, check))
+        return out
+
+    def profile_persons(self, slug: str) -> list[Identity]:
+        """The persons the company gets requests for, or got one for."""
+        broker = self.brokers.get(slug)
+        asked = {r.person_id for r in self.store.all() if r.broker_slug == slug}
+        return [
+            p
+            for p in self.cfg.persons
+            if p.key in asked or (broker is not None and letters.plan(broker, p.packs))
+        ]
+
+    def profile_by_search(self, person: Identity) -> bool:
+        """Whether the app searches for this person's profiles itself: with a search
+        key, in mode send, for a person who writes for themselves (the name of a
+        represented person goes to no search service), unless the search failed."""
+        return (
+            self._search is not None
+            and not self.cfg.dry_run
+            and not person.represented
+            and not any(k.startswith(f"{person.key}/") for k in self._search_next)
+        )
+
+    def check_profiles(self) -> int:
+        """Search for the profiles whose check is due (brave_search_api_key). Returns
+        how many were checked."""
+        if self._search is None or self.cfg.dry_run:
+            return 0
+        now = self._clock()
+        done = 0
+        for person, check in self.profile_needed():
+            key = f"{person.key}/{check.slug}"
+            if person.represented or self._search_next.get(key, now) > now:
+                continue
+            try:
+                links = self._search.search(profiles.query(check, person.name))
+            except Exception as err:  # any failure is a failed search
+                problem = (
+                    err.problem
+                    if isinstance(err, profiles.SearchError)
+                    else f"unexpected answer of the search: {type(err).__name__}"
+                )
+                self._search_next[key] = now + SEARCH_RETRY
+                _LOGGER.warning(
+                    "Could not check the %s profile of %s: %s; check it on the page or wait "
+                    "for the next try tomorrow",
+                    check.company,
+                    person.key,
+                    self.cfg.redact(problem),
+                )
+                self._reporter.changed()  # the to-do item for it
+                continue
+            self._search_next.pop(key, None)
+            found = profiles.hit(check, person.name, links)
+            if found is None:
+                self._found_links.pop(key, None)
+            else:
+                self._found_links[key] = found
+            if self._record_profile(person.key, check.slug, found is not None, by="search"):
+                done += 1
+            else:
+                self._found_links.pop(key, None)  # you decided meanwhile
+        return done
 
     # web forms the app sends itself ----------------------------------------------
 
@@ -2044,6 +2304,13 @@ class Tracker:
             return f"{request.broker_name} is no longer on the broker list"
         if request.kind not in letters.plan(broker, person.packs):
             return f"{request.broker_name} no longer gets this request"
+        check = self.profile_check(broker.slug)
+        if check is not None:
+            result = self.profile_result(person.key, broker.slug)
+            if result is None:
+                return PROFILE_FIRST.format(company=check.company)
+            if not result.found:
+                return profiles.note(check, result)
         if self.request_paused(request):
             return f"{request.broker_name} is paused: resume it on the page first"
         latest = self.store.latest(request.broker_slug, request.kind, request.person_id)

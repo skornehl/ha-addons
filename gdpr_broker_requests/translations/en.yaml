@@ -111,6 +111,13 @@ configuration:
       Off by default. After a form the app sent itself, it opens the confirmation link in
       the company's mail once (https, the company's own domain, within 14 days) and keeps
       the page as proof. Anything else stays for you.
+  brave_search_api_key:
+    name: Brave Search API key
+    description: >-
+      Optional, your own key from api-dashboard.search.brave.com. Before a request to
+      ContactOut the app then checks itself whether ContactOut has a profile of the
+      person, only for persons who write for themselves. Without it you check on the
+      app's page. Mode send only.
   log_level:
     name: Log level
     description: How much the app writes to its log.

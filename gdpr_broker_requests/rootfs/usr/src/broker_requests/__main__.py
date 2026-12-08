@@ -19,7 +19,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import __version__, config, directory, letters
+from . import __version__, config, directory, letters, profiles
 from .config import Config
 from .directory import Broker, Snapshot, name_key
 from .ha import BackgroundCaller, Caller, HaBridge, HaMqtt, SupervisorApi
@@ -151,6 +151,8 @@ class Loop:
             _LOGGER.debug("Mailbox checked, %s replies matched", matched)
         if not cfg.dry_run:  # the forms companies asked for, links of their replies
             self._step("Web forms", tracker.web_forms)
+            # before sending: a company may only get a request once it has a profile
+            self._step("Profile checks", tracker.check_profiles)
         self._step("Deadline check", tracker.check_deadlines)
         if not cfg.dry_run:  # after the mailbox check: see Tracker.send_due
             self._step("Sending", tracker.send_due)
@@ -219,6 +221,9 @@ def run(cfg: Config) -> int:
         reporter=bridge,
         sleep=stop.wait,  # a stop ends the pause between mails at once
         stopping=stop.is_set,
+        search=(
+            profiles.BraveSearch(cfg.brave_search_api_key) if cfg.brave_search_api_key else None
+        ),
     )
     tracker_ref.append(tracker)
     tracker.recover_pending()
@@ -329,6 +334,13 @@ def preview(
         f"Datenanfragen.de snapshot {snapshot.ref[:10]} ({snapshot.ref_date}); "
         f"{len(due)} mails to {len(tracker.email_brokers())} brokers.\n"
     )
+    waiting = tracker.profile_waiting()
+    if waiting:
+        names = ", ".join(sorted({p.broker.name for p in waiting}, key=name_key))
+        out(
+            f"NOTE: {len(waiting)} more mails wait for the check whether the company has a "
+            f"profile of the person ({names}); see the app's page.\n"
+        )
     for index, planned in enumerate(due, start=1):
         letter = tracker.preview(planned)
         out(

@@ -20,8 +20,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from . import __version__, letters, replies, webforms
-from .config import Config
+from . import __version__, letters, profiles, replies, webforms
+from .config import Config, Identity
 from .directory import CLOSED_PREFIX, Broker, Snapshot, name_key
 from .store import STATUSES, Request
 from .tracker import ADMONITION_DAYS, Planned, Tracker
@@ -240,6 +240,8 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
         )
         parts.append(_due_list(tracker, held, many))
 
+    parts.append(_profile_section(app, base, person, many, stay))
+
     requests = [r for r in tracker.store.all() if person is None or r.person_id == person]
     parts.append(f"<h2>Requests ({len(requests)})</h2>")
     if requests:
@@ -271,6 +273,133 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
         parts.append(" " + _action_form(app, base, "check", "Check mailbox now", **stay))
     parts.append("</div>")
     return _page("GDPR Broker Requests", "".join(parts))
+
+
+def _profile_section(
+    app: App, base: str, person: str | None, many: bool, stay: dict[str, str]
+) -> str:
+    """Per company of profiles.CHECKS: whether it has a profile of each person, the
+    search link, and the buttons to record what you found."""
+    tracker = app.tracker
+    parts = []
+    waiting_all = tracker.profile_waiting()
+    for slug in profiles.CHECKS:
+        check = tracker.profile_check(slug)
+        if check is None:
+            continue
+        broker = tracker.brokers.get(slug)
+        company = broker.name if broker is not None else check.company
+        concerned = tracker.profile_persons(slug)
+        rows = []
+        for someone in concerned:
+            if person is not None and someone.key != person:
+                continue
+            rows.append(_profile_row(app, base, someone, check, stay))
+        if not rows:
+            continue
+        parts.append(f"<h2>{_e(check.company)} profile</h2><div class=card>")
+        parts.append(
+            f"<p class=muted>{_e(company)} gets a request only once it is known to have a "
+            "profile of the person; without one it gets nothing, and the check is due again "
+            "in the next cycle. Search yourself with the link (the app never reads search "
+            "pages) and record what you found.</p>"
+        )
+        parts.append(f"<table>{''.join(rows)}</table>")
+        waiting = [
+            p
+            for p in waiting_all
+            if p.broker.slug == slug and (person is None or p.person.key == person)
+        ]
+        if waiting:
+            parts.append(
+                f"<p class=muted>{len(waiting)} mails wait for this check or were held back "
+                "because no profile was found:</p>"
+            )
+            parts.append(_due_list(tracker, waiting, many))
+        parts.append("</div>")
+    return "".join(parts)
+
+
+def _profile_row(
+    app: App,
+    base: str,
+    someone: Identity,
+    check: profiles.ProfileCheck,
+    stay: dict[str, str],
+) -> str:
+    tracker = app.tracker
+    result = tracker.profile_result(someone.key, check.slug)
+    by = {"you": "by you", "search": "by the search", "options": "in the options"}
+    if result is None:
+        state = "Not checked"
+        state += (
+            ": the app searches itself in its next run."
+            if tracker.profile_by_search(someone)
+            else ": nothing goes out until you check it."
+        )
+    elif result.found:
+        state = f"Profile found ({by.get(result.by, result.by)}"
+        state += ")" if result.by == "options" else f", {result.checked:%d.%m.%Y})"
+    else:
+        state = (
+            f"No profile found ({by.get(result.by, result.by)}, {result.checked:%d.%m.%Y}): "
+            "nothing is sent, open requests are closed."
+        )
+    link = profiles.search_link(check, someone.name)
+    cells = [
+        f"<p>{_e(state)}</p>",
+        f'<p><a href="{_e(link)}" target=_blank rel="noopener noreferrer">Search the web</a>'
+        f" <span class=muted>({_e(check.site)})</span></p>",
+    ]
+    if result is not None and result.by == "options":
+        cells.append(
+            "<p class=muted>From <code>profile_urls</code> in the options; change it there.</p>"
+        )
+        return f"<tr><td>{_e(someone.key)}</td><td>{''.join(cells)}</td></tr>"
+    found = tracker.found_link(someone.key, check.slug)
+    if found is not None:
+        cells.append(
+            f'<p>The search found <a href="{_e(found)}" target=_blank '
+            f'rel="noopener noreferrer">{_e(found)}</a> '
+            + _action_form(
+                app,
+                base,
+                "profile",
+                "Use this link",
+                profile_person=someone.key,
+                slug=check.slug,
+                found="yes",
+                url=found,
+                **stay,
+            )
+            + "</p>"
+        )
+    hidden = "".join(
+        f'<input type=hidden name="{_e(k)}" value="{_e(v)}">'
+        for k, v in {**stay, "profile_person": someone.key, "slug": check.slug}.items()
+    )
+    cells.append(
+        f'<form class=inline method=post action="{_e(base)}/action">'
+        f'<input type=hidden name=token value="{_e(app.token)}">'
+        f"<input type=hidden name=action value=profile><input type=hidden name=found value=yes>"
+        f'{hidden}<input type=url name=url maxlength=500 placeholder="https://{_e(check.site)}/…'
+        '(optional)"> <button>Profile found</button></form> '
+        + _action_form(
+            app,
+            base,
+            "profile",
+            "No profile",
+            confirm=(
+                f"No {check.company} profile of {someone.key}? Nothing is sent to it, and its "
+                "open requests for this person are closed."
+            ),
+            profile_person=someone.key,
+            slug=check.slug,
+            found="no",
+            **stay,
+        )
+    )
+    return f"<tr><td>{_e(someone.key)}</td><td>{''.join(cells)}</td></tr>"
 
 
 def _person_filter(cfg: Config, base: str, person: str | None) -> str:
@@ -507,7 +636,9 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
     if person is None:  # checked by form_offered
         return ""
     rows = []
-    values = webforms.values(form, person, request, tracker.request_text(request))
+    values = webforms.values(
+        form, person, request, tracker.request_text(request), tracker.adopted_profiles(person.key)
+    )
     for item, value in values:
         if value == webforms.NOT_IN_OPTIONS:
             box = f"<span class=muted>{_e(value)}</span>"
@@ -636,6 +767,12 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         f"{', cycle ' + str(request.cycle) if request.cycle > 1 else ''}."
         f"{' ' + _e(request.status_note) if request.status_note else ''}</p>"
     )
+    waits = tracker.profile_first(request) if request.status != "done" else None
+    if waits is not None:
+        parts.append(
+            f"<div class=card><p>Waits: {_e(waits)}. Until then the page offers no "
+            "admonition or web form for it.</p></div>"
+        )
 
     options = "".join(
         f'<option value="{s}"{" selected" if s == request.status else ""}>'
@@ -703,6 +840,8 @@ def render_request(app: App, base: str, reference: str) -> str | None:
                 parts.append("<p class=muted>Dry run: the app does not send it.</p> " + letter)
             elif paused:
                 parts.append("<p class=muted>Paused: resume the company to send it.</p>")
+            elif waits is not None:
+                parts.append(f"<p class=muted>Not yet: {_e(waits)}.</p>")
             else:
                 buttons = []
                 if request.recipient:
@@ -806,6 +945,18 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         else:
             name = tracker.resume(slug, person)
             app.add_flash(f"Resumed {name}{whom}.")
+        return ""
+    if action == "profile":
+        found = form.get("found") == "yes"
+        result = tracker.set_profile(
+            form.get("profile_person", ""), form.get("slug", ""), found, form.get("url", "")
+        )
+        app.add_flash(
+            "Recorded: profile found. Due requests go out at the next run; a closed one "
+            "goes out with Send again now on its page."
+            if result.found
+            else "Recorded: no profile. Nothing is sent, and the open requests are closed."
+        )
         return ""
     if action == "check":
         app.wake()

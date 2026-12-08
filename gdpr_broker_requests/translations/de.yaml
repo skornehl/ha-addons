@@ -112,6 +112,13 @@ configuration:
       Bestätigungslink in der Mail der Firma einmal (https, eigene Domain der Firma,
       innerhalb von 14 Tagen) und speichert die Seite als Nachweis. Alles andere bleibt
       bei dir.
+  brave_search_api_key:
+    name: Brave-Search-API-Key
+    description: >-
+      Optional, dein eigener Key von api-dashboard.search.brave.com. Vor einer Anfrage an
+      ContactOut prüft die App dann selbst, ob ContactOut ein Profil der Person hat, nur
+      für Personen, die für sich selbst schreiben. Ohne Key prüfst du auf der Seite der
+      App. Nur im Modus send.
   log_level:
     name: Log-Level
     description: Wie viel die App ins Log schreibt.
