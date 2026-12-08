@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- Erasure requests to the address traders (`address-brokers`, `more-address-brokers`) now also let the company keep an entry on its advertising blocklist, like the marketing traders since 0.7.0. Without it a trader deletes the person everywhere and may buy the address again later. Requests already sent keep their text; the next cycle, **Send again now** and printed letters use the new one. Custom brokers do not get the sentence.
+
 ## 0.9.0
 
 - New button **Send again now** on the request page: sends the request once more with the current options, as the next cycle, and closes the old one. For a company that found nothing under the first letter's data, after you added more. Not in dry run, not for a paused company, letters by post or a request a newer one replaced.

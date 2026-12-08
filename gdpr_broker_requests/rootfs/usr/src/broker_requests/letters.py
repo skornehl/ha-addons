@@ -16,7 +16,7 @@ from email.utils import format_datetime, formataddr, make_msgid
 
 from . import template
 from .config import Identity
-from .directory import ACCESS_PACKS, BLOCKLIST_PACKS, TRADER_PACKS, Broker
+from .directory import ACCESS_PACKS, TRADER_PACKS, Broker
 
 KIND_TEMPLATES = {
     "erasure": "erasure-default",
@@ -256,7 +256,7 @@ def request_letter(
     }
     variables = {"id_data": data, "runs_list": ", ".join(broker.runs)}
     text = template.render(templates[KIND_TEMPLATES[kind]], flags, variables)
-    if kind == "erasure" and _wanted_in(broker, identity, BLOCKLIST_PACKS):
+    if kind == "erasure" and _wanted_in(broker, identity, TRADER_PACKS):
         text = keep_blocklist(text)
     return Letter(
         kind=kind,

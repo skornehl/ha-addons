@@ -20,11 +20,11 @@ own:
 
 | Pack | Companies (snapshot 2026-11-29) | Requests |
 | --- | --- | --- |
-| Address traders (`address-brokers`) | ABIS, Acxiom, adpublisher, AZ Direct, Capaneo (Schober), CRIF, Deutsche Post Adress, Deutsche Post Direkt, eGENTIC, EURO-PRO, Ikadis Finance (Universum), QUADRESS, Regis24 | Erasure (Art. 17) and objection to direct marketing (Art. 21(2)), as two mails |
+| Address traders (`address-brokers`) | ABIS, Acxiom, adpublisher, AZ Direct, Capaneo (Schober), CRIF, Deutsche Post Adress, Deutsche Post Direkt, eGENTIC, EURO-PRO, Ikadis Finance (Universum), QUADRESS, Regis24 | Erasure (Art. 17, keeping a blocklist entry) and objection to direct marketing (Art. 21(2)), as two mails |
 | Credit agencies (`credit-agencies`) | Besurance HIS, CRIF, EURO-PRO, IHD, infoscore, Regis24, SCHUFA | Access (Art. 15) only: valid credit entries cannot be erased |
 | More address brokers (`more-address-brokers`, off by default) | 28 companies, see [below](#more-address-brokers) | Erasure and objection to direct marketing, like the address traders |
 | More credit agencies (`more-credit-agencies`, off by default) | BFS finance, BFS health finance, DEMDA, Intrum Information Services, see [below](#more-credit-agencies) | Access (Art. 15) only, like the credit agencies |
-| Marketing traders (`marketing-traders`, off by default) | 22 lead and marketing data traders, see [below](#marketing-traders) | Erasure (keeping a blocklist entry) and objection to direct marketing |
+| Marketing traders (`marketing-traders`, off by default) | 22 lead and marketing data traders, see [below](#marketing-traders) | Erasure and objection to direct marketing, like the address traders |
 
 A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
 and the objection to direct marketing, but no erasure request. Ikadis
@@ -124,9 +124,6 @@ that page for every company.
   that work with postal data, so that a mail does not hand a trader an
   address it did not have. A printed letter always shows your address as the
   sender.
-- The erasure request lets the company keep an entry on its advertising
-  blocklist. Otherwise it would delete the person everywhere, the blocklist
-  included, and could take the same data from a partner again.
 - Several of them belong together and may answer for each other: Performance
   Profis, Zarenga, vitalox and Trusted Traffic are linked (a shared address in
   Bonn, the same management), Green Heads, Best Relations Digital and Digital
@@ -148,8 +145,11 @@ that are gone or could not be checked.
 
 All letters are the German Datenanfragen.de templates `erasure-default`,
 `objection-default` and `access-default`; overdue requests use `admonition`
-and `complaint`. Erasure letters to marketing traders add the sentence that
-allows a blocklist entry.
+and `complaint`. Erasure letters to the address and marketing traders add a
+sentence that lets the company keep an entry on its advertising blocklist.
+Otherwise it would delete the person everywhere, the blocklist included, and
+could buy or take the same data from a partner again. Custom brokers do not get
+it.
 
 ### What the letters contain about a person
 
