@@ -86,6 +86,12 @@
    ],
    "source": "https://www.complead.de/datenschutz.php"
   },
+  "dealfront-group-gmbh": {
+   "checked": "2026-12-08",
+   "email": "privacy@leadfeeder.com",
+   "note": "Dealfront's Art. 14 notice (Feb 2026, section 8) names privacy@leadfeeder.com for all rights; its privacy cockpit only deletes",
+   "source": "https://www.leadfeeder.com/privacy/privacy-center/"
+  },
   "demda": {
    "address": "Am Wandrahm 2\n28195 Bremen\nDeutschland",
    "checked": "2026-12-07",
@@ -297,6 +303,12 @@
     }
    ],
    "source": "https://www.performancelead.de/datenschutz"
+  },
+  "rocketreach": {
+   "checked": "2026-12-08",
+   "email": "privacy@rocketreach.co",
+   "note": "RocketReach's privacy policy names privacy@rocketreach.co for privacy requests and as its data protection officer; VeraSafe (article27@verasafe.com) is only its EU representative",
+   "source": "https://rocketreach.co/privacy"
   },
   "supreme-me": {
    "checked": "2026-12-07",
@@ -1454,7 +1466,7 @@
    "web": "https://zoominfo.com"
   }
  },
- "fetched": "2026-12-08T06:44:42+00:00",
+ "fetched": "2026-12-08T09:44:16+00:00",
  "license": "CC0-1.0",
  "packs": {
   "address-brokers": [

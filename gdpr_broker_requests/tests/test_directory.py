@@ -193,13 +193,17 @@ def test_own_pack_members_come_from_the_image(tmp_path: Path) -> None:
 
 def test_bundled_checked_corrections(snapshot: Snapshot) -> None:
     own = set(snapshot.packs["more-credit-agencies"]) | set(snapshot.packs["marketing-traders"])
-    assert set(snapshot.checked) == own
+    # and two more address brokers whose own privacy notice names another address
+    assert set(snapshot.checked) == own | {"dealfront-group-gmbh", "rocketreach"}
     for fix in snapshot.checked.values():
         assert fix["source"].startswith(("https://", "http://"))
         assert fix["checked"] in {"2026-12-07", "2026-12-08"}
     demda = next(
         b for b in directory.brokers(snapshot, packs=["more-credit-agencies"]) if b.slug == "demda"
     )
+    more = {b.slug: b for b in directory.brokers(snapshot, packs=["more-address-brokers"])}
+    assert more["dealfront-group-gmbh"].email == "privacy@leadfeeder.com"
+    assert more["rocketreach"].email == "privacy@rocketreach.co"
     assert demda.email == "koehler@demda.de"  # info@demda.de in the Datenanfragen.de record
     assert snapshot.companies["demda"]["email"] == "info@demda.de"
     assert demda.postal_address is not None
