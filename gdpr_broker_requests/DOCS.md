@@ -567,4 +567,5 @@ ships snapshot `19bf3b5` of 2026-11-29. The `more-address-brokers`,
 `more-credit-agencies` and `marketing-traders` lists are the app's own
 selection from that data, not Datenanfragen.de packs. Where a company's own privacy policy names a different
 privacy address, the app uses that one; the snapshot records the page and the
-day it was read.
+day it was read. blueleads and MyGimi are exceptions: their privacy addresses
+did not work (see [Marketing traders](#marketing-traders)).
