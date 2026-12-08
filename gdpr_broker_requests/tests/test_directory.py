@@ -67,6 +67,11 @@ def test_bundled_marketing_traders(snapshot: Snapshot) -> None:
     assert {"payback", "deutschlandcard"}.isdisjoint(traders)  # loyalty programmes stay out
     by_slug = {b.slug: b for b in out}
     assert by_slug["aventura"].email == "info@de.aventurapost.com"  # checked, not the record's
+    # The addresses the privacy pages named did not work (2026-12-08):
+    assert by_slug["4wave"].email == "complaints@blueleads-service.com"  # page footer
+    assert by_slug["mygimi"].email == "privacy@mygimi.com"  # the record's again
+    assert "email" not in snapshot.checked["mygimi"]
+    assert "unconfirmed" in snapshot.checked["mygimi"]["note"]
     assert by_slug["complead"].name == "Skyline Performance GmbH (complead)"
     for target in out:  # every trader gets the e-mail address to find the leads
         assert "email" in [e.type for e in target.elements], target.slug
@@ -191,7 +196,7 @@ def test_bundled_checked_corrections(snapshot: Snapshot) -> None:
     assert set(snapshot.checked) == own
     for fix in snapshot.checked.values():
         assert fix["source"].startswith(("https://", "http://"))
-        assert fix["checked"] == "2026-12-07"
+        assert fix["checked"] in {"2026-12-07", "2026-12-08"}
     demda = next(
         b for b in directory.brokers(snapshot, packs=["more-credit-agencies"]) if b.slug == "demda"
     )

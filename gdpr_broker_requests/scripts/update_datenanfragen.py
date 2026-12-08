@@ -159,9 +159,14 @@ CHECKED: dict[str, dict[str, Any]] = {
     },
     # marketing-traders
     "4wave": {
+        "email": "complaints@blueleads-service.com",
         "required-elements": NAME_EMAIL,
-        "source": "http://www.blueleads.online/datenschutz.html",
-        "checked": "2026-12-07",
+        "note": (
+            "address from the footer of the privacy page, its purpose is not stated; "
+            "datenschutz@blueleads.online did not work (2026-12-08)"
+        ),
+        "source": "https://blueleads.online/datenschutz",
+        "checked": "2026-12-08",
     },
     "arena-direkt": {
         "address": "Südwestpark 67\n90449 Nürnberg\nDeutschland",
@@ -237,11 +242,16 @@ CHECKED: dict[str, dict[str, Any]] = {
         "checked": "2026-12-07",
     },
     "mygimi": {
-        "email": "info@hh.mygimi.com",
+        # privacy@mygimi.com from the Datenanfragen.de record, not confirmed on
+        # mygimi.com: info@hh.mygimi.com, the address the site names, did not work.
         "required-elements": NAME_EMAIL,
-        "note": "replies come from Talk2 GmbH, Darmstadt",
+        "note": (
+            "replies come from Talk2 GmbH, Darmstadt; the e-mail address is the "
+            "Datenanfragen.de one, unconfirmed: info@hh.mygimi.com from the site "
+            "did not work (2026-12-08)"
+        ),
         "source": "https://www.mygimi.com",
-        "checked": "2026-12-07",
+        "checked": "2026-12-08",
     },
     "performance-profis-de": {
         "required-elements": NAME_EMAIL_ADDRESS,

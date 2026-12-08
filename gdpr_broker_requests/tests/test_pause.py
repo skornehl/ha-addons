@@ -291,3 +291,11 @@ def test_the_paper_copy_of_a_marketing_erasure_keeps_the_blocklist_sentence(
     body = rig.tracker.request_letter(request).body
     assert letters.KEEP_BLOCKLIST in body
     assert "Adresse: " in body  # GEMINI DIRECT works with postal data
+
+
+def test_the_letter_by_post_to_an_address_trader_keeps_the_blocklist_sentence(rig: Rig) -> None:
+    by_post = [p for p in rig.tracker.post_due() if p.broker.slug == "universum-business"]
+    assert {p.kind for p in by_post} == {"erasure", "objection"}
+    for planned in by_post:
+        body = rig.tracker.preview(planned, "2026-ABCDEFGH").body
+        assert (letters.KEEP_BLOCKLIST in body) == (planned.kind == "erasure"), planned.kind

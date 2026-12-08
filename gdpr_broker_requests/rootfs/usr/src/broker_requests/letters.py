@@ -16,7 +16,7 @@ from email.utils import format_datetime, formataddr, make_msgid
 
 from . import template
 from .config import Identity
-from .directory import ACCESS_PACKS, BLOCKLIST_PACKS, TRADER_PACKS, Broker
+from .directory import ACCESS_PACKS, TRADER_PACKS, Broker
 
 KIND_TEMPLATES = {
     "erasure": "erasure-default",
@@ -48,8 +48,8 @@ ERASE_ALL = (
     "nach der Definition des Art. 4 Nr. 1 DSGVO."
 )
 KEEP_BLOCKLIST = (
-    "Ausgenommen ist ein Eintrag in Ihrer Werbesperrliste, soweit er nötig ist, "
-    "damit meine Daten nicht erneut in Ihren Bestand aufgenommen werden."
+    "Ausgenommen ist ein Eintrag in Ihrer Werbesperrliste, beschränkt auf die dafür "
+    "nötigen Angaben, damit meine Daten nicht erneut in Ihren Bestand aufgenommen werden."
 )
 # For a person someone else writes for: after "Guten Tag," and under the signature.
 # The same paragraph goes into requests, admonitions and complaint drafts.
@@ -256,7 +256,7 @@ def request_letter(
     }
     variables = {"id_data": data, "runs_list": ", ".join(broker.runs)}
     text = template.render(templates[KIND_TEMPLATES[kind]], flags, variables)
-    if kind == "erasure" and _wanted_in(broker, identity, BLOCKLIST_PACKS):
+    if kind == "erasure" and _wanted_in(broker, identity, TRADER_PACKS):
         text = keep_blocklist(text)
     return Letter(
         kind=kind,

@@ -53,10 +53,9 @@ DERIVED_PACKS = (PACK_MORE_ADDRESS_BROKERS, PACK_MORE_CREDIT_AGENCIES, PACK_MARK
 PACKS = SOURCE_PACKS + DERIVED_PACKS
 DEFAULT_PACKS = SOURCE_PACKS
 # Packs whose companies get an erasure request and the marketing objection.
+# The erasure request lets them keep a blocklist entry, so that they do not
+# take the person into their lists again.
 TRADER_PACKS = (PACK_ADDRESS_BROKERS, PACK_MORE_ADDRESS_BROKERS, PACK_MARKETING_TRADERS)
-# Packs whose erasure requests let the company keep a blocklist entry, so that
-# it does not take the person into its lists again.
-BLOCKLIST_PACKS = (PACK_MARKETING_TRADERS,)
 # Packs whose companies get an access request only: valid credit entries
 # cannot be erased.
 ACCESS_PACKS = (PACK_CREDIT_AGENCIES, PACK_MORE_CREDIT_AGENCIES)

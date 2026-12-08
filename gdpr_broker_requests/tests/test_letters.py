@@ -427,6 +427,7 @@ def test_letters_for_every_more_address_broker(snapshot: Snapshot) -> None:
             assert letter.missing == (), target.slug
             assert f"Name: {NAME}" in letter.body, target.slug
             assert "1970" not in letter.body, target.slug  # nobody in the pack asks for it
+            assert letter.body.count(letters.KEEP_BLOCKLIST) == (kind == "erasure"), target.slug
             assert not re.search(r"[{}\[\]<>]", letter.body), target.slug
 
 
@@ -531,16 +532,28 @@ def test_letters_for_every_marketing_trader(snapshot: Snapshot) -> None:
             assert (f"Adresse: {ADDRESS}" in letter.body) == postal, target.slug
             assert (OLD_ADDRESS in letter.body) == postal, target.slug
             assert "1970" not in letter.body, target.slug
-            assert (letters.KEEP_BLOCKLIST in letter.body) == (kind == "erasure"), target.slug
+            assert letter.body.count(letters.KEEP_BLOCKLIST) == (kind == "erasure"), target.slug
             assert not re.search(r"[{}\[\]<>]", letter.body), target.slug
 
 
-def test_blocklist_exception_only_for_marketing_traders(snapshot: Snapshot) -> None:
-    acxiom = next(b for b in directory.brokers(snapshot) if b.slug == "acxiom")
+def test_blocklist_exception_for_every_address_trader(snapshot: Snapshot) -> None:
+    traders = directory.brokers(snapshot, packs=[directory.PACK_ADDRESS_BROKERS])
+    for target in traders:
+        for kind in letters.plan(target, IDENTITY.packs):
+            letter = letters.request_letter(
+                snapshot.templates,
+                target,
+                IDENTITY,
+                kind=kind,
+                reference="2026-ABCDEFGH",
+                today=TODAY,
+            )
+            assert letter.body.count(letters.KEEP_BLOCKLIST) == (kind == "erasure"), target.slug
+    acxiom = next(b for b in traders if b.slug == "acxiom")
     letter = letters.request_letter(
-        snapshot.templates, acxiom, MORE, kind="erasure", reference="2026-ABCDEFGH", today=TODAY
+        snapshot.templates, acxiom, IDENTITY, kind="erasure", reference="2026-ABCDEFGH", today=TODAY
     )
-    assert letters.KEEP_BLOCKLIST not in letter.body
+    assert f"{letters.ERASE_ALL} {letters.KEEP_BLOCKLIST}" in letter.body
     erasure = letters.keep_blocklist(
         snapshot.templates["erasure-default"].replace("[erase_all>", "")
     )
@@ -556,16 +569,30 @@ def test_blocklist_exception_without_the_usual_sentence() -> None:
 
 
 def test_no_blocklist_exception_for_a_person_without_the_list(snapshot: Snapshot) -> None:
-    both = broker(
+    listco = broker(
         "listco",
-        packs=(directory.PACK_ADDRESS_BROKERS, PACK_MARKETING_TRADERS),
+        packs=(PACK_MARKETING_TRADERS,),
         elements=(Element("name", "Name"), Element("address", "Adresse")),
     )
     for person, expected in ((IDENTITY, False), (MORE, True)):
         letter = letters.request_letter(
-            snapshot.templates, both, person, kind="erasure", reference="2026-ABCDEFGH", today=TODAY
+            snapshot.templates,
+            listco,
+            person,
+            kind="erasure",
+            reference="2026-ABCDEFGH",
+            today=TODAY,
         )
         assert (letters.KEEP_BLOCKLIST in letter.body) == expected
+
+
+def test_no_blocklist_exception_for_custom_brokers(snapshot: Snapshot) -> None:
+    own = broker(source="custom", requests=("erasure",), elements=(Element("name", "Name"),))
+    letter = letters.request_letter(
+        snapshot.templates, own, MORE, kind="erasure", reference="2026-ABCDEFGH", today=TODAY
+    )
+    assert letters.ERASE_ALL in letter.body
+    assert letters.KEEP_BLOCKLIST not in letter.body
 
 
 # other e-mail addresses -----------------------------------------------------------
