@@ -141,6 +141,9 @@ class Config:
     submit_web_forms: bool = False
     # Open the confirmation link in the mail after such a form, once, on the company's domain.
     open_confirmation_links: bool = False
+    # Your own Brave Search API key: the app checks itself whether a company such as
+    # ContactOut has a profile of a person who writes for themselves (see profiles).
+    brave_search_api_key: str = field(default="", repr=False)
     log_level: str = "info"
     warnings: tuple[str, ...] = ()
 
@@ -195,6 +198,8 @@ class Config:
                 secrets[server.username] = "<you>"
         if self.smtp is not None:
             secrets[self.smtp.from_address] = "<you>"
+        if self.brave_search_api_key:
+            secrets[self.brave_search_api_key] = "<key>"
         for secret in sorted((s for s in secrets if s and len(s) >= 3), key=len, reverse=True):
             out = re.sub(re.escape(secret), secrets[secret], out, flags=re.IGNORECASE)
         return out
@@ -276,6 +281,11 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
             "open_confirmation_links only opens links after a form the app sent itself: turn "
             "on submit_web_forms too"
         )
+    brave_key = _text(options, "brave_search_api_key")
+    if brave_key and not sending:
+        warnings.append(
+            "brave_search_api_key only works in mode send: the dry run searches nothing"
+        )
     notify_service = str(options.get("notify_service") or "").strip() or None
     if notify_service is not None and not _NOTIFY_RE.match(notify_service):
         problems.append("notify_service must look like notify.mobile_app_phone")
@@ -304,6 +314,7 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         todo_entity=todo_entity,
         submit_web_forms=submit_forms,
         open_confirmation_links=open_links,
+        brave_search_api_key=brave_key,
         log_level=log_level,
         warnings=tuple(warnings),
     )

@@ -42,6 +42,7 @@ def traders() -> list[Any]:
 def sent_rig(snapshot: Snapshot, clock: Clock, **person: Any) -> Rig:
     cfg = config.from_mapping(options(persons=[{**ME, **person}]))
     rig = Rig(snapshot, cfg, clock, brokers=traders())
+    rig.tracker.set_profile("max", "contactout", True)  # its check found a profile
     rig.tracker.send_due()
     return rig
 

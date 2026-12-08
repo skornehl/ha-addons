@@ -234,7 +234,9 @@ def test_more_address_brokers_only_for_who_wants_them(snapshot: Snapshot, clock:
     due = rig.tracker.due()
     more = [p for p in due if PACK_MORE_ADDRESS_BROKERS in p.broker.packs]
     assert {p.person.key for p in more} == {"kind1"}
-    assert len(more) == 2 * 28
+    assert len(more) == 2 * 27  # ContactOut waits for its profile check
+    waiting = rig.tracker.profile_waiting()
+    assert {(p.person.key, p.broker.slug) for p in waiting} == {("kind1", "contactout")}
     assert len([p for p in due if p.person.key == "max"]) == 27
 
 

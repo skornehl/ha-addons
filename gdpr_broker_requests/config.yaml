@@ -1,6 +1,6 @@
 # https://developers.home-assistant.io/docs/apps/configuration
 name: "GDPR Data Broker Requests"
-version: "0.10.0"
+version: "0.10.1"
 slug: gdpr_broker_requests
 description: "Sends GDPR erasure, objection and access requests to German data brokers by e-mail, for several persons, and tracks answers."
 url: "https://github.com/skornehl/ha-addons/tree/main/gdpr_broker_requests"
@@ -39,6 +39,7 @@ options:
   ha_mqtt_discovery: true
   submit_web_forms: false
   open_confirmation_links: false
+  brave_search_api_key: ""
   log_level: info
 schema:
   mode: "list(dry_run|send)"
@@ -90,4 +91,5 @@ schema:
   todo_entity: "match(^todo\\.[a-z0-9_]+$)?"
   submit_web_forms: "bool?"
   open_confirmation_links: "bool?"
+  brave_search_api_key: "password?"
   log_level: "list(debug|info|warning|error)"

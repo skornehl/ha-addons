@@ -345,16 +345,29 @@ def profile_url(person: Identity, host: str) -> str | None:
 
 
 def values(
-    form: WebForm, person: Identity, request: Request, request_text: str
+    form: WebForm,
+    person: Identity,
+    request: Request,
+    request_text: str,
+    adopted: Mapping[str, str] | None = None,
 ) -> list[tuple[Field, str]]:
-    """Each field with the value to copy (NOT_IN_OPTIONS where the options lack it)."""
+    """Each field with the value to copy (NOT_IN_OPTIONS where the options lack it).
+
+    ``adopted``: profile links you entered on the page, by site (after the options).
+    """
     out = []
     for field in form.fields:
-        out.append((field, _value(field, person, request, request_text)))
+        out.append((field, _value(field, person, request, request_text, adopted or {})))
     return out
 
 
-def _value(field: Field, person: Identity, request: Request, request_text: str) -> str:
+def _value(
+    field: Field,
+    person: Identity,
+    request: Request,
+    request_text: str,
+    adopted: Mapping[str, str],
+) -> str:
     source = field.source
     if not source:
         return field.value
@@ -381,7 +394,8 @@ def _value(field: Field, person: Identity, request: Request, request_text: str) 
     if source == "zoominfo_right":
         return _ZOOMINFO_RIGHTS[request.kind]
     if source.startswith("profile:"):
-        return profile_url(person, source.removeprefix("profile:")) or NOT_IN_OPTIONS
+        host = source.removeprefix("profile:")
+        return profile_url(person, host) or adopted.get(host) or NOT_IN_OPTIONS
     raise ValueError(f"unknown field source {source}")
 
 
