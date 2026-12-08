@@ -427,7 +427,7 @@ def test_letters_for_every_more_address_broker(snapshot: Snapshot) -> None:
             assert letter.missing == (), target.slug
             assert f"Name: {NAME}" in letter.body, target.slug
             assert "1970" not in letter.body, target.slug  # nobody in the pack asks for it
-            assert (letters.KEEP_BLOCKLIST in letter.body) == (kind == "erasure"), target.slug
+            assert letter.body.count(letters.KEEP_BLOCKLIST) == (kind == "erasure"), target.slug
             assert not re.search(r"[{}\[\]<>]", letter.body), target.slug
 
 
@@ -532,7 +532,7 @@ def test_letters_for_every_marketing_trader(snapshot: Snapshot) -> None:
             assert (f"Adresse: {ADDRESS}" in letter.body) == postal, target.slug
             assert (OLD_ADDRESS in letter.body) == postal, target.slug
             assert "1970" not in letter.body, target.slug
-            assert (letters.KEEP_BLOCKLIST in letter.body) == (kind == "erasure"), target.slug
+            assert letter.body.count(letters.KEEP_BLOCKLIST) == (kind == "erasure"), target.slug
             assert not re.search(r"[{}\[\]<>]", letter.body), target.slug
 
 
@@ -548,7 +548,7 @@ def test_blocklist_exception_for_every_address_trader(snapshot: Snapshot) -> Non
                 reference="2026-ABCDEFGH",
                 today=TODAY,
             )
-            assert (letters.KEEP_BLOCKLIST in letter.body) == (kind == "erasure"), target.slug
+            assert letter.body.count(letters.KEEP_BLOCKLIST) == (kind == "erasure"), target.slug
     acxiom = next(b for b in traders if b.slug == "acxiom")
     letter = letters.request_letter(
         snapshot.templates, acxiom, IDENTITY, kind="erasure", reference="2026-ABCDEFGH", today=TODAY

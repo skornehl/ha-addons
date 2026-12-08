@@ -48,8 +48,8 @@ ERASE_ALL = (
     "nach der Definition des Art. 4 Nr. 1 DSGVO."
 )
 KEEP_BLOCKLIST = (
-    "Ausgenommen ist ein Eintrag in Ihrer Werbesperrliste, soweit er nötig ist, "
-    "damit meine Daten nicht erneut in Ihren Bestand aufgenommen werden."
+    "Ausgenommen ist ein Eintrag in Ihrer Werbesperrliste, beschränkt auf die dafür "
+    "nötigen Angaben, damit meine Daten nicht erneut in Ihren Bestand aufgenommen werden."
 )
 # For a person someone else writes for: after "Guten Tag," and under the signature.
 # The same paragraph goes into requests, admonitions and complaint drafts.

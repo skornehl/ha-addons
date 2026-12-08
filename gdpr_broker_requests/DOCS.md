@@ -151,8 +151,9 @@ that are gone or could not be checked.
 
 All letters are the German Datenanfragen.de templates `erasure-default`,
 `objection-default` and `access-default`; overdue requests use `admonition`
-and `complaint`. Erasure letters to the address and marketing traders add a
-sentence that lets the company keep an entry on its advertising blocklist.
+and `complaint`. Erasure letters to the address traders, more address brokers
+and marketing traders add a sentence that lets the company keep an entry on its
+advertising blocklist, limited to the data it needs for that.
 Otherwise it would delete the person everywhere, the blocklist included, and
 could buy or take the same data from a partner again. Custom brokers do not get
 it.
