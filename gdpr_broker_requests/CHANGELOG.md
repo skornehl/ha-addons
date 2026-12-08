@@ -8,6 +8,10 @@
 - A form takes only some kinds (ContactOut's and Dealfront's only delete, Growbots' only takes the objection). For the others the mailed request stands, and the page says why.
 - New per-person option `profile_urls`: links to the person's profile at companies whose form asks for one (ContactOut, LinkedIn). Only shown on the app's page.
 - Requests that already need action because a company asked for a form get the box and the to-do item after the update.
+- New option `submit_web_forms` (off by default, `send` mode only): Growbots' objection form has no human check, so the app sends it itself once Growbots asks for it, with the e-mail address only. It keeps the time, the HTTP status and the answer page as proof, and Growbots has a new month. If the form changed, got a human check or the answer page does not confirm it, nothing more is sent and the request is left to you with a notification. Without a connection it tries three times, an hour apart.
+- New option `open_confirmation_links` (off by default): after a form the app sent itself, it opens the confirmation link in the company's mail once, only within 14 days, only from and to the company's own domain (Growbots: `growbots.com`), and only if the mail has exactly one such link. The app keeps the page as proof (the link without its token) and gives the company a new month. A page that asks for more stays with you.
+- Mails now keep their https links (plain text and HTML), so a confirmation link is found in HTML-only mails too.
+- New addresses for two of the more address brokers, from their own privacy notices (checked corrections with source and date): Dealfront now gets mail at `privacy@leadfeeder.com` (its Art. 14 notice names it for all rights) instead of `privacy@dealfront.com`, RocketReach at `privacy@rocketreach.co` (its privacy policy and data protection officer) instead of its EU representative VeraSafe (`article27@verasafe.com`). For a request that went to the old address, press **Send again now** on its page after the update; otherwise the next cycle uses the new address.
 
 ## 0.9.3
 

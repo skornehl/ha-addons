@@ -45,7 +45,9 @@ Deutschland, E2Ma, Fabian Wolf – Data Services (adressbar), Geno Media Circle,
 Global Group TDA, Growbots, KASPR, Media Information Systems, N.F.O ("Me"
 app), Nexiga, panadress, RB Information Services, RocketReach, Sales.Rocks,
 SAZ Services, useArtemis, WINDATEN and ZoomInfo. That is 56 more mails per
-person.
+person. Dealfront and RocketReach get mail at the address their own privacy
+notice names (`privacy@leadfeeder.com`, `privacy@rocketreach.co`), not the one
+of their Datenanfragen.de record.
 
 Many of them trade business contact data (name, work e-mail and phone of
 people in companies) rather than home addresses, so they matter most if you
@@ -470,8 +472,9 @@ app knows the form; it was checked by hand (read only, nothing was sent) on
 | RocketReach | [VeraSafe form](https://verasafe.com/public-resources/contact-data-protection-representative/) | all three | name, e-mail, the request text; browser check |
 | ZoomInfo | [privacy request](https://www.zoominfo.com/trust-center/privacy-request) | all three | e-mail, country, the right; human check |
 
-Every one of them has a human check (CAPTCHA, Turnstile), a link sent by mail
-or both, so the app never fills them in or sends them. When such a company
+All but Growbots' form have a human check (CAPTCHA, Turnstile), a link sent by
+mail or both, so the app never fills them in or sends them (Growbots' it may
+send, see below). When such a company
 asks for its form ("Formular", "web form", "opt-out form", "privacy form",
 "Google Form", "privacy center" or "privacy cockpit"), the request needs
 action with the note "The company asks for its web form", and only then the
@@ -497,6 +500,33 @@ delete, Growbots' only takes the objection: for the other kinds the mailed
 request stands, as the company's own privacy notice names the e-mail address
 for them, and the page says so. infoscore's auto-reply says it handles the
 mailed request too, so its form is only needed if it does not.
+
+**Sent by the app (optional).** Growbots' objection form has no human check
+and asks for the e-mail address only. With `submit_web_forms: true` (off by
+default, `send` mode only) the app sends it itself right after the mailbox
+check that found Growbots' answer: once, with the person's e-mail address and
+nothing else. It keeps the time, the form's address, the HTTP status and the
+text of the answer page as a message of the request, and Growbots has a month
+from that day again. If the form changed, got a human check or asks for a
+Google sign-in, the app sends nothing and leaves it to you: the note says
+why, and you get the box, the to-do item and a notification. Without a
+connection it tries again an hour later, three times in all. If the answer
+page does not confirm it, the app does not send it again; check it and send it
+by hand if needed. A form you marked as submitted yourself is not sent again.
+Growbots says it usually does not handle requests from free mail addresses
+(Gmail and the like).
+
+**Confirmation link (optional).** Growbots then mails a link to confirm the
+request. With `open_confirmation_links: true` as well (off by default) the app
+opens it once, right after the mailbox check that found the mail, and only if
+all of this holds: the app sent the form itself (not you) at most 14 days
+before, the mail comes from Growbots' own domain (`growbots.com`), it has
+exactly one https link to `growbots.com` that looks like a confirmation, and a
+redirect stays on `growbots.com`. The app only opens the page and fills in
+nothing. It keeps the page as proof (the link without its token), and Growbots
+has a month from that day again. Anything else stays with you: a page with a
+form or an error, a second link, another sender. Then the request needs action
+and you open the link in the mail yourself.
 
 ### Re-send cycle
 
@@ -535,7 +565,7 @@ Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 letter-only company has `person`, `broker`, `broker_slug` and `reason`; a
 letter marked as posted fires `_sent` or `_admonition_sent` with `by_post:
 true`, a request marked as submitted via a web form `_sent` with `web_form:
-true`). Needing action, deadlines and the
+true`, and `by_app: true` when the app sent the form itself). Needing action, deadlines and the
 letter-only companies also create a notification in Home Assistant, and with
 `notify_service` (e.g. `notify.mobile_app_phone`) a push message.
 
@@ -633,6 +663,8 @@ warning.
 | `ha_mqtt_discovery` | on | Sensors through MQTT |
 | `notify_service` | | Optional push notification service |
 | `todo_entity` | | Optional to-do list for the steps that wait for you, e.g. `todo.gdpr_requests` |
+| `submit_web_forms` | off | Send a company's [web form](#web-forms) without a human check itself (Growbots' objection form), once, in `send` mode only |
+| `open_confirmation_links` | off | After a form the app sent itself, open the confirmation link of the company's mail once: only on the company's own domain, within 14 days; needs `submit_web_forms` |
 | `log_level` | `info` | Log detail |
 
 ## Data source

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from email.message import EmailMessage
 from typing import Any
@@ -15,6 +15,7 @@ from broker_requests.directory import Broker, Snapshot
 from broker_requests.mailbox import MaybeSent, NotSent
 from broker_requests.store import Store
 from broker_requests.tracker import Tracker
+from broker_requests.webclient import Http, Page
 
 NAME = "Max Mustermann"
 EMAIL = "max.mustermann@example.org"
@@ -131,6 +132,16 @@ class FakeSender:
             raise self.error
 
 
+class NoNetwork:
+    """The web client of every test rig: a test never reaches a real form or link."""
+
+    def get(self, url: str) -> Page:
+        raise AssertionError(f"a test tried to open {url}")
+
+    def post(self, url: str, data: Mapping[str, str]) -> Page:
+        raise AssertionError(f"a test tried to send to {url}")
+
+
 class FakeReporter:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict[str, Any]]] = []
@@ -167,7 +178,12 @@ def clock() -> Clock:
 
 class Rig:
     def __init__(
-        self, snapshot: Snapshot, cfg: Config, clock: Clock, brokers: list[Broker] | None = None
+        self,
+        snapshot: Snapshot,
+        cfg: Config,
+        clock: Clock,
+        brokers: list[Broker] | None = None,
+        web: Callable[[], Http] = NoNetwork,
     ) -> None:
         self.cfg = cfg
         self.clock = clock
@@ -185,6 +201,7 @@ class Rig:
             clock=clock,
             sleep=self.slept.append,
             local_today=clock.today,
+            web=web,
         )
         # as at the start of the app, after the first mailbox check
         self.tracker.sync_brokers(hold_new=False)

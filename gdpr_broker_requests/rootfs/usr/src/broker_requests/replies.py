@@ -37,6 +37,8 @@ POST_ASK = "a letter by post"
 POST_NOTE = f"The broker asks for {POST_ASK}."
 FORM_ASK = "a form"
 FORM_NOTE = f"The broker asks for {FORM_ASK}."
+CONFIRM_ASK = "a confirmation"
+CONFIRM_NOTE = f"The broker asks for {CONFIRM_ASK}."
 # To an erasure only these mean the data is gone. The letter may let the broker
 # keep a blocklist entry, and an answer to the objection deletes nothing either.
 ERASED = ("deleted", "no data stored")
@@ -68,7 +70,7 @@ _ASKS: dict[str, list[str]] = {
         r"(?:verified|confirmed)\s+your\s+identity",
         r"proof\s+of\s+(?:identity|address)",
     ],
-    "a confirmation": [
+    CONFIRM_ASK: [
         rf"\bbestätigen\s+sie\b{_words(8)}\s+\S*(?:link|button|schaltfläche)\b",
         rf"\bklicken\s+sie\b{_words(5)}\s+\S*(?:link|button|schaltfläche)\b",
         rf"\b\S*(?:link|button|schaltfläche){_words(4)}\s+(?:bestätigen|anklicken|aufrufen)\b",
@@ -172,7 +174,7 @@ _ASK_EXCEPTIONS = {
         r"|nachreichen|erforderlich|need\w*|require\w*|provide|send)\b)"
         r".*\b(?:kein\w*|nicht|no|not)\b"
     ),
-    "a confirmation": r"abmelden|abzumelden|abbestellen|newsletter|unsubscribe",
+    CONFIRM_ASK: r"abmelden|abzumelden|abbestellen|newsletter|unsubscribe",
     "a signature": (
         r"ohne\s+(?:\S+\s+)?unterschrift\s+(?:\S+\s+)?(?:gültig|wirksam)"
         r"|maschinell|automatisch\s+erstellt"

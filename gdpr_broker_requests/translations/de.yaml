@@ -99,6 +99,19 @@ configuration:
   todo_entity:
     name: To-do-Liste
     description: Optional, z. B. todo.gdpr_requests. Offene Schritte kommen auf diese Liste und werden abgehakt, wenn sie erledigt sind.
+  submit_web_forms:
+    name: Web-Formulare senden
+    description: >-
+      Standard aus. Verweist eine Firma auf ihr Web-Formular und hat es keine
+      Menschen-Prüfung (heute nur das Widerspruchsformular von Growbots), schickt die App
+      es selbst ab und speichert die Antwortseite als Nachweis. Nur im Modus send.
+  open_confirmation_links:
+    name: Bestätigungslinks öffnen
+    description: >-
+      Standard aus. Nach einem Formular, das die App selbst geschickt hat, öffnet sie den
+      Bestätigungslink in der Mail der Firma einmal (https, eigene Domain der Firma,
+      innerhalb von 14 Tagen) und speichert die Seite als Nachweis. Alles andere bleibt
+      bei dir.
   log_level:
     name: Log-Level
     description: Wie viel die App ins Log schreibt.

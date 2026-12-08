@@ -137,6 +137,10 @@ class Config:
     ha_mqtt_discovery: bool = True
     notify_service: str | None = None
     todo_entity: str | None = None  # the to-do list for the steps you have to take
+    # Send a known web form without a human check by itself (Growbots), mode send only.
+    submit_web_forms: bool = False
+    # Open the confirmation link in the mail after such a form, once, on the company's domain.
+    open_confirmation_links: bool = False
     log_level: str = "info"
     warnings: tuple[str, ...] = ()
 
@@ -259,10 +263,19 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     interval = _int(options, "check_interval_minutes", 30, (5, 1440), problems)
     pause = _int(options, "send_pause_seconds", 20, (1, 600), problems)
 
-    discovery = options.get("ha_mqtt_discovery", True)
-    if not isinstance(discovery, bool):
-        problems.append("ha_mqtt_discovery must be true or false")
-        discovery = True
+    discovery = _bool(options, "ha_mqtt_discovery", True, problems)
+    submit_forms = _bool(options, "submit_web_forms", False, problems)
+    open_links = _bool(options, "open_confirmation_links", False, problems)
+    if (submit_forms or open_links) and not sending:
+        warnings.append(
+            "submit_web_forms and open_confirmation_links only work in mode send: the dry run "
+            "sends no form and opens no link"
+        )
+    if open_links and not submit_forms:
+        warnings.append(
+            "open_confirmation_links only opens links after a form the app sent itself: turn "
+            "on submit_web_forms too"
+        )
     notify_service = str(options.get("notify_service") or "").strip() or None
     if notify_service is not None and not _NOTIFY_RE.match(notify_service):
         problems.append("notify_service must look like notify.mobile_app_phone")
@@ -289,6 +302,8 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         ha_mqtt_discovery=discovery,
         notify_service=notify_service,
         todo_entity=todo_entity,
+        submit_web_forms=submit_forms,
+        open_confirmation_links=open_links,
         log_level=log_level,
         warnings=tuple(warnings),
     )
@@ -533,6 +548,16 @@ def _custom_brokers(items: list[Any], problems: list[str]) -> tuple[Broker, ...]
             )
         )
     return tuple(out)
+
+
+def _bool(options: Mapping[str, Any], name: str, default: bool, problems: list[str]) -> bool:
+    value = options.get(name, default)
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        problems.append(f"{name} must be true or false")
+        return default
+    return value
 
 
 def _profile_urls(raw: Any, label: str, problems: list[str]) -> tuple[str, ...]:

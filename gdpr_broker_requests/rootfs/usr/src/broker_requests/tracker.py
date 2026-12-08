@@ -15,6 +15,7 @@ import sqlite3
 import threading
 import time
 import traceback
+import urllib.parse
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -26,6 +27,7 @@ from .config import Config, Identity
 from .directory import REMOVED, REMOVED_NOTE, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
+from .webclient import Http, UrllibHttp
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +45,11 @@ META_PAUSED = "paused_brokers"
 # JSON {"person/slug/kind/cycle": [reference, day printed]}, so the paper and the
 # request agree, and a reply to the paper is not lost.
 META_POST_REFERENCES = "post_references"
+# Confirmation links waiting to be opened once: {"<reference>": "<url>"}.
+META_CONFIRM_LINKS = "confirmation_links"
+# A web form the network kept from sending: tried again after this, at most FORM_TRIES times.
+FORM_RETRY = timedelta(hours=1)
+FORM_TRIES = 3
 # How far back the day a letter was posted may be.
 POST_DAYS_BACK = 60
 # After a failed login or connection, sending pauses 5 min, then 10, 20, ... up to 6 h.
@@ -173,6 +180,7 @@ class Tracker:
         sleep: Callable[[float], Any] = time.sleep,
         local_today: Callable[[], date] | None = None,
         stopping: Callable[[], bool] = lambda: False,
+        web: Callable[[], Http] = UrllibHttp,
     ) -> None:
         self.cfg = cfg
         self.store = store
@@ -196,6 +204,8 @@ class Tracker:
         self._undeleted: set[int] = set()  # unsent requests the store could not delete
         self._apply_failures: dict[int, int] = {}
         self._skipped: deque[str] = deque(maxlen=MAX_SKIPPED)
+        self._web = web
+        self._form_tries: dict[str, tuple[int, datetime]] = {}
 
     def today(self) -> date:
         """The local day (letters are dated with it)."""
@@ -1552,6 +1562,8 @@ class Tracker:
         with self.store.transaction():  # the reply and the status together, or neither
             self._store_reply(request, mail, verdict, now)
         status = self._reply_status(request, verdict)
+        if status == "action_needed" and verdict.note == replies.CONFIRM_NOTE:
+            self._remember_link(request, mail, now)
         _LOGGER.info(
             "Reply from %s to %s (%s): %s",
             request.broker_name,
@@ -1609,6 +1621,277 @@ class Tracker:
             values["status"] = status
             values["status_note"] = verdict.note
         self.store.update(request.id, now, **values)
+
+    # web forms the app sends itself ----------------------------------------------
+
+    def web_forms(self) -> None:
+        """One run: send the forms companies asked for (submit_web_forms), then open
+        the confirmation links waiting (open_confirmation_links). Mode send only."""
+        if self.cfg.dry_run:
+            return
+        if self.cfg.submit_web_forms:
+            self.submit_forms()
+        self.open_confirmation_links()
+
+    def form_by_app(self, request: Request) -> webforms.WebForm | None:
+        """The form the app sends itself for this request (submit_web_forms): the
+        company just asked for it, and neither the app nor you sent it yet."""
+        if not self.cfg.submit_web_forms or self.cfg.dry_run:
+            return None
+        form = webforms.waits_for_app(request)
+        if form is None or self.cfg.person(request.person_id) is None:
+            return None
+        if self._app_messages(request, webforms.SUBMITTED) or self._app_messages(
+            request, webforms.NOT_SENT
+        ):
+            return None  # tried before, or submitted by hand
+        return form
+
+    def _app_messages(self, request: Request, suffix: str) -> list[Any]:
+        return [
+            m
+            for m in self.store.messages(request.id)
+            if m.direction == "out" and (m.classification or "").endswith(suffix)
+        ]
+
+    def submit_forms(self) -> list[Request]:
+        """Send each form the app may send itself (``auto``) that a company asked for.
+
+        Once per request: a form that went out, or that could not be sent for a
+        reason other than the network, is never tried again; you get the box on
+        the page instead.
+        """
+        done = []
+        now = self._clock()
+        for request in self.store.open():
+            form = self.form_by_app(request)
+            person = self.cfg.person(request.person_id)
+            if form is None or person is None or self.request_paused(request):
+                continue
+            tries, after = self._form_tries.get(request.reference, (0, now))
+            if after > now:
+                continue
+            try:
+                answer = webforms.submit(form, self._web(), person.email)
+            except webforms.NotSent as err:
+                if err.retry and tries + 1 < FORM_TRIES:
+                    self._form_tries[request.reference] = (tries + 1, now + FORM_RETRY)
+                    _LOGGER.warning(
+                        "Could not send the web form of %s (%s): %s; trying again later",
+                        request.broker_name,
+                        request.reference,
+                        err.problem,
+                    )
+                    continue
+                self._form_tries.pop(request.reference, None)
+                done.append(self._form_not_sent(request, form, err.problem))
+                continue
+            self._form_tries.pop(request.reference, None)
+            done.append(self._form_sent(request, form, answer))
+        if done:
+            self._reporter.changed()
+        return done
+
+    def _form_not_sent(self, request: Request, form: webforms.WebForm, problem: str) -> Request:
+        now = self._clock()
+        note = webforms.FAILED_NOTE.format(problem=problem)
+        with self.lock, self.store.transaction():
+            self.store.add_message(
+                request.id,
+                direction="out",
+                at=now,
+                subject=f"Web form {form.url}",
+                sender=None,
+                message_id=None,
+                body=f"The app did not send the web form {form.url}: {problem}.",
+                classification=f"{request.kind}{webforms.NOT_SENT}",
+            )
+            self.store.update(request.id, now, status_note=note)
+        _LOGGER.warning(
+            "Did not send the web form of %s (%s): %s; it is left to you",
+            request.broker_name,
+            request.reference,
+            problem,
+        )
+        self._reporter.notify(
+            f"request_{request.reference}",
+            f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you",
+            f"The app could not send the web form of {request.broker_name} "
+            f"({request.reference}): {problem}. The link and the values are on the app's page.",
+        )
+        return self._reload(request)
+
+    def _form_sent(
+        self, request: Request, form: webforms.WebForm, answer: webforms.Answer
+    ) -> Request:
+        now = self._clock()
+        today = self._today()
+        body = (
+            f"{webforms.APP_SENT} {answer.url} at {now.isoformat(timespec='seconds')}, "
+            f"HTTP {answer.status}. Sent: the e-mail address only."
+        )
+        if answer.text:
+            body += f"\n\nWhat the form answered:\n{answer.text}"
+        values: dict[str, Any]
+        if answer.ok:
+            values = {
+                "status": "sent",
+                "status_note": webforms.APP_SENT_NOTE.format(day=f"{today:%d.%m.%Y}"),
+                "deadline": add_months(today, 1).isoformat(),
+                "reminded_at": None,
+                "overdue_at": None,
+            }
+        else:
+            values = {"status_note": webforms.UNSURE_NOTE}
+        with self.lock, self.store.transaction():
+            self.store.add_message(
+                request.id,
+                direction="out",
+                at=now,
+                subject=f"Web form {form.url}",
+                sender=None,
+                message_id=None,
+                body=body,
+                classification=f"{request.kind}{webforms.SUBMITTED}",
+            )
+            self.store.update(request.id, now, **values)
+        request = self._reload(request)
+        if answer.ok:
+            _LOGGER.info(
+                "Sent the %s request to %s via its web form (%s), deadline %s",
+                request.kind,
+                request.broker_name,
+                request.reference,
+                request.deadline,
+            )
+            data = {**self._event_data(request), "web_form": True, "by_app": True}
+            self._reporter.event("sent", data)
+        else:
+            _LOGGER.warning(
+                "Sent the web form of %s (%s), but %s; check it",
+                request.broker_name,
+                request.reference,
+                answer.problem,
+            )
+            self._reporter.notify(
+                f"request_{request.reference}",
+                f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you",
+                f"The app sent the web form of {request.broker_name} ({request.reference}), but "
+                "its answer page did not confirm it. Check it on the app's page.",
+            )
+        return request
+
+    def _remember_link(self, request: Request, mail: IncomingMail, now: datetime) -> None:
+        """Note the confirmation link of a mail answering the app's own form, to open it
+        once in the next run (open_confirmation_links)."""
+        if not self.cfg.open_confirmation_links or self.cfg.dry_run:
+            return
+        form = webforms.form_for(request.broker_slug, request.kind)
+        if (
+            form is None
+            or not form.link_domains
+            or self._app_messages(request, webforms.LINK_OPENED)
+        ):
+            return
+        # when the app read it, not the mail's own Date (it may lack a time zone)
+        sent = [
+            m
+            for m in self._app_messages(request, webforms.SUBMITTED)
+            if (m.body or "").startswith(webforms.APP_SENT)
+        ]
+        recent = any(
+            timedelta(0) <= now - datetime.fromisoformat(m.at) <= timedelta(days=webforms.LINK_DAYS)
+            for m in sent
+        )
+        if not recent:
+            return
+        link = webforms.confirmation_link(form, mail.sender, mail.links)
+        if link is None:
+            _LOGGER.info(
+                "%s sent a confirmation mail for %s; it is left to you (no single link on its "
+                "own site)",
+                request.broker_name,
+                request.reference,
+            )
+            return
+        links = self._pending_links()
+        links[request.reference] = link
+        self.store.set_meta(META_CONFIRM_LINKS, json.dumps(links, sort_keys=True))
+
+    def _pending_links(self) -> dict[str, str]:
+        try:
+            raw = json.loads(self.store.get_meta(META_CONFIRM_LINKS) or "{}")
+        except ValueError:
+            return {}
+        return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+    def open_confirmation_links(self) -> list[Request]:
+        """Open each waiting confirmation link once (GET) and keep the page as proof."""
+        links = self._pending_links()
+        if not links:
+            return []
+        self.store.set_meta(META_CONFIRM_LINKS, None)  # once, whatever happens
+        done = []
+        for reference, url in sorted(links.items()):
+            request = self.store.by_reference(reference)
+            if (
+                not self.cfg.open_confirmation_links
+                or request is None
+                or request.status != "action_needed"
+                or request.status_note != replies.CONFIRM_NOTE
+                or self.request_paused(request)
+                or self._app_messages(request, webforms.LINK_OPENED)
+            ):
+                continue
+            form = webforms.form_for(request.broker_slug, request.kind)
+            if form is None:
+                continue
+            answer = webforms.open_link(form, self._web(), url)
+            done.append(self._link_opened(request, answer))
+        if done:
+            self._reporter.changed()
+        return done
+
+    def _link_opened(self, request: Request, answer: webforms.Answer) -> Request:
+        now = self._clock()
+        today = self._today()
+        parts = urllib.parse.urlsplit(answer.url)
+        shown = f"{parts.scheme}://{parts.netloc}{parts.path}"  # not the token in the query
+        body = (
+            f"Opened by the app: {shown} at {now.isoformat(timespec='seconds')}, "
+            f"HTTP {answer.status}."
+        )
+        if answer.text:
+            body += f"\n\nWhat the page showed:\n{answer.text}"
+        if answer.ok:
+            values: dict[str, Any] = {
+                "status": "sent",
+                "status_note": webforms.LINK_OPENED_NOTE.format(day=f"{today:%d.%m.%Y}"),
+                "deadline": add_months(today, 1).isoformat(),
+                "reminded_at": None,
+                "overdue_at": None,
+            }
+        else:
+            values = {"status_note": webforms.LINK_MORE_NOTE.format(problem=answer.problem)}
+        with self.lock, self.store.transaction():
+            self.store.add_message(
+                request.id,
+                direction="out",
+                at=now,
+                subject="Confirmation link",
+                sender=None,
+                message_id=None,
+                body=body,
+                classification=f"{request.kind}{webforms.LINK_OPENED}",
+            )
+            self.store.update(request.id, now, **values)
+        _LOGGER.info(
+            "Opened the confirmation link of %s (%s): %s",
+            request.broker_name,
+            request.reference,
+            "confirmed" if answer.ok else answer.problem,
+        )
+        return self._reload(request)
 
     # manual changes ---------------------------------------------------------------
 

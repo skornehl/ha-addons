@@ -37,6 +37,8 @@ options:
   resend_months: 6
   check_interval_minutes: 30
   ha_mqtt_discovery: true
+  submit_web_forms: false
+  open_confirmation_links: false
   log_level: info
 schema:
   mode: "list(dry_run|send)"
@@ -86,4 +88,6 @@ schema:
   ha_mqtt_discovery: bool
   notify_service: "match(^notify\\.[a-z0-9_]+$)?"
   todo_entity: "match(^todo\\.[a-z0-9_]+$)?"
+  submit_web_forms: "bool?"
+  open_confirmation_links: "bool?"
   log_level: "list(debug|info|warning|error)"

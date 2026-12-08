@@ -42,6 +42,10 @@ _MSGID_RE = re.compile(r"<[^<>\s]+>")
 # In-Reply-To plus the newest References; a thread never needs more.
 MAX_REFERENCES = 20
 _TAG_RE = re.compile(r"<[^>]+>")
+_HREF_RE = re.compile(r"""href\s*=\s*["']?(https://[^"'\s>]+)""", re.IGNORECASE)
+_URL_RE = re.compile(r"https://[^\s<>\"']+")
+MAX_LINKS = 50
+MAX_LINK_LENGTH = 2000
 _SPACE_RE = re.compile(r"[ \t\r\f\v]+")
 
 
@@ -57,6 +61,8 @@ class IncomingMail:
     auto_submitted: bool = False
     bounce: bool = False
     attachments: tuple[str, ...] = field(default=())
+    # https links of the mail (plain text and HTML hrefs), for a confirmation link
+    links: tuple[str, ...] = field(default=())
     # Why the server did not hand out this mail (IMAP NO or BAD). Then only its
     # headers are known, if any: it must not be matched, but read again later.
     unreadable: str | None = None
@@ -474,6 +480,7 @@ def _parse(uid: int, raw: bytes) -> IncomingMail:
         in_reply_to=tuple(refs),
         date=date,
         text=_text(message),
+        links=_links(message),
         auto_submitted=(auto not in {"", "no"}) or bool(message.get("X-Autoreply")),
         bounce=bounce,
         attachments=tuple(_attachments(message)),
@@ -510,6 +517,32 @@ def _text(message: Message) -> str:
         plain = [unescape(_TAG_RE.sub(" ", h)) for h in html]
     joined = "\n".join(plain).replace("\xa0", " ")
     return "\n".join(_SPACE_RE.sub(" ", line).strip() for line in joined.splitlines())
+
+
+def _links(message: Message) -> tuple[str, ...]:
+    """The https links of the text and HTML parts, in order, at most MAX_LINKS."""
+    found: list[str] = []
+    for part in message.walk():
+        if part.is_multipart() or part.get_content_disposition() == "attachment":
+            continue
+        ctype = part.get_content_type()
+        if ctype not in {"text/plain", "text/html"}:
+            continue
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            continue
+        try:
+            text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+        except (LookupError, ValueError):
+            text = payload.decode("utf-8", errors="replace")
+        pattern = _HREF_RE if ctype == "text/html" else _URL_RE
+        for match in pattern.finditer(text):
+            link = unescape(match.group(1) if pattern is _HREF_RE else match.group(0))
+            if len(link) <= MAX_LINK_LENGTH and link not in found:
+                found.append(link)
+            if len(found) >= MAX_LINKS:
+                return tuple(found)
+    return tuple(found)
 
 
 def _attachments(message: Message) -> Iterator[str]:
