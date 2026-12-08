@@ -22,7 +22,7 @@ from typing import Any
 
 from . import __version__, letters, replies
 from .config import Config
-from .directory import Broker, Snapshot
+from .directory import REMOVED_NOTE, Broker, Snapshot, name_key
 from .store import STATUSES, Request
 from .tracker import ADMONITION_DAYS, Planned, Tracker
 
@@ -115,7 +115,9 @@ def _e(value: object) -> str:
 def _status_badge(request: Request) -> str:
     label = STATUS_LABELS.get(request.status, request.status)
     if request.status == "done":
-        label = DONE_LABELS.get(request.kind, "Answered")
+        # closed by the app because the company was taken out for good: nothing confirmed
+        removed = (request.status_note or "").startswith(REMOVED_NOTE)
+        label = "Closed" if removed else DONE_LABELS.get(request.kind, "Answered")
     return f'<span class="badge s-{_e(request.status)}">{_e(label)}</span>'
 
 
@@ -198,7 +200,7 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
         parts.append(_due_list(tracker, due, many))
     waiting = [p for p in tracker.paused_due() if mine(p)]
     if waiting:
-        names = sorted({p.broker.name for p in waiting})
+        names = sorted({p.broker.name for p in waiting}, key=name_key)
         parts.append(
             f"<p class=muted>{len(waiting)} more mails wait for paused companies "
             f"({_e(', '.join(names))}); see Companies below.</p>"
@@ -290,7 +292,7 @@ def _post_section(app: App, base: str, person: str | None, many: bool) -> str:
             "<p class=muted>Dry run: print the letters to check them; set <code>mode</code> to "
             "<code>send</code> to track the ones you post.</p>"
         )
-    for broker in sorted(companies.values(), key=lambda b: b.name.casefold()):
+    for broker in sorted(companies.values(), key=lambda b: name_key(b.name)):
         parts.append(
             f"<div class=card><b>{_e(broker.name)}</b><pre>{_e(broker.postal_address or '-')}</pre>"
         )
@@ -334,7 +336,7 @@ def _company_section(app: App, base: str, person: str | None) -> str:
     persons = [p for p in cfg.persons if person in (None, p.key)]
     rows = []
     count = 0
-    for broker in sorted(tracker.email_brokers(), key=lambda b: b.name.casefold()):
+    for broker in sorted(tracker.email_brokers(), key=lambda b: name_key(b.name)):
         whom = [p for p in persons if letters.plan(broker, p.packs)]
         if not whom:
             continue
@@ -401,8 +403,9 @@ def _pause_state(
 
 
 def _due_list(tracker: Tracker, due: list[Planned], many: bool = False) -> str:
+    """The mails, by company name, then person id (like the requests table)."""
     out = []
-    for planned in due:
+    for planned in sorted(due, key=lambda p: (name_key(p.broker.name), p.person.key)):
         letter = tracker.preview(planned)
         cycle = f" (cycle {planned.cycle})" if planned.cycle > 1 else ""
         who = f" · {_e(planned.person.key)}" if many else ""

@@ -23,7 +23,7 @@ from typing import Any, Protocol
 
 from . import letters, pdf, replies
 from .config import Config, Identity
-from .directory import Broker, Element
+from .directory import REMOVED, REMOVED_NOTE, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
 
@@ -290,7 +290,8 @@ class Tracker:
                     self._label(p.broker.name, p.person.key)
                     for p in self.held_due()
                     if p.hold_key in chosen
-                }
+                },
+                key=name_key,
             )
             self._set_held(held - chosen)
         self._reporter.changed()
@@ -555,9 +556,12 @@ class Tracker:
                 + (f" Next try {when.astimezone():%H:%M}." if when else "")
             )
         with self.lock:
-            blocked = sorted(self._blocked.items())
+            blocked = list(self._blocked.items())
+        rows = []
         for (person_id, slug, kind), block in blocked:
             name = self._label(self.brokers[slug].name if slug in self.brokers else slug, person_id)
+            rows.append((name_key(name), kind, name, block))
+        for _, kind, name, block in sorted(rows, key=lambda row: row[:2]):
             later = (
                 f"next try {block.retry_at.astimezone():%d.%m. %H:%M}"
                 if block.retry_at
@@ -754,7 +758,7 @@ class Tracker:
         if not new:
             return
         many = self.several_persons()
-        names = sorted({self._label(p.broker.name, p.person.key, many) for p in new})
+        names = sorted({self._label(p.broker.name, p.person.key, many) for p in new}, key=name_key)
         self._reporter.notify(
             "letter_only",
             "GDPR requests: send by letter",
@@ -1178,8 +1182,40 @@ class Tracker:
 
     # deadlines --------------------------------------------------------------------
 
+    def close_removed(self) -> list[Request]:
+        """Close the open requests to companies taken out of the list for good
+        (``directory.REMOVED``): no reminder, admonition, to-do item or re-send.
+
+        It runs with every deadline check, so one set back to open by hand is
+        closed again. No ``_done`` event: the company confirmed nothing.
+        """
+        closed = []
+        with self.lock:
+            now = self._clock()
+            for request in self.store.open():
+                reason = REMOVED.get(request.broker_slug)
+                if reason is None or request.broker_slug in self.brokers:
+                    continue
+                self.store.update(
+                    request.id,
+                    now,
+                    status="done",
+                    closed_at=now.isoformat(timespec="seconds"),
+                    status_note=f"{REMOVED_NOTE} {reason}.",
+                )
+                closed.append(request)
+        if closed:
+            _LOGGER.info(
+                "Closed %d requests to companies removed from the list: %s",
+                len(closed),
+                self._names(closed),
+            )
+            self._reporter.changed()
+        return closed
+
     def check_deadlines(self) -> None:
         """Reminder on the deadline day, overdue (with admonition draft) the day after."""
+        self.close_removed()
         today = self._today()
         now = self._clock()
         stamp = now.isoformat(timespec="seconds")
@@ -1581,7 +1617,10 @@ class Tracker:
     def _names(self, requests: list[Request]) -> str:
         many = self.several_persons()
         return ", ".join(
-            sorted(self._label(f"{r.broker_name} ({r.kind})", r.person_id, many) for r in requests)
+            sorted(
+                (self._label(f"{r.broker_name} ({r.kind})", r.person_id, many) for r in requests),
+                key=name_key,
+            )
         )
 
     def _event_data(self, request: Request) -> dict[str, Any]:
@@ -1633,7 +1672,7 @@ class Tracker:
                 out.next_deadline = request.deadline_date
                 out.next_deadline_broker = label
         for names in out.by_status.values():
-            names.sort()
+            names.sort(key=name_key)
         return out
 
 

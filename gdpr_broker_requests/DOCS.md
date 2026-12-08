@@ -24,7 +24,7 @@ own:
 | Credit agencies (`credit-agencies`) | Besurance HIS, CRIF, EURO-PRO, IHD, infoscore, Regis24, SCHUFA | Access (Art. 15) only: valid credit entries cannot be erased |
 | More address brokers (`more-address-brokers`, off by default) | 28 companies, see [below](#more-address-brokers) | Erasure and objection to direct marketing, like the address traders |
 | More credit agencies (`more-credit-agencies`, off by default) | BFS finance, BFS health finance, DEMDA, Intrum Information Services, see [below](#more-credit-agencies) | Access (Art. 15) only, like the credit agencies |
-| Marketing traders (`marketing-traders`, off by default) | 22 lead and marketing data traders, see [below](#marketing-traders) | Erasure and objection to direct marketing, like the address traders |
+| Marketing traders (`marketing-traders`, off by default) | 21 lead and marketing data traders, see [below](#marketing-traders) | Erasure and objection to direct marketing, like the address traders |
 
 A company in both packs (CRIF, EURO-PRO, Regis24) gets the access request
 and the objection to direct marketing, but no erasure request. Ikadis
@@ -32,7 +32,7 @@ Finance has no e-mail address in the database: the page has its letters to
 print and post (see [Letters by post](#letters-by-post)). With both packs on (the default), the
 first send is 28 mails to 16 companies per person; `more_address_brokers`
 adds 56 mails to 28 more companies, `more_credit_agencies` 4 mails to 4 more,
-`marketing_traders` 44 mails to 22 more.
+`marketing_traders` 42 mails to 21 more.
 
 ### More address brokers
 
@@ -97,7 +97,6 @@ that page for every company.
 | Aventura Post | E-mail contact programme fed by partner sites | name, e-mail |
 | Best Relations Digital | Own pool of interested people | name, e-mail |
 | Better Mail Media | Lead generation | name, e-mail |
-| blueleads | Savings newsletter with offers from partners | name, e-mail |
 | complead (Skyline Performance) | Lead generation | name, e-mail |
 | Digital Dialog Lab | Sweepstakes, passes postal and e-mail data to sponsors | name, e-mail, address |
 | einsAperformance | Lead generation, co-registration | name, e-mail |
@@ -136,12 +135,12 @@ that page for every company.
 - HCC only has an address at a mail provider anybody can use (`email.de`),
   so its replies only count with the reference or as a reply to the request
   (see [After sending](#after-sending)).
-- blueleads and MyGimi did not take mail at the privacy addresses their
-  sites name. blueleads gets it at `complaints@blueleads-service.com` from the
-  footer of its privacy page, which does not say what that address is for;
-  replies from `blueleads.online` only count with the reference or as a reply.
-  MyGimi gets it at `privacy@mygimi.com` from its Datenanfragen.de record,
-  which its own site does not confirm.
+- MyGimi did not take mail at the privacy address its site names. It gets it
+  at `privacy@mygimi.com` from its Datenanfragen.de record, which its own site
+  does not confirm.
+- blueleads was in the list until 0.9.2 and is out for good: both its privacy
+  address and the one from its privacy page bounce, the second domain does not
+  exist (see [Broker list updates](#broker-list-updates)).
 
 Left out: shops, publishers, comparison sites and loyalty programmes such as
 PAYBACK and DeutschlandCard (an erasure would end your account there), ad
@@ -481,6 +480,11 @@ Counts follow the latest cycle per person, company and request type. The
 totals list each request with the person's id in brackets. The status page
 filters by person.
 
+Companies are in alphabetical order everywhere: on the page, in the sensor
+attributes, in notifications and on the to-do list. Case does not matter, an
+umlaut sorts like its base letter (Ä as A) and ß as ss. With several persons
+the page lists the mails by company and then by person.
+
 Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `_deadline` (deadline day), `_overdue`, `_admonition_sent` and
 `_admonition_expired`, each with `person` (the id), `broker`, `broker_slug`,
@@ -510,6 +514,14 @@ tick off yourself stays ticked; if the company asks again later, a new item
 comes. A paused company gets no items: pausing ticks its items off, resuming
 brings them back. In `dry_run` the app only checks the list and adds nothing.
 
+The app keeps its open items in alphabetical order (company, then person) on
+the places they hold on the list: new items are moved in among the others.
+Items you added yourself and ticked-off items are never moved. Moving goes
+through the Home Assistant WebSocket API (`todo/item/move`, with the same
+Supervisor access as the other calls); Local To-do supports it. A list that
+cannot reorder items stays in the order the items came; if moving fails, the
+items are added all the same, the log says why, and the next run tries again.
+
 To create a list: **Settings** → **Devices & services** → **Add
 integration** → **Local To-do**, and give it a name such as "GDPR requests".
 Its entity ID (e.g. `todo.gdpr_requests`) is shown on the integration's
@@ -533,6 +545,16 @@ run**. Your own `custom_brokers` are not held. A company that only got a new
 slug but kept its address gets no second request; two companies that share a
 privacy mailbox each get their own.
 
+A company that cannot be reached at all is taken out for good: so far only
+blueleads GmbH (`4wave`), whose addresses both bounce. No update brings it
+back. When the app starts with such a version, it closes the open requests to
+that company ("Closed" on the page) with the note "Closed: company removed
+from the list." and the reason; they get no reminder, admonition, to-do item
+or re-send, and no `_done` event. One you set back to an open status is closed
+again at the next check. A company of your own in `custom_brokers` is not
+affected, and `exclude_brokers` may still name a removed slug without a
+warning.
+
 ## Options
 
 | Option | Default | Meaning |
@@ -551,7 +573,7 @@ privacy mailbox each get their own.
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
 | `persons` → `more_address_brokers` | off | The 28 more address brokers for this person |
 | `persons` → `more_credit_agencies` | off | The 4 more credit agencies for this person |
-| `persons` → `marketing_traders` | off | The 22 lead and marketing data traders for this person |
+| `persons` → `marketing_traders` | off | The 21 lead and marketing data traders for this person |
 | `exclude_brokers` | | Slugs to leave out for everybody (pausing is on the page) |
 | `custom_brokers` | | Own companies: `name`, `email`, `requests`, `address` (for letters) |
 | `smtp_host`, `smtp_port`, `smtp_security`, `smtp_username`, `smtp_password` | port 587, `starttls` | Outgoing mail |
@@ -576,5 +598,6 @@ ships snapshot `19bf3b5` of 2026-11-29. The `more-address-brokers`,
 `more-credit-agencies` and `marketing-traders` lists are the app's own
 selection from that data, not Datenanfragen.de packs. Where a company's own privacy policy names a different
 privacy address, the app uses that one; the snapshot records the page and the
-day it was read. blueleads and MyGimi are exceptions: their privacy addresses
-did not work (see [Marketing traders](#marketing-traders)).
+day it was read. MyGimi is an exception: its privacy address did not work
+(see [Marketing traders](#marketing-traders)). blueleads is out of every list
+for good.

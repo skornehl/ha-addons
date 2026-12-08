@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import unicodedata
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -75,6 +76,16 @@ RECORD_FIELDS = (
     "quality",
 )
 
+# Companies taken out of every pack for good, with the reason: a list update
+# never brings them back, and the tracker closes their open requests.
+REMOVED: Mapping[str, str] = {
+    "4wave": (
+        "blueleads GmbH cannot be reached: the domain blueleads-service.com does not exist "
+        "and datenschutz@blueleads.online is unknown, both addresses bounce (2026-12-08)"
+    ),
+}
+# The start of the note on a request the app closed for that reason.
+REMOVED_NOTE = "Closed: company removed from the list."
 # Mail providers anybody can use: a reply from there is no sign that it comes
 # from the company, so it only counts with our reference or as an answer to
 # our mail.
@@ -134,6 +145,13 @@ class Element:
     type: str
     desc: str
     optional: bool = False
+
+
+def name_key(name: str) -> tuple[str, str]:
+    """Sort key for company names (and labels that start with one): case does not
+    matter, umlauts sort like their base letter (Ä as A) and ß as ss."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+    return plain.casefold(), name
 
 
 @dataclass(frozen=True)
@@ -411,7 +429,7 @@ def brokers(
             in_packs.setdefault(slug, []).append(pack)
     out = []
     for slug, member_of in in_packs.items():
-        if slug in excluded:
+        if slug in excluded or slug in REMOVED:
             continue
         record = snapshot.record(slug)
         out.append(
@@ -432,4 +450,4 @@ def brokers(
     for broker in custom:
         if broker.slug not in excluded and broker.slug not in in_packs:
             out.append(broker)
-    return sorted(out, key=lambda b: b.name.casefold())
+    return sorted(out, key=lambda b: name_key(b.name))

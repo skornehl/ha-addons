@@ -272,10 +272,10 @@ def test_switching_marketing_traders_on_holds_them(snapshot: Snapshot, clock: Cl
     on = config.from_mapping(options(persons=[{**ME, "marketing_traders": True}]))
     rig.tracker.cfg = on
     held = rig.tracker.set_brokers(build_brokers(snapshot, on), hold_new=True)
-    assert len(held) == 22
+    assert len(held) == 21
     assert rig.tracker.due() == []
     held_due = rig.tracker.held_due()
-    assert len(held_due) == 2 * 22
+    assert len(held_due) == 2 * 21
     assert {p.kind for p in held_due} == {"erasure", "objection"}
 
 

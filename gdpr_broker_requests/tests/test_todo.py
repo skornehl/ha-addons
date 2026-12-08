@@ -43,6 +43,9 @@ class FakeHomeAssistant:
         self.hide_new = 0  # new items show in get_items only after this many calls
         self.rewrite: Callable[[str], str] | None = None  # the list changes the item text
         self.down = False
+        self.ws_down = False  # the WebSocket API cannot be reached
+        self.ws_urls: list[str] = []
+        self.ws_calls: list[dict[str, Any]] = []  # messages sent over the WebSocket API
         self._hidden: dict[str, int] = {}
         self._next_uid = 0
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -72,6 +75,37 @@ class FakeHomeAssistant:
     def add_list(self, entity: str, features: int = ALL_FEATURES) -> None:
         self.lists[entity] = []
         self.features[entity] = features
+
+    def summaries(self, entity: str = ENTITY) -> list[str]:
+        return [item["summary"] for item in self.lists[entity]]
+
+    def moves(self) -> list[dict[str, Any]]:
+        return [m for m in self.ws_calls if m["type"] == "todo/item/move"]
+
+    # the Core WebSocket API --------------------------------------------------------
+
+    def connect(self, url: str, timeout: float | None = None) -> FakeSocket:
+        if self.ws_down:
+            raise ConnectionRefusedError("WebSocket API not reachable")
+        self.ws_urls.append(url)
+        return FakeSocket(self)
+
+    def move(self, message: dict[str, Any]) -> dict[str, Any]:
+        """``todo/item/move`` as local_todo does it."""
+        result: dict[str, Any] = {"id": message["id"], "type": "result"}
+        entity = message["entity_id"]
+        if not self.features.get(entity, 0) & 8:
+            error = {"code": "not_supported", "message": "To-do list does not support reordering"}
+            return {**result, "success": False, "error": error}
+        items = self.lists[entity]
+        uids = [item["uid"] for item in items]
+        previous = message.get("previous_uid")
+        if message["uid"] not in uids or (previous is not None and previous not in uids):
+            return {**result, "success": False, "error": {"code": "not_found", "message": "x"}}
+        item = items.pop(uids.index(message["uid"]))
+        at = [i["uid"] for i in items].index(previous) + 1 if previous else 0
+        items.insert(at, item)
+        return {**result, "success": True, "result": None}
 
     # request handling --------------------------------------------------------------
 
@@ -188,6 +222,32 @@ class FakeHomeAssistant:
         handler.wfile.write(raw)
 
 
+class FakeSocket:
+    """One connection to the fake's WebSocket API: auth, then commands."""
+
+    def __init__(self, fake: FakeHomeAssistant) -> None:
+        self.fake = fake
+        self.out: list[dict[str, Any]] = [{"type": "auth_required", "ha_version": "2026.12.0"}]
+        self.authed = False
+
+    def recv(self) -> str:
+        return json.dumps(self.out.pop(0))
+
+    def send(self, text: str) -> None:
+        message = json.loads(text)
+        self.fake.ws_calls.append(message)
+        if message["type"] == "auth":
+            self.authed = message.get("access_token") == TOKEN
+            self.out.append({"type": "auth_ok" if self.authed else "auth_invalid"})
+            return
+        assert self.authed
+        self.out.append({"id": 999, "type": "event", "event": {}})  # something else first
+        self.out.append(self.fake.move(message))
+
+    def close(self) -> None:
+        self.fake.ws_calls.append({"type": "closed"})
+
+
 @pytest.fixture
 def ha() -> Iterator[FakeHomeAssistant]:
     fake = FakeHomeAssistant()
@@ -202,7 +262,7 @@ def store() -> Store:
 
 
 def todo_list(ha: FakeHomeAssistant, store: Store, entity: str = ENTITY) -> TodoList:
-    return TodoList(TodoApi(token=TOKEN, base_url=ha.url), store, entity)
+    return TodoList(TodoApi(token=TOKEN, base_url=ha.url, connect=ha.connect), store, entity)
 
 
 def step(reference: str = "2026-ABCDEFGH", what: str = "answer the reply", **kw: Any) -> Step:
@@ -881,3 +941,144 @@ def test_stop_waits_for_the_running_call() -> None:
     caller.stop()
     caller.join(5)
     assert done == [1]
+
+
+# alphabetical order ---------------------------------------------------------------
+
+
+def company_step(company: str, person: str = "max") -> Step:
+    return Step(key=f"{person}/{company}/erasure/reply", summary=todo.summary(person, company, "x"))
+
+
+def own_item(uid: str, summary: str, status: str = "needs_action") -> dict[str, Any]:
+    return {"summary": summary, "uid": uid, "status": status}
+
+
+def test_new_items_are_added_in_alphabetical_order(ha: FakeHomeAssistant, store: Store) -> None:
+    todo_list(ha, store).sync(
+        [company_step("Zeta GmbH"), company_step("Ärzte GmbH"), company_step("acme GmbH")]
+    )
+    assert ha.summaries() == [
+        "max: acme GmbH \u2013 x",
+        "max: Ärzte GmbH \u2013 x",
+        "max: Zeta GmbH \u2013 x",
+    ]
+    assert ha.ws_urls == []  # in order already: no WebSocket at all
+
+
+def test_the_whole_list_is_sorted_and_your_items_stay(ha: FakeHomeAssistant, store: Store) -> None:
+    todos = todo_list(ha, store)
+    steps = [company_step("Zeta GmbH"), company_step("Ärzte GmbH")]
+    todos.sync(steps)
+    ha.items().insert(0, own_item("own-1", "Milch kaufen"))
+    ha.items().insert(2, own_item("own-2", "Arzttermin"))
+    ha.items().append(own_item("own-3", "Altpapier", "completed"))
+    steps += [company_step("Beta AG"), company_step("acme GmbH", "kind1")]
+    todos.sync(steps)
+    assert ha.summaries() == [
+        "Milch kaufen",
+        "kind1: acme GmbH \u2013 x",
+        "Arzttermin",
+        "max: Ärzte GmbH \u2013 x",
+        "Altpapier",  # ticked off, in another section of the list: stays where it is
+        "max: Beta AG \u2013 x",
+        "max: Zeta GmbH \u2013 x",
+    ]
+    assert not {m["uid"] for m in ha.moves()} & {"own-1", "own-2", "own-3"}
+    assert ha.ws_urls[-1].endswith("/core/websocket")
+    moves = len(ha.moves())
+    todos.sync(steps)  # sorted: nothing to move
+    assert len(ha.moves()) == moves
+
+
+def test_company_first_then_person(ha: FakeHomeAssistant, store: Store) -> None:
+    todos = todo_list(ha, store)
+    todos.sync([company_step("Beta AG", "kind1")])
+    todos.sync([company_step("Beta AG", "kind1"), company_step("Acme GmbH", "max")])
+    todos.sync(
+        [
+            company_step("Beta AG", "kind1"),
+            company_step("Acme GmbH", "max"),
+            company_step("Acme GmbH", "kind1"),
+        ]
+    )
+    assert ha.summaries() == [
+        "kind1: Acme GmbH \u2013 x",
+        "max: Acme GmbH \u2013 x",
+        "kind1: Beta AG \u2013 x",
+    ]
+
+
+def test_a_failed_sort_still_adds_the_items(
+    ha: FakeHomeAssistant, store: Store, caplog: pytest.LogCaptureFixture
+) -> None:
+    todos = todo_list(ha, store)
+    todos.sync([company_step("Zeta GmbH")])
+    ha.ws_down = True
+    steps = [company_step("Zeta GmbH"), company_step("Acme GmbH")]
+    with caplog.at_level(logging.INFO, logger="broker_requests.todo"):
+        todos.sync(steps)
+        todos.sync(steps)  # logged once
+        assert ha.summaries() == ["max: Zeta GmbH \u2013 x", "max: Acme GmbH \u2013 x"]
+        assert todos.problem is None
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert warnings == [
+            f"The to-do list {ENTITY} could not be sorted: WebSocket API not reachable"
+        ]
+        ha.ws_down = False
+        todos.sync(steps)
+    assert ha.summaries() == ["max: Acme GmbH \u2013 x", "max: Zeta GmbH \u2013 x"]
+    assert f"The to-do list {ENTITY} can be sorted again" in caplog.messages
+
+
+def test_a_list_that_cannot_move_items_is_left_as_it_is(
+    ha: FakeHomeAssistant, store: Store
+) -> None:
+    ha.features[ENTITY] = 1 | 4
+    todos = todo_list(ha, store)
+    todos.sync([company_step("Zeta GmbH")])
+    todos.sync([company_step("Zeta GmbH"), company_step("Acme GmbH")])
+    assert ha.summaries() == ["max: Zeta GmbH \u2013 x", "max: Acme GmbH \u2013 x"]
+    assert ha.ws_urls == []
+
+
+def test_move_items_over_the_websocket_api(ha: FakeHomeAssistant) -> None:
+    ha.items().extend([own_item("a", "A"), own_item("b", "B"), own_item("c", "C")])
+    api = TodoApi(token=TOKEN, base_url="http://supervisor", connect=ha.connect)
+    api.move_items(ENTITY, [("c", None), ("a", "b")])
+    assert ha.ws_urls == ["ws://supervisor/core/websocket"]
+    assert ha.ws_calls == [
+        {"type": "auth", "access_token": TOKEN},
+        {"id": 1, "type": "todo/item/move", "entity_id": ENTITY, "uid": "c"},
+        {"id": 2, "type": "todo/item/move", "entity_id": ENTITY, "uid": "a", "previous_uid": "b"},
+        {"type": "closed"},
+    ]
+    assert [i["uid"] for i in ha.items()] == ["c", "b", "a"]
+    api.move_items(ENTITY, [])  # nothing to move: no connection
+    assert len(ha.ws_urls) == 1
+    with pytest.raises(ValueError, match="refused"):
+        api.move_items(ENTITY, [("missing", None)])
+    assert ha.ws_calls[-1] == {"type": "closed"}
+    secure = TodoApi(token=TOKEN, base_url="https://ha.example:8123", connect=ha.connect)
+    secure.move_items(ENTITY, [("a", None)])
+    assert ha.ws_urls[-1] == "wss://ha.example:8123/core/websocket"
+    wrong = TodoApi(token="wrong", base_url="http://supervisor", connect=ha.connect)
+    with pytest.raises(ValueError, match="auth_invalid"):
+        wrong.move_items(ENTITY, [("a", None)])
+    assert ha.ws_calls[-1] == {"type": "closed"}
+
+
+def test_sort_moves() -> None:
+    def item(uid: str | None, summary: str, status: str = "needs_action") -> todo.Item:
+        return todo.Item(uid=uid, summary=summary, status=status)
+
+    ours = {"1", "2", "3"}
+    in_order = [item("1", "max: A"), item("x", "mine"), item("2", "max: B")]
+    assert todo.sort_moves(in_order, ours) == []
+    mixed = [item("2", "max: B"), item("x", "mine"), item("1", "max: a")]
+    assert todo.sort_moves(mixed, ours) == [("1", None), ("2", "x")]
+    ticked = [item("2", "max: B", "completed"), item("1", "max: A")]
+    assert todo.sort_moves(ticked, ours) == []  # ticked-off items stay where they are
+    assert todo.sort_moves([item(None, "no uid"), *mixed], ours) == []
+    assert todo.sort_moves([*mixed, item("2", "yours, same uid")], ours) == []
+    assert todo.item_key("max: Ärzte GmbH \u2013 x") < todo.item_key("kind1: Beta AG \u2013 x")

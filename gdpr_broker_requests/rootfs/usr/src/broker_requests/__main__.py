@@ -21,7 +21,7 @@ from typing import Any
 
 from . import __version__, config, directory, letters
 from .config import Config
-from .directory import Broker, Snapshot
+from .directory import Broker, Snapshot, name_key
 from .ha import BackgroundCaller, Caller, HaBridge, HaMqtt, SupervisorApi
 from .mailbox import ImapReader, SmtpSender
 from .store import Store
@@ -55,7 +55,7 @@ def build_brokers(snapshot: Snapshot, cfg: Config) -> list[Broker]:
 
 def option_warnings(snapshot: Snapshot, cfg: Config) -> list[str]:
     """Option problems that need the broker list to see: unknown slugs in exclude_brokers."""
-    known = set(snapshot.companies) | {b.slug for b in cfg.custom_brokers}
+    known = set(snapshot.companies) | {b.slug for b in cfg.custom_brokers} | set(directory.REMOVED)
     unknown = sorted(cfg.exclude_brokers - known)
     if not unknown:
         return []
@@ -71,8 +71,11 @@ def _held_names(held: list[tuple[str, Broker]], cfg: Config) -> str:
     for person, broker in held:
         ids.setdefault(broker.name, []).append(person)
     if len(cfg.persons) <= 1:
-        return ", ".join(sorted(ids))
-    return ", ".join(f"{name} ({', '.join(keys)})" for name, keys in sorted(ids.items()))
+        return ", ".join(sorted(ids, key=name_key))
+    return ", ".join(
+        f"{name} ({', '.join(keys)})"
+        for name, keys in sorted(ids.items(), key=lambda item: name_key(item[0]))
+    )
 
 
 def connection_checks(cfg: Config) -> list[str]:
@@ -217,6 +220,7 @@ def run(cfg: Config) -> int:
     )
     tracker_ref.append(tracker)
     tracker.recover_pending()
+    tracker.close_removed()  # before the to-do list sees them
     tracker.sync_brokers(hold_new=not cfg.dry_run)  # a new app version may bring new brokers
     todos = todo_sync(cfg, store, tracker, caller)
     if todos is not None:

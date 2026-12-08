@@ -54,7 +54,7 @@ def test_bundled_more_credit_agencies(snapshot: Snapshot) -> None:
 
 def test_bundled_marketing_traders(snapshot: Snapshot) -> None:
     traders = snapshot.packs["marketing-traders"]
-    assert len(traders) == len(set(traders)) == 22
+    assert len(traders) == len(set(traders)) == 21
     others = {
         s
         for pack, members in snapshot.packs.items()
@@ -68,7 +68,7 @@ def test_bundled_marketing_traders(snapshot: Snapshot) -> None:
     by_slug = {b.slug: b for b in out}
     assert by_slug["aventura"].email == "info@de.aventurapost.com"  # checked, not the record's
     # The addresses the privacy pages named did not work (2026-12-08):
-    assert by_slug["4wave"].email == "complaints@blueleads-service.com"  # page footer
+    assert "4wave" not in by_slug  # blueleads: removed for good (both addresses bounce)
     assert by_slug["mygimi"].email == "privacy@mygimi.com"  # the record's again
     assert "email" not in snapshot.checked["mygimi"]
     assert "unconfirmed" in snapshot.checked["mygimi"]["note"]
@@ -116,7 +116,7 @@ def test_pack_choice_exclude_and_custom(snapshot: Snapshot) -> None:
 
 def test_more_address_brokers_on_request(snapshot: Snapshot) -> None:
     out = directory.brokers(snapshot, packs=directory.PACKS)
-    assert len(out) == 17 + 28 + 4 + 22
+    assert len(out) == 17 + 28 + 4 + 21
     panadress = next(b for b in out if b.slug == "panadress")
     assert panadress.packs == ("more-address-brokers",)
     assert panadress.by_email

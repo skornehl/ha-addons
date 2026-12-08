@@ -1,21 +1,5 @@
 {
  "checked": {
-  "4wave": {
-   "checked": "2026-12-08",
-   "email": "complaints@blueleads-service.com",
-   "note": "address from the footer of the privacy page, its purpose is not stated; datenschutz@blueleads.online did not work (2026-12-08)",
-   "required-elements": [
-    {
-     "desc": "Name",
-     "type": "name"
-    },
-    {
-     "desc": "E-Mail",
-     "type": "email"
-    }
-   ],
-   "source": "https://blueleads.online/datenschutz"
-  },
   "arena-direkt": {
    "address": "Südwestpark 67\n90449 Nürnberg\nDeutschland",
    "checked": "2026-12-07",
@@ -396,18 +380,6 @@
   }
  },
  "companies": {
-  "4wave": {
-   "address": "Unterländer Straße 74\n70435 Stuttgart\nDeutschland",
-   "email": "datenschutz@blueleads.online",
-   "name": "blueleads GmbH",
-   "quality": "verified",
-   "runs": [
-    "4Wave Marketing GmbH (ehem.)"
-   ],
-   "slug": "4wave",
-   "suggested-transport-medium": "email",
-   "web": "http://www.blueleads.online/"
-  },
   "abis": {
    "address": "Lyoner Str. 20\n60528 Frankfurt am Main\nDeutschland",
    "email": "datenschutz@abis-online.de",
@@ -1482,7 +1454,7 @@
    "web": "https://zoominfo.com"
   }
  },
- "fetched": "2026-12-08T06:05:22+00:00",
+ "fetched": "2026-12-08T06:44:42+00:00",
  "license": "CC0-1.0",
  "packs": {
   "address-brokers": [
@@ -1510,7 +1482,6 @@
    "schufa"
   ],
   "marketing-traders": [
-   "4wave",
    "arena-direkt",
    "aventura",
    "best-relations-digital",

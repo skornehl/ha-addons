@@ -22,6 +22,7 @@ app's own packs:
 
 CHECKED holds corrections from the companies' own privacy policies; they go
 into the snapshot next to the records and win over them in the app.
+Companies in ``directory.REMOVED`` (unreachable for good) are in no pack.
 
 It prints e-mail changes, the picked and the dropped companies. Review them,
 bump the app version and add a CHANGELOG entry.
@@ -95,7 +96,6 @@ MORE_CREDIT_AGENCIES = {
 # would give them your name and address), agencies working on their clients'
 # data, and companies that are gone or could not be checked.
 MARKETING_TRADERS = {
-    "4wave": "blueleads: savings newsletter with offers from partners",
     "arena-direkt": "ARENA Direkt: lead generation, own mailing lists",
     "best-relations-digital": "Best Relations Digital: own pool of interested people",
     "better-mail-media": "Better Mail Media: lead generation",
@@ -158,16 +158,6 @@ CHECKED: dict[str, dict[str, Any]] = {
         "checked": "2026-12-07",
     },
     # marketing-traders
-    "4wave": {
-        "email": "complaints@blueleads-service.com",
-        "required-elements": NAME_EMAIL,
-        "note": (
-            "address from the footer of the privacy page, its purpose is not stated; "
-            "datenschutz@blueleads.online did not work (2026-12-08)"
-        ),
-        "source": "https://blueleads.online/datenschutz",
-        "checked": "2026-12-08",
-    },
     "arena-direkt": {
         "address": "Südwestpark 67\n90449 Nürnberg\nDeutschland",
         "required-elements": NAME_EMAIL,
@@ -434,7 +424,8 @@ def build(
     the checked corrections of their members."""
     base = directory.fetch(ref, with_templates=True, derived={}, get=get)
     records = all_records(base.ref)
-    taken = {slug for members in base.packs.values() for slug in members}
+    # Companies removed for good are never picked, whatever their record says.
+    taken = {slug for members in base.packs.values() for slug in members} | set(directory.REMOVED)
     more = pick_more_address_brokers(records, taken, misfits)
     chosen = MORE_CREDIT_AGENCIES if credit_agencies is None else credit_agencies
     fixes = CHECKED if checked is None else checked
@@ -447,8 +438,11 @@ def build(
         directory.PACK_MARKETING_TRADERS: marketing,
     }
     by_slug = {str(r.get("slug")): r for r in records}
-    companies = dict(base.companies)
-    packs = dict(base.packs)
+    companies = {s: r for s, r in base.companies.items() if s not in directory.REMOVED}
+    packs = {
+        pack: [s for s in members if s not in directory.REMOVED]
+        for pack, members in base.packs.items()
+    }
     for pack, pick in picks.items():
         for slug in pick.picked:
             companies[slug] = directory.keep_fields(by_slug[slug])
@@ -509,6 +503,8 @@ def main(argv: list[str]) -> int:
             print(f"  left out {slug}: {reason}")
         for slug in pick.stale:
             print(f"  MISFITS entry {slug} matches no candidate any more")
+    for slug, reason in directory.REMOVED.items():
+        print(f"removed for good: {slug}: {reason}")
     for line in checked_lines(new, CHECKED):
         print(line)
     if old is not None:
