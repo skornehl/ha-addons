@@ -119,6 +119,23 @@ configuration:
       ContactOut the app then checks itself whether ContactOut has a profile of the
       person, only for persons who write for themselves. Without it you check on the
       app's page. Mode send only.
+  ollama_url:
+    name: Ollama URL
+    description: >-
+      Optional. With the address of an Ollama server (for the Ollama app, e.g.
+      http://76e18fb5-ollama:11434) a local language model reads every company mail in
+      the background: a short summary, what the company asks for, what it offers and the
+      next step, on the request's page, in the overview and in the "needs you"
+      notification. Only a hint: the status stays with the app's rules and with you.
+      Empty = off.
+  ollama_model:
+    name: Ollama model
+    description: >-
+      The model that reads the mails, as Ollama names it (default qwen2.5:7b, about 5 GB
+      of RAM while it reads). Download it in Ollama first.
+  summary_language:
+    name: Summary language
+    description: Language of the summaries (de or en).
   log_level:
     name: Log level
     description: How much the app writes to its log.

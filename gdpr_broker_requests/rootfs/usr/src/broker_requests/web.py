@@ -20,7 +20,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from . import __version__, letters, profiles, replies, webforms
+from . import __version__, insights, letters, profiles, replies, webforms
 from .config import Config, Identity
 from .directory import CLOSED_PREFIX, Broker, Snapshot, name_key
 from .store import OPEN_STATUSES, STATUSES, Request
@@ -106,6 +106,7 @@ class App:
     wake: Callable[[], None] = lambda: None
     warnings: tuple[str, ...] = ()
     problems: Callable[[], Iterable[str]] = tuple  # warnings that come and go (to-do list)
+    insights: insights.Insights | None = None  # the language model reading company mails
     token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     flash: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -261,7 +262,7 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
     requests = [r for r in tracker.store.all() if person is None or r.person_id == person]
     parts.append(f"<h2>Requests ({len(requests)})</h2>")
     if requests:
-        parts.append(_request_table(requests, base, many))
+        parts.append(_request_table(requests, base, many, app.insights))
     else:
         parts.append("<p class=muted>No request sent yet.</p>")
 
@@ -585,7 +586,12 @@ def _due_list(tracker: Tracker, due: list[Planned], many: bool = False) -> str:
     return "".join(out)
 
 
-def _request_table(requests: list[Request], base: str, many: bool = False) -> str:
+def _request_table(
+    requests: list[Request],
+    base: str,
+    many: bool = False,
+    reader: insights.Insights | None = None,
+) -> str:
     rows = [
         "<table><tr>"
         + ("<th>Person</th>" if many else "")
@@ -601,10 +607,21 @@ def _request_table(requests: list[Request], base: str, many: bool = False) -> st
             f"<td>{_status_badge(r)}</td><td>{_e(_sent_cell(r))}</td>"
             f"<td>{_e(r.deadline_date.strftime('%d.%m.%Y'))}</td>"
             f'<td><a href="{_e(base)}/?ref={_e(urllib.parse.quote(r.reference))}">'
-            f"{_e(r.reference)}</a></td><td>{_e(r.status_note or '')}</td></tr>"
+            f"{_e(r.reference)}</a></td><td>{_e(r.status_note or '')}"
+            f"{_summary_line(reader, r)}</td></tr>"
         )
     rows.append("</table>")
     return "".join(rows)
+
+
+def _summary_line(reader: insights.Insights | None, request: Request) -> str:
+    """The model's summary of the company's latest mail, for an open request."""
+    if reader is None or not request.is_open:
+        return ""
+    reading = reader.latest_reading(request)
+    if reading is None:
+        return ""
+    return f"<br><span class=muted>Summary: {_e(reading.line())}</span>"
 
 
 def _sent_cell(request: Request) -> str:
@@ -816,6 +833,9 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         "<button>Save</button></form></div>"
     )
 
+    if app.insights is not None:
+        parts.append(_insight_card(app, base, request))
+
     removed = tracker.cfg.person(request.person_id) is None
     if removed:
         parts.append(
@@ -911,14 +931,77 @@ def render_request(app: App, base: str, reference: str) -> str | None:
             )
 
     parts.append("<h2>Messages</h2>")
+    read = app.insights.insights_of(request) if app.insights is not None else {}
     for mail in tracker.store.messages(request.id):
         who = "Sent" if mail.direction == "out" else f"From {mail.sender or '?'}"
+        reading = insights.reading_of(read.get(mail.id))
+        line = f"<br><span class=muted>{_e(reading.line())}</span>" if reading else ""
         parts.append(
             f"<div class=card><details><summary><b>{_e(who)}</b> · {_e(_local(mail.at))} · "
             f"{_e(mail.subject or '')} <span class=muted>{_e(mail.classification or '')}"
-            f"</span></summary><pre>{_e(mail.body or '')}</pre></details></div>"
+            f"</span>{line}</summary><pre>{_e(mail.body or '')}</pre></details></div>"
         )
     return _page(f"{request.broker_name} · GDPR request", "".join(parts))
+
+
+def _insight_card(app: App, base: str, request: Request) -> str:
+    """What the language model read in the company's latest mail: only a hint."""
+    reader = app.insights
+    found = reader.latest(request) if reader is not None else None
+    if reader is None or found is None:
+        return ""
+    mail, insight = found
+    model = _e(reader.model.model)
+    again = _action_form(
+        app, base, "insight_again", "Read again", ref=request.reference, message=str(mail.id)
+    )
+    head = "<h2>Summary of the latest mail</h2><div class=card>"
+    if insight is None or insight.state == "queued":
+        if reader.busy_with() == mail.id:
+            wait = f"{model} is reading it now (up to a few minutes)."
+        else:
+            ahead = reader.queue_ahead(mail.id)
+            wait = f"{model} reads it soon" + (f" ({ahead} mails before it)." if ahead else ".")
+        problem = "".join(f"<p class=muted>{_e(p)}</p>" for p in reader.problems())
+        tried = (
+            f"<p class=muted>Last try: {_e(insight.error)}</p>"
+            if insight is not None and insight.error
+            else ""
+        )
+        return f"{head}<p class=muted>{_e(wait)}</p>{tried}{problem}</div>"
+    if insight.state == "skipped":
+        return ""
+    if insight.state == "failed":
+        return (
+            f"{head}<p class=muted>{model} could not read it: {_e(insight.error or '?')}.</p>"
+            f"{again}</div>"
+        )
+    reading = insights.reading_of(insight)
+    if reading is None:
+        return ""
+    rows = [f"<p><b>{_e(reading.summary)}</b></p>"]
+    if reading.asks:
+        items = "".join(
+            f"<li>{_e(a.label)}: <span class=muted>„{_e(a.quote)}“</span></li>"
+            for a in reading.asks
+        )
+        rows.append(f"<p>Asks for:</p><ul>{items}</ul>")
+    else:
+        rows.append("<p>Asks for nothing.</p>")
+    if reading.offer:
+        rows.append(f"<p>Offers: {_e(reading.offer)}</p>")
+    if reading.next_step:
+        rows.append(f"<p>Next step: {_e(reading.next_step)}</p>")
+    note = insights.hint(request, reading)
+    if note:
+        rows.append(f'<p class="banner" style="padding-left:8px">{_e(note)}</p>')
+    rows.append(
+        f"<p class=muted>Category: {_e(reading.category_label)} · read by {model} on "
+        f"{_e(_local(insight.at))} from {_e(_local(mail.at))}'s mail. A hint only: the status "
+        "is set by the app's rules and by you; asks are only listed with the mail's own "
+        f"words.</p>{again}"
+    )
+    return head + "".join(rows) + "</div>"
 
 
 def _details_card(app: App, base: str, request: Request) -> str:
@@ -959,13 +1042,15 @@ def _details_card(app: App, base: str, request: Request) -> str:
             )
             return "".join(parts)
     values = tracker.detail_values(request)
+    asked = _asked_details(app, request)
     boxes = []
     for key, name in DETAIL_NAMES.items():
         label = name[:1].upper() + name[1:]
         if values.get(key):
+            tick = " checked" if key in asked else ""
             boxes.append(
-                f'<label><input type=checkbox name="give_{_e(key)}" value=1> {_e(label)}: '
-                f"<span class=muted>{_e(values[key])}</span></label><br>"
+                f'<label><input type=checkbox name="give_{_e(key)}" value=1{tick}> '
+                f"{_e(label)}: <span class=muted>{_e(values[key])}</span></label><br>"
             )
         else:
             boxes.append(
@@ -982,12 +1067,28 @@ def _details_card(app: App, base: str, request: Request) -> str:
         "person go out, as a reply to its latest mail, and you see the whole mail first. "
         'If it asked within the deadline and the request is "Needs ID/action", the '
         "deadline rests from its question until you send (Art. 12(6) GDPR).</p>"
+        + (
+            "<p class=muted>Ticked: what the summary found asked for in its latest mail. "
+            "Check it against the mail.</p>"
+            if asked
+            else ""
+        )
         + "".join(boxes)
         + f"<textarea name=details_text rows=3 cols=60 maxlength={letters.DETAILS_TEXT_MAX}"
         ' placeholder="Your own words (optional), e.g. the address it wrote to"></textarea>'
         "<br><button>Show the mail</button></form></div>"
     )
     return "".join(parts)
+
+
+def _asked_details(app: App, request: Request) -> set[str]:
+    """The details the model found asked for in the company's latest mail (the one an
+    answer replies to); the boxes start ticked with them, nothing is sent."""
+    if app.insights is None:
+        return set()
+    mail = app.tracker.company_mail(request)
+    reading = app.insights.reading(mail.id) if mail is not None else None
+    return set(reading.details) if reading is not None else set()
 
 
 def _local(stamp: str) -> str:
@@ -1039,6 +1140,16 @@ def handle_action(app: App, form: dict[str, str]) -> str:
     if action == "details_discard":
         app.drop_details_draft(reference)
         app.add_flash("Discarded; nothing was sent.")
+        return reference
+    if action == "insight_again":
+        if app.insights is None:
+            raise ValueError("no language model set (ollama_url)")
+        asked_for = tracker.store.by_reference(reference)
+        message = tracker.store.message(int(form.get("message", "0") or 0))
+        if asked_for is None or message is None or message.request_id != asked_for.id:
+            raise ValueError("no such mail of this request")
+        app.insights.again(message.id)
+        app.add_flash("The mail is read again; reload in a few minutes.")
         return reference
     if action == "resend":
         new = tracker.resend(reference)

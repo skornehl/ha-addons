@@ -52,6 +52,10 @@ _PHONE_RE = re.compile(r"^\+?[0-9(][0-9 ()/.-]{4,28}[0-9]$")
 _HOST_RE = re.compile(r"^[A-Za-z0-9.\-:]+$")
 _NOTIFY_RE = re.compile(r"^notify\.[a-z0-9_]+$")
 _TODO_RE = re.compile(r"^todo\.[a-z0-9_]+$")
+_HTTP_URL_RE = re.compile(r"^https?://[^\s/?#]+(?::\d+)?(?:/[^\s?#]*)?$")
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$")
+DEFAULT_OLLAMA_MODEL = "qwen2.5:7b"
+SUMMARY_LANGUAGES = ("de", "en")
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 PERSON_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,23}$")
 
@@ -147,6 +151,10 @@ class Config:
     # Your own Brave Search API key: the app checks itself whether a company such as
     # ContactOut has a profile of a person who writes for themselves (see profiles).
     brave_search_api_key: str = field(default="", repr=False)
+    # A local language model (Ollama) reads the companies' mails: "" = off.
+    ollama_url: str = ""
+    ollama_model: str = DEFAULT_OLLAMA_MODEL
+    summary_language: str = "de"
     log_level: str = "info"
     warnings: tuple[str, ...] = ()
 
@@ -297,6 +305,16 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     todo_entity = str(options.get("todo_entity") or "").strip() or None
     if todo_entity is not None and not _TODO_RE.match(todo_entity):
         problems.append("todo_entity must look like todo.gdpr_requests")
+    ollama_url = _text(options, "ollama_url").rstrip("/")
+    if ollama_url and not _HTTP_URL_RE.match(ollama_url):
+        problems.append("ollama_url must look like http://76e18fb5-ollama:11434")
+    ollama_model = _text(options, "ollama_model") or DEFAULT_OLLAMA_MODEL
+    if not _MODEL_RE.match(ollama_model):
+        problems.append("ollama_model must be a model name such as qwen2.5:7b")
+    summary_language = (_text(options, "summary_language") or "de").lower()
+    if summary_language not in SUMMARY_LANGUAGES:
+        problems.append(f"summary_language must be one of {', '.join(SUMMARY_LANGUAGES)}")
+        summary_language = "de"
     log_level = str(options.get("log_level") or "info").lower()
     if log_level not in LOG_LEVELS:
         problems.append(f"log_level must be one of {', '.join(LOG_LEVELS)}")
@@ -320,6 +338,9 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         submit_web_forms=submit_forms,
         open_confirmation_links=open_links,
         brave_search_api_key=brave_key,
+        ollama_url=ollama_url,
+        ollama_model=ollama_model,
+        summary_language=summary_language,
         log_level=log_level,
         warnings=tuple(warnings),
     )

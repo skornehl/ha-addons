@@ -459,6 +459,45 @@ request's note says how many. Answered the same day, it stays. In detail:
 Not offered in `dry_run`, for a paused company, while a mail is on its way or
 before ContactOut's profile check.
 
+### Summaries by a local language model
+
+Optional: with `ollama_url` set to an [Ollama](https://ollama.com) server (the
+Ollama app, e.g. `http://76e18fb5-ollama:11434`), a language model on your own
+hardware reads every company mail and writes:
+
+- a one-sentence summary,
+- what the company asks for (birth date, address, ID document, a letter by
+  post, a web form, a confirmation link ...), each with the words of the mail
+  that say so,
+- what it offers (e.g. a blocking list against advertising),
+- the next step, and a category (data deleted, no data stored, asks for
+  something, acknowledgement ...).
+
+It is shown on the request's page under **Summary of the latest mail**, as a
+line under each mail and in the overview's note column, and the "needs you"
+notification waits for it (at most 15 minutes) so it says what the company
+wants. Details it found asked for start ticked under **Send details**; nothing
+is sent before you look at the mail and press the button.
+
+The summary is only a hint. The status of a request stays with the app's rules
+and with you: the model never sets it. Where it reads a mail differently (the
+request is done, but the model sees a question), the page says so. An ask is
+only listed if its quote is really in the mail, so an invented "please send
+your e-mail address" never shows.
+
+Only the company's own text goes to the model, without the quoted request (it
+has the birth date and the address) and with names, addresses and e-mail
+addresses replaced as in the log. On a CPU a mail takes half a minute to two
+minutes, so the model reads in the background, one mail at a time, newest
+first; at the start it reads the mails of the open requests once. A mail it
+cannot read is tried three times (10 and 30 minutes later); **Read again** on
+the page reads it once more. If Ollama cannot be reached or lacks the model,
+the overview says so and notifications go out without a summary.
+
+`ollama_model` is the model (default `qwen2.5:7b`, about 5 GB of RAM while it
+reads; download it in Ollama first), `summary_language` the language of the
+summaries (`de` or `en`).
+
 ### Deadlines
 
 Companies have one month to answer (Art. 12(3)). On the deadline day the app
@@ -796,6 +835,9 @@ changes it.
 | `submit_web_forms` | off | Send a company's [web form](#web-forms) without a human check itself (Growbots' objection form), once, in `send` mode only |
 | `open_confirmation_links` | off | After a form the app sent itself, open the confirmation link of the company's mail once: only on the company's own domain, within 14 days; needs `submit_web_forms` |
 | `brave_search_api_key` | | Optional key of the Brave Search API: the app checks itself whether ContactOut has a profile of a person who writes for themselves, in `send` mode only; see [ContactOut profile check](#contactout-profile-check) |
+| `ollama_url` | | Optional Ollama server, e.g. `http://76e18fb5-ollama:11434`: a local language model summarizes the companies' mails; see [Summaries](#summaries-by-a-local-language-model) |
+| `ollama_model` | `qwen2.5:7b` | The model that reads the mails |
+| `summary_language` | `de` | Language of the summaries, `de` or `en` |
 | `log_level` | `info` | Log detail |
 
 ## Data source

@@ -121,6 +121,23 @@ configuration:
       ContactOut prüft die App dann selbst, ob ContactOut ein Profil der Person hat, nur
       für Personen, die für sich selbst schreiben. Ohne Key prüfst du auf der Seite der
       App. Nur im Modus send.
+  ollama_url:
+    name: Ollama-URL
+    description: >-
+      Optional. Mit der Adresse eines Ollama-Servers (für die Ollama-App z. B.
+      http://76e18fb5-ollama:11434) liest ein lokales Sprachmodell jede Antwort einer Firma
+      im Hintergrund: kurze Zusammenfassung, was die Firma verlangt, was sie anbietet und
+      der nächste Schritt, auf der Seite der Anfrage, in der Übersicht und in der
+      Benachrichtigung „needs you“. Nur ein Hinweis: den Status setzen weiter die Regeln
+      der App und du. Leer = aus.
+  ollama_model:
+    name: Ollama-Modell
+    description: >-
+      Das Modell, das die Mails liest, wie Ollama es nennt (Standard qwen2.5:7b, beim
+      Lesen etwa 5 GB RAM). Vorher in Ollama herunterladen.
+  summary_language:
+    name: Sprache der Zusammenfassung
+    description: Sprache der Zusammenfassungen (de oder en).
   log_level:
     name: Log-Level
     description: Wie viel die App ins Log schreibt.
