@@ -33,7 +33,7 @@ from typing import Any, Protocol
 
 import websocket
 
-from . import replies
+from . import replies, webforms
 from .config import PERSON_ID_RE
 from .directory import name_key
 from .ha import SUPERVISOR_URL, Caller, SupervisorApi
@@ -64,14 +64,20 @@ STEP_POST = "post"  # the company asked for a letter, or the mail bounced
 STEP_ADMONITION = "admonition"  # the deadline passed
 STEP_COMPLAINT = "complaint"  # the admonition's deadline passed too
 STEP_LETTER = "letter"  # a request due by post (letters only, or posted last time)
+STEP_FORM = "form"  # the company asked for its web form
 STEP_TEXTS = {
     STEP_REPLY: "reply needed",
     STEP_POST: "send the request by post",
     STEP_ADMONITION: "send the admonition",
     STEP_COMPLAINT: "consider a complaint",
     STEP_LETTER: "send the request by post",
+    STEP_FORM: "fill in the web form",
 }
 PAGE_HINT = "Details and drafts on the GDPR requests page in Home Assistant."
+FORM_HINT = (
+    "The company's form: {url}\nThe values to copy are on the GDPR requests page in Home "
+    "Assistant; mark the request as submitted there."
+)
 LETTER_HINT = (
     "Print the letter on the GDPR requests page in Home Assistant and mark it as posted there."
 )
@@ -244,13 +250,20 @@ def request_steps(requests: Iterable[Request], today: date) -> list[Step]:
                 summary=summary(
                     request.person_id, request.broker_name, f"{STEP_TEXTS[step]} ({request.kind})"
                 ),
-                description=f"Reference {request.reference}. {PAGE_HINT}",
+                description=f"Reference {request.reference}. {_hint(request, step)}",
             )
         )
     return steps
 
 
+def _hint(request: Request, step: str) -> str:
+    form = webforms.asks_for_form(request) if step == STEP_FORM else None
+    return FORM_HINT.format(url=form.url) if form is not None else PAGE_HINT
+
+
 def request_step(request: Request, today: date) -> str | None:
+    if webforms.asks_for_form(request) is not None:
+        return STEP_FORM
     if request.status == "action_needed":
         by_post = request.status_note in (replies.POST_NOTE, replies.BOUNCE_NOTE) or (
             request.post_asked and not request.posted_on

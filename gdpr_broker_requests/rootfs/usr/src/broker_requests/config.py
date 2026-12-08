@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .directory import (
     DEFAULT_PACKS,
@@ -85,6 +86,8 @@ class Identity:
     reply_to: str | None = None
     packs: tuple[str, ...] = DEFAULT_PACKS
     other_emails: tuple[str, ...] = ()
+    # Profile pages of the person at companies whose web form asks for one (ContactOut).
+    profile_urls: tuple[str, ...] = ()
 
     @property
     def represented(self) -> bool:
@@ -383,6 +386,7 @@ def _person(
             problems.append(f"{label}: other_emails has an entry that is not an e-mail address")
         elif value.lower() not in (o.lower() for o in others):
             others.append(value)
+    profiles = _profile_urls(item.get("profile_urls"), label, problems)
     birth_raw = _text(item, "birth_date")
     birth: date | None = None
     if birth_raw:
@@ -416,6 +420,7 @@ def _person(
         reply_to=reply_to,
         packs=tuple(packs),
         other_emails=tuple(others),
+        profile_urls=profiles,
     )
     missing = [n for n, v in (("full_name", name), ("address", address)) if not v]
     if not missing:
@@ -525,6 +530,28 @@ def _custom_brokers(items: list[Any], problems: list[str]) -> tuple[Broker, ...]
                 postal_address=str(item.get("address") or "").strip() or None,
             )
         )
+    return tuple(out)
+
+
+def _profile_urls(raw: Any, label: str, problems: list[str]) -> tuple[str, ...]:
+    """``profile_urls``: https links to the person's profile pages. Problems never quote one."""
+    if isinstance(raw, str):  # also "https://a.example/x https://b.example/y"
+        raw = raw.split()
+    if not raw:
+        return ()
+    if not isinstance(raw, Iterable):
+        problems.append(f"{label}: profile_urls must be a list")
+        return ()
+    out: list[str] = []
+    for item in raw:
+        value = str(item).strip()
+        if not value:
+            continue
+        parts = urlsplit(value)
+        if parts.scheme != "https" or not parts.hostname or any(c.isspace() for c in value):
+            problems.append(f"{label}: profile_urls has an entry that is not an https link")
+        elif value not in out:
+            out.append(value)
     return tuple(out)
 
 

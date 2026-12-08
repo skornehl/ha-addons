@@ -17,11 +17,11 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 
-from . import letters, pdf, replies
+from . import letters, pdf, replies, webforms
 from .config import Config, Identity
 from .directory import REMOVED, REMOVED_NOTE, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
@@ -76,6 +76,8 @@ INTERRUPTED_NOTE = (
     "again; if the company never answers, the admonition follows as usual."
 )
 POSTED_NOTE = "Sent by post on {day}."
+FORM_SENT_NOTE = "Submitted via the web form on {day}."
+MAX_CONFIRMATION = 20000  # characters of a pasted confirmation kept with the request
 POSTED_BY_REPLY_NOTE = (
     "The company answered the printed letter before it was marked as posted; taken as "
     "posted on {day}, the day it was printed."
@@ -1088,6 +1090,84 @@ class Tracker:
         self._reporter.changed()
         return request
 
+    def request_text(self, request: Request) -> str:
+        """The text the request went out with (for a web form's description)."""
+        sent = next((m for m in self.store.messages(request.id) if m.direction == "out"), None)
+        if sent is not None and sent.body:
+            return sent.body
+        return self.request_letter(request).body
+
+    def mark_form_submitted(self, reference: str, day: date, confirmation: str = "") -> Request:
+        """Record that you sent the request through the company's web form on ``day``.
+
+        Kept as a message of the request (with what the form confirmed, if you paste
+        it), and the company has a new month from ``day``, like a letter by post.
+        """
+        with self.lock:
+            request = self.store.by_reference(reference)
+            if request is None:
+                raise KeyError(reference)
+            form = webforms.form_for(request.broker_slug, request.kind)
+            if form is None:
+                raise ValueError(f"{request.broker_name} has no web form for this request")
+            if not request.is_open:
+                raise ValueError("only open requests can be submitted")
+            if request.status == "overdue" and request.admonition_sent_at:
+                raise ValueError(
+                    "the admonition is running; submitting the request again would undo it"
+                )
+            if self.request_paused(request):
+                raise ValueError(f"{request.broker_name} is paused: resume it on the page first")
+            today = self._today()
+            if day > today:
+                raise ValueError("the day the form was sent cannot be in the future")
+            if day < max(request.sent_date, today - timedelta(days=POST_DAYS_BACK)):
+                raise ValueError(
+                    "the day the form was sent cannot be before the request or more than "
+                    f"{POST_DAYS_BACK} days ago"
+                )
+            confirmation = confirmation.strip()[:MAX_CONFIRMATION]
+            body = f"Submitted by hand via {form.url} on {day:%d.%m.%Y}."
+            if confirmation:
+                body += f"\n\nWhat the form confirmed:\n{confirmation}"
+            now = self._clock()
+            with self.store.transaction():
+                self.store.update(
+                    request.id,
+                    now,
+                    status="sent",
+                    status_note=FORM_SENT_NOTE.format(day=f"{day:%d.%m.%Y}"),
+                    deadline=add_months(day, 1).isoformat(),
+                    reminded_at=None,
+                    overdue_at=None,
+                    admonition_text=None,
+                    admonition_sent_at=None,
+                    admonition_deadline=None,
+                    admonition_reminded_at=None,
+                    admonition_posted_on=None,
+                )
+                self.store.add_message(
+                    request.id,
+                    direction="out",
+                    at=now,
+                    subject=f"Web form {form.url}",
+                    sender=None,
+                    message_id=None,
+                    body=body,
+                    classification=f"{request.kind}, web form",
+                )
+            request = self._reload(request)
+        _LOGGER.info(
+            "Submitted the %s request to %s via the web form (%s), deadline %s",
+            request.kind,
+            request.broker_name,
+            reference,
+            request.deadline,
+        )
+        self._reporter.event("sent", {**self._event_data(request), "web_form": True})
+        self._reporter.changed()
+        return request
+
     def mark_admonition_posted(self, reference: str, day: date) -> Request:
         """Record the admonition of an overdue request as posted on ``day``."""
         with self.lock:
@@ -1426,6 +1506,11 @@ class Tracker:
     def _apply_reply(self, request: Request, mail: IncomingMail, *, guessed: bool = False) -> None:
         now = self._clock()
         verdict = replies.classify(mail, request.kind)
+        if verdict.note == replies.FORM_NOTE:
+            # A company with a known web form: the page shows its link and values.
+            form_note = webforms.form_note(request.broker_slug, request.kind)
+            if form_note is not None:
+                verdict = replace(verdict, note=form_note)
         note = verdict.note
         if guessed and verdict.status == replies.DONE:
             verdict = replies.Verdict(replies.REPLY, GUESSED_NOTE)

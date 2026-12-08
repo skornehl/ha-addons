@@ -35,6 +35,8 @@ ACK_NOTE = "Acknowledgement or auto-reply."
 NOTICE_NOTE = "Delivery notice (delayed or read), no answer yet."
 POST_ASK = "a letter by post"
 POST_NOTE = f"The broker asks for {POST_ASK}."
+FORM_ASK = "a form"
+FORM_NOTE = f"The broker asks for {FORM_ASK}."
 # To an erasure only these mean the data is gone. The letter may let the broker
 # keep a blocklist entry, and an answer to the objection deletes nothing either.
 ERASED = ("deleted", "no data stored")
@@ -64,7 +66,7 @@ _ASKS: dict[str, list[str]] = {
         r"(?:verified|confirmed)\s+your\s+identity",
         r"proof\s+of\s+(?:identity|address)",
     ],
-    "a form": [r"formular", r"\b(?:web|online|request)\s?form\b"],
+    FORM_ASK: [r"formular", r"\b(?:web|online|request)\s?form\b"],
     "more data": [
         r"(?:weitere|zusätzliche|ergänzende)n?\s+(?:angaben|informationen|daten)",
         r"benötigen\s+wir\s+(?:noch|zusätzlich|ihr|ihre|ihren|eine|einen|die|den)\b",
@@ -153,7 +155,7 @@ _ASK_EXCEPTIONS = {
         r"|\bwe\s+(?:have\s+)?(?:received|verified|deleted|destroyed)\b"
     ),
     # "nutzen Sie gerne unser Kontaktformular" is an offer
-    "a form": (
+    FORM_ASK: (
         r"kontakt\w*\s+(?:\S+\s+)?(?:gerne|gern|jederzeit|auch)\b"
         r"|\b(?:gerne|gern|jederzeit|auch)\b.*\bkontakt|\bfeel\s+free\b"
     ),

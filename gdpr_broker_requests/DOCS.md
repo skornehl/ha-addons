@@ -455,6 +455,42 @@ the company two weeks. Replies by e-mail are matched by the reference. Answers
 that come by post you enter yourself: set the status on the request's page.
 In `dry_run` mode the letters can be printed but not marked as posted.
 
+### Web forms
+
+Some companies answer a mail with "please use our web form". For these the
+app knows the form; it was checked by hand (read only, nothing was sent) on
+2026-12-08:
+
+| Company | Form | Takes | What it needs |
+| --- | --- | --- | --- |
+| ContactOut | [contactout.com/optout](https://contactout.com/optout) | erasure | e-mail, then a link by mail; name and profile URL; human checks |
+| Dealfront | [privacycockpit.leadfeeder.com](https://privacycockpit.leadfeeder.com/?locale=de-DE) | erasure | e-mail, then a link by mail; you delete each record; hidden check |
+| Growbots | [Google form](https://forms.gle/S7vW6zXPwgtnZ9ZF9) | objection | e-mail; then the confirmation link in Growbots' mail |
+| infoscore | [selbstauskunft.experian.de](https://selbstauskunft.experian.de/) | access | name, birth date, addresses; image code; no ID document |
+| RocketReach | [VeraSafe form](https://verasafe.com/public-resources/contact-data-protection-representative/) | all three | name, e-mail, the request text; browser check |
+| ZoomInfo | [privacy request](https://www.zoominfo.com/trust-center/privacy-request) | all three | e-mail, country, the right; human check |
+
+Every one of them has a human check (CAPTCHA, Turnstile), a link sent by mail
+or both, so the app never fills them in or sends them. When such a company
+asks for its form, the request needs action with the note "The company asks
+for its web form", and the request's page shows a **Web form** box: what to
+do, the link, and each field with the value from the options and a **Copy**
+button (the request text for a description field). A profile URL comes from
+the person's `profile_urls`; find your ContactOut profile with a web search
+for your name and contactout.com. A to-do item "fill in the web form" has the
+link but no personal data.
+
+Sent it? Paste what the form showed (a confirmation, a request number) into
+the box and press **Submitted via the web form** with the day you sent it.
+The app keeps that as a message of the request, as proof, and the company has
+a month from that day again, like after a letter by post.
+
+A form takes only the kinds listed. ContactOut's and Dealfront's forms only
+delete, Growbots' only takes the objection: for the other kinds the mailed
+request stands, as the company's own privacy notice names the e-mail address
+for them, and the page says so. infoscore's auto-reply says it handles the
+mailed request too, so its form is only needed if it does not.
+
 ### Re-send cycle
 
 Address traders buy data again. A request that is done goes out again after
@@ -506,6 +542,7 @@ and the app ticks it off once the step is resolved:
 | `… – send the request by post (<kind>)` | The company takes letters only, asked for a letter, got the last request by post, or the mail bounced | You mark the letter as posted |
 | `… – send the admonition (<kind>)` | The deadline passed | The admonition went out or is marked as posted |
 | `… – consider a complaint (<kind>)` | The two weeks of the admonition passed too | The request is done or you set another status |
+| `… – fill in the web form (<kind>)` | The company asked for its [web form](#web-forms) | You mark the request as submitted via the web form, or set another status |
 
 `<id>` is the person's id; items never carry a name, an address or a birth
 date. The description has the reference; the drafts and letters are on the
@@ -568,6 +605,7 @@ warning.
 | `persons` → `previous_addresses` | | Older addresses, one per entry |
 | `persons` → `other_emails` | | More e-mail addresses of the person (work, old ones), one per entry. They go to companies whose record asks for an e-mail, to the address and marketing traders the person wants and to custom brokers, not to credit agencies |
 | `persons` → `birth_date` | | `1970-01-31` or `31.01.1970` |
+| `persons` → `profile_urls` | | Links to the person's profile at companies whose [web form](#web-forms) asks for one (ContactOut, LinkedIn), one per entry; only shown on the app's page |
 | `persons` → `reply_to` | the mailbox | Own reply address (not read by the app) |
 | `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
