@@ -278,8 +278,9 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
 def _profile_section(
     app: App, base: str, person: str | None, many: bool, stay: dict[str, str]
 ) -> str:
-    """Per company of profiles.CHECKS: whether it has a profile of each person, the
-    search link, and the buttons to record what you found."""
+    """Per company of profiles.CHECKS: whether it has a profile of each person, a
+    search link (not for a represented person), and the buttons to record what you
+    found."""
     tracker = app.tracker
     parts = []
     waiting_all = tracker.profile_waiting()
@@ -345,12 +346,22 @@ def _profile_row(
             f"No profile found ({by.get(result.by, result.by)}, {result.checked:%d.%m.%Y}): "
             "nothing is sent, open requests are closed."
         )
-    link = profiles.search_link(check, someone.name)
-    cells = [
-        f"<p>{_e(state)}</p>",
-        f'<p><a href="{_e(link)}" target=_blank rel="noopener noreferrer">Search the web</a>'
-        f" <span class=muted>({_e(check.site)})</span></p>",
-    ]
+    if someone.represented and result is not None and result.by == "options":
+        search = ""
+    elif someone.represented:
+        # no search link with the name of a represented person (a child): checking
+        # stays entirely yours
+        search = (
+            "<p class=muted>No search link for a represented person: check it yourself, "
+            "then record what you found.</p>"
+        )
+    else:
+        link = profiles.search_link(check, someone.name)
+        search = (
+            f'<p><a href="{_e(link)}" target=_blank rel="noopener noreferrer">Search the web'
+            f"</a> <span class=muted>({_e(check.site)})</span></p>"
+        )
+    cells = [f"<p>{_e(state)}</p>", search]
     if result is not None and result.by == "options":
         cells.append(
             "<p class=muted>From <code>profile_urls</code> in the options; change it there.</p>"
