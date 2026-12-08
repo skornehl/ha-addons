@@ -22,7 +22,8 @@ configuration:
       previous_addresses, birth_date (1970-01-31 or 31.01.1970, optional). other_emails:
       more e-mail addresses of the person (work, old ones) that traders can search by.
       profile_urls: links to the person's profile at companies whose web form asks for
-      one (ContactOut, LinkedIn), shown with the form on the app's page.
+      one (ContactOut, LinkedIn), shown with the form on the app's page. phone:
+      optional, only sent when you choose it under "Send details" on a request's page.
       reply_to:
       optional own address for replies (not read by the app). representation: self,
       guardian (a parent for a minor) or attorney (with a power of attorney).

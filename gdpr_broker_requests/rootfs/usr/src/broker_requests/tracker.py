@@ -21,13 +21,14 @@ from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from email.utils import parseaddr
 from typing import Any, Protocol
 
 from . import letters, pdf, profiles, replies, webforms
 from .config import Config, Identity
 from .directory import ACCESS_ONLY, CLOSED_PREFIX, REMOVED, REMOVED_NOTE, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
-from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
+from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Message, Request, Store
 from .webclient import Http, UrllibHttp
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,6 +49,24 @@ META_PAUSED = "paused_brokers"
 META_POST_REFERENCES = "post_references"
 # Confirmation links waiting to be opened once: {"<reference>": "<url>"}.
 META_CONFIRM_LINKS = "confirmation_links"
+DETAILS_CLASSIFICATION = "details"  # an answer with details the company asked for
+
+
+# Delivery reports: no answer of the company
+class DetailsNotSent(ValueError):
+    """The mail server refused the details: nothing went out, nothing changed."""
+
+
+_DAEMON = re.compile(r"(?i)^(mailer-daemon|postmaster)$")
+# Nobody reads mail to these
+_NOT_A_PERSON = re.compile(r"(?i)^(mailer-daemon|postmaster)$|no[-_.]?reply|do[-_.]?not[-_.]?reply")
+DETAIL_NAMES = {  # for notes and the log; the mail uses letters.DETAIL_LABELS
+    "birth_date": "birth date",
+    "address": "address",
+    "previous_addresses": "previous addresses",
+    "other_emails": "other e-mail addresses",
+    "phone": "phone number",
+}
 META_PROFILES = "profile_checks"  # "<person>/<slug>" -> found, checked, by (profiles)
 SEARCH_RETRY = timedelta(days=1)  # a profile search that got no answer is tried again
 PROFILE_FIRST = "first check whether {company} has a profile (see the overview)"
@@ -112,6 +131,10 @@ class Reporter(Protocol):
 
     def notify(self, key: str, title: str, message: str) -> None: ...
 
+    def dismiss(self, key: str) -> None:
+        """Take back the notification ``key`` (Home Assistant's, not a push message)."""
+        ...
+
     def changed(self) -> None: ...
 
 
@@ -120,6 +143,9 @@ class NullReporter:
         pass
 
     def notify(self, key: str, title: str, message: str) -> None:
+        pass
+
+    def dismiss(self, key: str) -> None:
         pass
 
     def changed(self) -> None:
@@ -903,6 +929,273 @@ class Tracker:
         self._reporter.event("admonition_sent", self._event_data(request))
         self._reporter.changed()
         return self._reload(request)
+
+    # details a company asked for (Art. 12(6) GDPR) ------------------------------------
+
+    def company_mail(self, request: Request) -> Message | None:
+        """The company's latest mail to the request (the one received last, whatever its
+        Date header says; delivery reports do not count): the one an answer replies to."""
+        mails = [
+            m
+            for m in self.store.messages(request.id)
+            if m.direction == "in" and not _DAEMON.search(self._local_part(m.sender))
+        ]
+        return max(mails, key=lambda m: m.id) if mails else None
+
+    @staticmethod
+    def _local_part(sender: str | None) -> str:
+        return parseaddr(sender or "")[1].strip().partition("@")[0]
+
+    def details_blocker(self, request: Request) -> str | None:
+        """Why no details can be sent for the request now, or None."""
+        if request.status not in OPEN_STATUSES:
+            return "the request is closed"
+        if self.company_mail(request) is None:
+            return f"{request.broker_name} has not answered yet"
+        if request.status_note == replies.BOUNCE_NOTE:
+            return "the last mail bounced: nobody would read the answer"
+        if self.cfg.dry_run or self._sender is None or self.cfg.smtp is None:
+            return "dry run: nothing is sent"
+        if request.pending:
+            return "the request is still on its way to the mail server"
+        if self.cfg.person(request.person_id) is None:
+            return f"person {request.person_id} is no longer in the options"
+        if self.request_paused(request):
+            return f"{request.broker_name} is paused: resume it on the page first"
+        return self.profile_first(request)
+
+    def detail_values(self, request: Request) -> dict[str, str]:
+        """The request's person's value of each detail ("" where the options lack it).
+        Never another person's: a child's request only gets the child's details."""
+        person = self.cfg.person(request.person_id)
+        if person is None:
+            return dict.fromkeys(letters.DETAIL_LABELS, "")
+        return letters.detail_values(person)
+
+    def details_letter(self, reference: str, details: Iterable[str], text: str) -> letters.Letter:
+        """The answer with the chosen details, as it would go out now (nothing is sent)."""
+        request = self.store.by_reference(reference)
+        if request is None:
+            raise KeyError(reference)
+        blocker = self.details_blocker(request)
+        if blocker is not None:
+            raise ValueError(blocker)
+        person = self.cfg.person(request.person_id)
+        mail = self.company_mail(request)
+        if person is None or mail is None:  # details_blocker checked both
+            raise ValueError("nothing to answer")
+        chosen = set(details)
+        unknown = chosen - set(letters.DETAIL_LABELS)
+        if unknown:
+            raise ValueError(f"unknown details: {', '.join(sorted(unknown))}")
+        values = letters.detail_values(person)
+        empty = [DETAIL_NAMES[d] for d in letters.DETAIL_LABELS if d in chosen and not values[d]]
+        if empty:
+            raise ValueError(f"not in the options of {person.key}: {', '.join(empty)}")
+        text = text.strip()
+        if len(text) > letters.DETAILS_TEXT_MAX:
+            raise ValueError(f"the text is longer than {letters.DETAILS_TEXT_MAX} characters")
+        if not chosen and not text:
+            raise ValueError("choose a detail or write a text")
+        return letters.details_letter(
+            person,
+            to=self._answer_address(request, mail),
+            subject=letters.reply_subject(mail.subject, request.reference),
+            reference=request.reference,
+            details=chosen,
+            text=text,
+            today=self._today(),
+        )
+
+    def details_digest(self, reference: str, letter: letters.Letter) -> str:
+        """The check that the answer you looked at goes out unchanged, to the same
+        company mail (a newer one would be answered instead)."""
+        request = self.store.by_reference(reference)
+        mail = self.company_mail(request) if request is not None else None
+        return letters.digest(letter, str(mail.id) if mail is not None else "")
+
+    def _answer_address(self, request: Request, mail: Message) -> str:
+        """Who sent the company's latest mail; the request's address if that was a
+        no-reply address, one of ours or none."""
+        sender = parseaddr(mail.sender or "")[1].strip()
+        ours = {a.lower() for a in self._own_addresses()}
+        if (
+            "@" in sender
+            and sender.lower() not in ours
+            and not _NOT_A_PERSON.search(sender.partition("@")[0])
+        ):
+            return sender
+        if not request.recipient:
+            raise ValueError(f"{request.broker_name} has no e-mail address to answer to")
+        return request.recipient
+
+    def _own_addresses(self) -> list[str]:
+        out = [self.cfg.smtp.from_address] if self.cfg.smtp is not None else []
+        for person in self.cfg.persons:
+            out += [person.email, *person.other_emails]
+            if person.reply_to:
+                out.append(person.reply_to)
+        return out
+
+    def _day_of(self, stamp: str) -> date:
+        """The local day of a stored time, counted back from today (UTC if it has no
+        zone; today if it cannot be read)."""
+        now = self._clock()
+        try:
+            moment = datetime.fromisoformat(stamp)
+        except ValueError:
+            return self._today()
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        return self._today() - (now.astimezone().date() - moment.astimezone().date())
+
+    def details_rest(self, request: Request, mail: Message, today: date) -> int:
+        """The days the deadline rests for an answer sent today (Art. 12(6) GDPR; EDPB
+        Guidelines 01/2022 para. 159): from the company's question to the answer.
+
+        None unless the request waits for you ("Needs ID/action"): a second answer to
+        the same question, or one nobody asked for, does not move it. None if the
+        company asked only after the deadline: it did not ask "without undue delay".
+        The question's day comes from its Date header, so it counts no earlier than the
+        request or the last mail you sent, and no later than today.
+        """
+        if request.status != "action_needed":
+            return 0
+        sent = [self._day_of(m.at) for m in self.store.messages(request.id) if m.direction == "out"]
+        asked = min(max([self._day_of(mail.at), request.sent_date, *sent]), today)
+        if asked > request.deadline_date:
+            return 0
+        return (today - asked).days
+
+    def send_details(
+        self, reference: str, details: Iterable[str], text: str, digest: str
+    ) -> Request:
+        """Send the answer you looked at (``digest`` of its preview) and wait for the
+        company again.
+
+        The deadline does not start anew: it rests from the company's question to this
+        answer (``details_rest``), so it moves by those days. If it had passed already,
+        the request stays overdue (with its admonition, if one went out).
+        """
+        chosen = set(details)
+        with self.lock:
+            letter = self.details_letter(reference, chosen, text)
+            if self.details_digest(reference, letter) != digest:
+                raise ValueError("the mail changed since you looked at it: check it again")
+            request = self.store.by_reference(reference)
+            person = self.cfg.person(request.person_id) if request else None
+            mail = self.company_mail(request) if request else None
+            if not (request and person and mail and self._sender and self.cfg.smtp):
+                raise ValueError("nothing to answer")  # details_letter checked them
+            now = self._clock()
+            today = self._today()
+            message = letters.to_message(letter, person, self.cfg.smtp.from_address, now)
+            thread = [request.message_id, *(m.message_id for m in self.store.messages(request.id))]
+            ids = [i for i in dict.fromkeys(thread) if i and i != mail.message_id]
+            if mail.message_id:
+                message["In-Reply-To"] = mail.message_id
+                ids.append(mail.message_id)
+            if ids:
+                message["References"] = " ".join(ids)
+            message_id = str(message["Message-ID"])
+            names = [DETAIL_NAMES[d] for d in letters.DETAIL_LABELS if d in chosen]
+            if text.strip():
+                names.append("your text")
+            values = self._details_values(request, mail, today, now)
+            values["status_note"] = (
+                f"Details sent on {today:%d.%m.%Y} ({', '.join(names)}). " + values["status_note"]
+            )
+            before = {key: getattr(request, key) for key in values}
+            # Stored before it goes out, like requests and admonitions: if anything
+            # fails after the server took the mail, it is never sent twice.
+            with self.store.transaction():
+                self.store.add_message(
+                    request.id,
+                    direction="out",
+                    at=now,
+                    subject=letter.subject,
+                    sender=None,
+                    message_id=message_id,
+                    body=letter.body,
+                    classification=DETAILS_CLASSIFICATION,
+                )
+                self.store.update(request.id, now, **values)
+            try:
+                self._sender.send(message)
+            except NotSent as err:
+                with self.store.transaction():
+                    self.store.delete_message(request.id, message_id)
+                    self.store.update(request.id, now, **before)
+                raise DetailsNotSent(
+                    f"the mail server did not take it: {self.cfg.redact(err)}"
+                ) from err
+            except MaybeSent as err:
+                _LOGGER.warning(
+                    "The connection broke while the server confirmed the details to %s (%s):"
+                    " %s. They most likely went out and are not sent again.",
+                    request.broker_name,
+                    reference,
+                    self.cfg.redact(err),
+                )
+        self._copy_to_sent(message)
+        done = self._reload(request)
+        _LOGGER.info(
+            "Sent details to %s (%s): %s; deadline %s",
+            request.broker_name,
+            reference,
+            ", ".join(names),
+            f"{done.deadline_date:%d.%m.%Y}",
+        )
+        self._reporter.event("details_sent", {**self._event_data(done), "details": sorted(chosen)})
+        if request.status == "action_needed" and done.status != "action_needed":
+            self._reporter.dismiss(f"request_{reference}")  # "needs you"
+        if done.status == "overdue" and request.overdue_at is None:
+            # It asked after the deadline, before the deadline check came: overdue
+            # now, told as the check would have.
+            self._reporter.event("overdue", {**self._event_data(done), "status": "overdue"})
+            self._notify_deadlines([], [done], [])
+        self._reporter.changed()
+        return done
+
+    def _details_values(
+        self, request: Request, mail: Message, today: date, now: datetime
+    ) -> dict[str, Any]:
+        """What changes on the request when its details go out (note: the reason)."""
+        if request.status != "action_needed":
+            return {
+                "status_note": 'The request did not wait for you ("Needs ID/action"), so '
+                f"the deadline stays {request.deadline_date:%d.%m.%Y}."
+            }
+        rested = self.details_rest(request, mail, today)
+        deadline = request.deadline_date + timedelta(days=rested)
+        if deadline < today:
+            # It asked after the deadline: it stays overdue, a sent admonition with it.
+            values: dict[str, Any] = {
+                "status": "overdue",
+                "status_note": "The company asked only after the deadline "
+                f"{request.deadline_date:%d.%m.%Y}, so it does not rest: overdue, "
+                "admonition draft ready.",
+                "overdue_at": request.overdue_at or now.isoformat(timespec="seconds"),
+            }
+            if not request.admonition_text:
+                values["admonition_text"] = self.admonition(request).body
+            return values
+        days = "1 day" if rested == 1 else f"{rested} days"
+        return {
+            # Back to waiting for the company, as after set_status; a sent admonition
+            # stays in the messages.
+            "status": "sent",
+            "status_note": "The deadline rested while the company waited for them "
+            f"(Art. 12(6) GDPR): {days} added, now {deadline:%d.%m.%Y}.",
+            "deadline": deadline.isoformat(),
+            "reminded_at": request.reminded_at if rested == 0 else None,
+            "overdue_at": None,
+            "admonition_text": None,
+            "admonition_sent_at": None,
+            "admonition_deadline": None,
+            "admonition_reminded_at": None,
+            "admonition_posted_on": None,
+        }
 
     # letters by post ----------------------------------------------------------------
 

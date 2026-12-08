@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0
+
+- New **Send details** on a request's page, once the company answered: answer its question for details to identify the person (Art. 12(6) GDPR) in the same thread. Tick birth date, address, previous addresses, other e-mail addresses or phone number, and add your own words if needed. Nothing is ticked beforehand, details the options lack are greyed out, and the values are always those of the request's person (a child's request only gets the child's details).
+- **Show the mail** shows the whole mail first (recipient, subject, text); only **Send this mail** sends it, after one more question, and a second click sends nothing. If the options, the day or the company's latest mail changed in between, the app refuses.
+- The mail replies to the sender of the company's latest mail (the request's address if that was a no-reply address), with "Re:", the company's subject and the reference, `In-Reply-To` and `References`. It says "wie erbeten, reiche ich zur Identifikation folgende Angaben nach:" with only the ticked details and your text, no request text. Delivery reports do not count as the company's mail; after a bounce nothing is offered.
+- It is stored before it goes out and kept as a message of the request. A "Needs ID/action" request is "Sent" again, and its to-do item and "needs you" notification go away. New event `gdpr_broker_requests_details_sent` with the names of the details, not their values.
+- The deadline does not start anew: it rests from the company's question to your answer (EDPB Guidelines 01/2022 on the right of access, para. 159) and moves by those days. That applies only to a "Needs ID/action" request whose question came before the deadline: a later question makes it overdue (a sent admonition stays), and further details add nothing. The question's day counts no earlier than the request or your last mail. Setting the status back by hand still starts a new month, as before.
+- New per-person option `phone`, only sent when you tick it; logs show `<phone>` instead.
+
 ## 0.10.2
 
 - No web search link for a represented person (a child) on the ContactOut profile card: their name goes into no search, not even a link you open yourself. You check it yourself and record it with **Profile found** or **No profile** as before. The to-do item's description no longer mentions a search link.

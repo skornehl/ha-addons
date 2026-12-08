@@ -104,6 +104,20 @@ def test_events_and_notifications() -> None:
     assert core.services[1] == ("notify", "mobile_app_x", {"title": "Title", "message": "Text"})
 
 
+def test_a_notification_is_taken_back() -> None:
+    core = FakeCore()
+    bridge = HaBridge(summary, "send", core=core, caller=InlineCaller())
+    bridge.dismiss("request_2026-ABCDEFGH")
+    assert core.services == [
+        (
+            "persistent_notification",
+            "dismiss",
+            {"notification_id": "gdpr_broker_requests_request_2026-ABCDEFGH"},
+        )
+    ]
+    HaBridge(summary, "send", core=None, caller=None).dismiss("x")  # no core: nothing
+
+
 def test_without_core_nothing_happens() -> None:
     bridge = HaBridge(summary, "send", core=None, caller=None)
     bridge.event("sent", {})
