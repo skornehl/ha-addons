@@ -84,6 +84,8 @@ REMOVED: Mapping[str, str] = {
         "and datenschutz@blueleads.online is unknown, both addresses bounce (2026-12-08)"
     ),
 }
+# The start of the note on a request the app closed for that reason.
+REMOVED_NOTE = "Closed: company removed from the list."
 # Mail providers anybody can use: a reply from there is no sign that it comes
 # from the company, so it only counts with our reference or as an answer to
 # our mail.

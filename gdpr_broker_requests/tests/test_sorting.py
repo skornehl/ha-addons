@@ -109,7 +109,7 @@ def test_due_mails_of_several_persons_by_company_then_person(
     cards = re.findall(r"<div class=card><b>([^<]+)</b> · [^<]*? · ([a-z0-9_]+)<", due)
     assert first_seen([name for name, _ in cards]) == EXPECTED
     persons = [person for name, person in cards if name == "Acxiom GmbH"]
-    assert persons == ["max", "max", "kind1", "kind1"]  # in the order of the options
+    assert persons == ["kind1", "kind1", "max", "max"]  # by id, like the requests table
 
 
 def test_counts_and_sensor_attributes_are_in_name_order(

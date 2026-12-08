@@ -55,7 +55,7 @@ def build_brokers(snapshot: Snapshot, cfg: Config) -> list[Broker]:
 
 def option_warnings(snapshot: Snapshot, cfg: Config) -> list[str]:
     """Option problems that need the broker list to see: unknown slugs in exclude_brokers."""
-    known = set(snapshot.companies) | {b.slug for b in cfg.custom_brokers}
+    known = set(snapshot.companies) | {b.slug for b in cfg.custom_brokers} | set(directory.REMOVED)
     unknown = sorted(cfg.exclude_brokers - known)
     if not unknown:
         return []

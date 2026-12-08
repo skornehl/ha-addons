@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import dataclasses
 
-from broker_requests import directory, todo, web
+from broker_requests import __main__ as app_main
+from broker_requests import config, directory, todo, web
 from broker_requests.directory import PACK_ADDRESS_BROKERS, PACK_MARKETING_TRADERS, Snapshot
-from conftest import Clock, Rig, broker
+from conftest import Clock, Rig, broker, options
 
 BLUELEADS = "4wave"
 
@@ -77,6 +78,25 @@ def test_open_requests_to_a_removed_company_are_closed(
     clock.advance(days=400)  # long past the re-send cycle: nothing new for it
     assert BLUELEADS not in {p.broker.slug for p in rig.tracker.due()}
     assert BLUELEADS not in {p.broker.slug for p in rig.tracker.post_due()}
+
+
+def test_exclude_brokers_may_name_a_removed_slug(snapshot: Snapshot) -> None:
+    cfg = config.from_mapping(options(exclude_brokers=[BLUELEADS, "nope"]))
+    warnings = app_main.option_warnings(snapshot, cfg)
+    assert warnings and "nope" in warnings[0] and BLUELEADS not in warnings[0]
+
+
+def test_only_requests_the_app_closed_show_as_closed(
+    snapshot: Snapshot,
+    cfg,  # type: ignore[no-untyped-def]
+    clock: Clock,
+) -> None:
+    rig = Rig(snapshot, cfg, clock, brokers=[blueleads()])
+    rig.tracker.send_due()
+    erasure = rig.store.latest(BLUELEADS, "erasure", "max")
+    assert erasure is not None
+    done = rig.tracker.set_status(erasure.reference, "done", "Sent again as 2026-XXXXXXXX.")
+    assert ">Deletion confirmed</span>" in web._status_badge(done)
 
 
 def test_other_companies_off_the_list_stay_open(

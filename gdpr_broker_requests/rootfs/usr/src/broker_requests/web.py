@@ -22,7 +22,7 @@ from typing import Any
 
 from . import __version__, letters, replies
 from .config import Config
-from .directory import REMOVED, Broker, Snapshot, name_key
+from .directory import REMOVED_NOTE, Broker, Snapshot, name_key
 from .store import STATUSES, Request
 from .tracker import ADMONITION_DAYS, Planned, Tracker
 
@@ -116,7 +116,7 @@ def _status_badge(request: Request) -> str:
     label = STATUS_LABELS.get(request.status, request.status)
     if request.status == "done":
         # closed by the app because the company was taken out for good: nothing confirmed
-        removed = request.broker_slug in REMOVED
+        removed = (request.status_note or "").startswith(REMOVED_NOTE)
         label = "Closed" if removed else DONE_LABELS.get(request.kind, "Answered")
     return f'<span class="badge s-{_e(request.status)}">{_e(label)}</span>'
 
@@ -403,12 +403,9 @@ def _pause_state(
 
 
 def _due_list(tracker: Tracker, due: list[Planned], many: bool = False) -> str:
-    """The mails, by company name, then person (in the order of the options)."""
-    persons = {p.key: index for index, p in enumerate(tracker.cfg.persons)}
+    """The mails, by company name, then person id (like the requests table)."""
     out = []
-    for planned in sorted(
-        due, key=lambda p: (name_key(p.broker.name), persons.get(p.person.key, len(persons)))
-    ):
+    for planned in sorted(due, key=lambda p: (name_key(p.broker.name), p.person.key)):
         letter = tracker.preview(planned)
         cycle = f" (cycle {planned.cycle})" if planned.cycle > 1 else ""
         who = f" · {_e(planned.person.key)}" if many else ""

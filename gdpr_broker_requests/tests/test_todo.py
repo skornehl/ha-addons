@@ -1059,6 +1059,9 @@ def test_move_items_over_the_websocket_api(ha: FakeHomeAssistant) -> None:
     with pytest.raises(ValueError, match="refused"):
         api.move_items(ENTITY, [("missing", None)])
     assert ha.ws_calls[-1] == {"type": "closed"}
+    secure = TodoApi(token=TOKEN, base_url="https://ha.example:8123", connect=ha.connect)
+    secure.move_items(ENTITY, [("a", None)])
+    assert ha.ws_urls[-1] == "wss://ha.example:8123/core/websocket"
     wrong = TodoApi(token="wrong", base_url="http://supervisor", connect=ha.connect)
     with pytest.raises(ValueError, match="auth_invalid"):
         wrong.move_items(ENTITY, [("a", None)])
@@ -1077,4 +1080,5 @@ def test_sort_moves() -> None:
     ticked = [item("2", "max: B", "completed"), item("1", "max: A")]
     assert todo.sort_moves(ticked, ours) == []  # ticked-off items stay where they are
     assert todo.sort_moves([item(None, "no uid"), *mixed], ours) == []
+    assert todo.sort_moves([*mixed, item("2", "yours, same uid")], ours) == []
     assert todo.item_key("max: Ärzte GmbH \u2013 x") < todo.item_key("kind1: Beta AG \u2013 x")

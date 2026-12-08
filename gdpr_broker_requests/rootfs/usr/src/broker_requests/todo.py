@@ -34,6 +34,7 @@ from typing import Any, Protocol
 import websocket
 
 from . import replies
+from .config import PERSON_ID_RE
 from .directory import name_key
 from .ha import SUPERVISOR_URL, Caller, SupervisorApi
 from .store import Request
@@ -89,7 +90,7 @@ SORT_ERRORS = (*ERRORS, websocket.WebSocketException)
 WEBSOCKET_TIMEOUT = 10  # seconds per answer
 WEBSOCKET_SKIP = 20  # other messages read while waiting for one answer
 # "<person id>: " at the start of an item (see ``summary``)
-_PERSON_PREFIX = re.compile(r"^([a-z0-9][a-z0-9_]{0,23}): (.*)$", re.DOTALL)
+_PERSON_PREFIX = re.compile(rf"^({PERSON_ID_RE.pattern.strip('^$')}): (.*)$", re.DOTALL)
 
 
 class CoreApi(Protocol):
@@ -607,11 +608,11 @@ def sort_moves(items: Sequence[Item], ours: Set[str]) -> list[tuple[str, str | N
 
     They keep the places they hold on the list; every other item (yours, ticked
     off ones) stays where it is and is never moved. Empty if the order is right
-    already, or if an item has no uid to move it after.
+    already, or if an item has no uid or shares one (it could not be told apart).
     """
-    if any(item.uid is None for item in items):
-        return []
     order = [str(item.uid) for item in items]
+    if any(item.uid is None for item in items) or len(set(order)) != len(order):
+        return []
     slots = [i for i, item in enumerate(items) if item.uid in ours and item.status == NEEDS_ACTION]
     wanted = sorted((items[i] for i in slots), key=lambda item: item_key(item.summary))
     target = list(order)

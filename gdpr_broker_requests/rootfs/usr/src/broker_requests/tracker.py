@@ -23,7 +23,7 @@ from typing import Any, Protocol
 
 from . import letters, pdf, replies
 from .config import Config, Identity
-from .directory import REMOVED, Broker, Element, name_key
+from .directory import REMOVED, REMOVED_NOTE, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Request, Store
 
@@ -1184,7 +1184,11 @@ class Tracker:
 
     def close_removed(self) -> list[Request]:
         """Close the open requests to companies taken out of the list for good
-        (``directory.REMOVED``): no reminder, admonition, to-do item or re-send."""
+        (``directory.REMOVED``): no reminder, admonition, to-do item or re-send.
+
+        It runs with every deadline check, so one set back to open by hand is
+        closed again. No ``_done`` event: the company confirmed nothing.
+        """
         closed = []
         with self.lock:
             now = self._clock()
@@ -1197,7 +1201,7 @@ class Tracker:
                     now,
                     status="done",
                     closed_at=now.isoformat(timespec="seconds"),
-                    status_note=f"Closed: company removed from the list. {reason}.",
+                    status_note=f"{REMOVED_NOTE} {reason}.",
                 )
                 closed.append(request)
         if closed:

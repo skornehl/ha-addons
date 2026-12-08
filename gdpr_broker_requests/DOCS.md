@@ -548,9 +548,12 @@ privacy mailbox each get their own.
 A company that cannot be reached at all is taken out for good: so far only
 blueleads GmbH (`4wave`), whose addresses both bounce. No update brings it
 back. When the app starts with such a version, it closes the open requests to
-that company ("Closed" on the page) with the note "Closed: company removed from the list." and the
-reason; they get no reminder, admonition, to-do item or re-send. A company of
-your own in `custom_brokers` is not affected.
+that company ("Closed" on the page) with the note "Closed: company removed
+from the list." and the reason; they get no reminder, admonition, to-do item
+or re-send, and no `_done` event. One you set back to an open status is closed
+again at the next check. A company of your own in `custom_brokers` is not
+affected, and `exclude_brokers` may still name a removed slug without a
+warning.
 
 ## Options
 
