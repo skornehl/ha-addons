@@ -3,6 +3,7 @@
 ## 0.9.1
 
 - Erasure requests to the address traders (`address-brokers`, `more-address-brokers`) now also let the company keep an entry on its advertising blocklist, like the marketing traders since 0.7.0. Without it a trader deletes the person everywhere and may buy the address again later. Requests already sent keep their text; the next cycle, **Send again now** and printed letters use the new one. Custom brokers do not get the sentence.
+- New addresses for two marketing traders whose privacy addresses did not work: blueleads now gets mail at `complaints@blueleads-service.com` (from the footer of its privacy page, purpose not stated), MyGimi at `privacy@mygimi.com` (its Datenanfragen.de record, not confirmed on its site) instead of `info@hh.mygimi.com`. For a request that went to the old address, press **Send again now** on its page after the update.
 
 ## 0.9.0
 

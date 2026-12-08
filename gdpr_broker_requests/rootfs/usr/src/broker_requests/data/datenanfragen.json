@@ -1,7 +1,9 @@
 {
  "checked": {
   "4wave": {
-   "checked": "2026-12-07",
+   "checked": "2026-12-08",
+   "email": "complaints@blueleads-service.com",
+   "note": "address from the footer of the privacy page, its purpose is not stated; datenschutz@blueleads.online did not work (2026-12-08)",
    "required-elements": [
     {
      "desc": "Name",
@@ -12,7 +14,7 @@
      "type": "email"
     }
    ],
-   "source": "http://www.blueleads.online/datenschutz.html"
+   "source": "https://blueleads.online/datenschutz"
   },
   "arena-direkt": {
    "address": "Südwestpark 67\n90449 Nürnberg\nDeutschland",
@@ -264,9 +266,8 @@
    "source": "https://liveramp.com/service-privacy-policy/"
   },
   "mygimi": {
-   "checked": "2026-12-07",
-   "email": "info@hh.mygimi.com",
-   "note": "replies come from Talk2 GmbH, Darmstadt",
+   "checked": "2026-12-08",
+   "note": "replies come from Talk2 GmbH, Darmstadt; the e-mail address is the Datenanfragen.de one, unconfirmed: info@hh.mygimi.com from the site did not work (2026-12-08)",
    "required-elements": [
     {
      "desc": "Name",
@@ -1481,7 +1482,7 @@
    "web": "https://zoominfo.com"
   }
  },
- "fetched": "2026-12-07T14:42:02+00:00",
+ "fetched": "2026-12-08T06:05:22+00:00",
  "license": "CC0-1.0",
  "packs": {
   "address-brokers": [

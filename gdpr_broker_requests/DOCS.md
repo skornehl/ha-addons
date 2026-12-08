@@ -136,6 +136,12 @@ that page for every company.
 - HCC only has an address at a mail provider anybody can use (`email.de`),
   so its replies only count with the reference or as a reply to the request
   (see [After sending](#after-sending)).
+- blueleads and MyGimi did not take mail at the privacy addresses their
+  sites name. blueleads gets it at `complaints@blueleads-service.com` from the
+  footer of its privacy page, which does not say what that address is for;
+  replies from `blueleads.online` only count with the reference or as a reply.
+  MyGimi gets it at `privacy@mygimi.com` from its Datenanfragen.de record,
+  which its own site does not confirm.
 
 Left out: shops, publishers, comparison sites and loyalty programmes such as
 PAYBACK and DeutschlandCard (an erasure would end your account there), ad
