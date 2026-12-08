@@ -9,8 +9,10 @@ sentence by sentence. A false "done" hurts most (the request closes silently),
 a false "action needed" only costs a notification. So any ask beats any done
 wording, closing lines ("Weitere Informationen finden Sie ...") are no asks,
 and "done" needs a completed statement ("Ihre Daten wurden gelöscht"), never a
-conditional, temporary or negated one. Notes name what was found ("an ID
-document"), never words from the mail. The status page lets you correct it.
+conditional, temporary or negated one. An erasure is only done when the data
+is gone, not by a blocklist entry (the letter may let the broker keep one).
+Notes name what was found ("an ID document"), never words from the mail. The
+status page lets you correct it.
 """
 
 from __future__ import annotations
@@ -33,6 +35,10 @@ ACK_NOTE = "Acknowledgement or auto-reply."
 NOTICE_NOTE = "Delivery notice (delayed or read), no answer yet."
 POST_ASK = "a letter by post"
 POST_NOTE = f"The broker asks for {POST_ASK}."
+# To an erasure only these mean the data is gone. The letter may let the broker
+# keep a blocklist entry, and an answer to the objection deletes nothing either.
+ERASED = ("deleted", "no data stored")
+NO_DELETION_NOTE = "No deletion confirmed ({}); read it and set the status."
 
 
 def _words(most: int) -> str:
@@ -175,6 +181,20 @@ _NOTED = (
     r"|erfasst|aufgenommen|hinterlegt)"
 )
 _EN_GONE = r"(?:deleted|erased|removed|anonymi[sz]ed)"
+# Off a mailing list is an advertising block, not deleted: "aus unseren Verteilern
+# entfernt", "removed you from our mailing list" (but "gelöscht und aus dem
+# Verteiler entfernt" is deleted, and so is "aus unseren Adresslisten gelöscht").
+_LIST = (
+    r"(?:\S*(?:verteiler|newsletter|werbeliste|mailingliste|e-?mail-?liste)\w*"
+    r"|(?:mailing|e-?mail|marketing|newsletter|distribution)[- ]?lists?\b|mailings?\b(?![- ]?list))"
+    r"(?![- ]?(?:datenbank|database|system))"
+)
+# a word of the same phrase: not "aus der Datenbank und dem Verteiler", "Systemen, Verteilern"
+_WORD = r"(?:(?!(?:und|and|sowie)\b)[^\s,;]+\s+)"
+_OFF_A_LIST = [
+    rf"\b(?:aus|von|from)\s+{_WORD}{{0,3}}?{_LIST}\s+{_WORD}?{_GONE}\b",
+    rf"\b(?:{_GONE}|{_EN_GONE})\s+{_WORD}{{0,3}}?(?:aus|von|from)\s+{_WORD}{{0,3}}?{_LIST}",
+]
 _BESTAETIGEN_WIR = r"\b(?:wir\s+bestätigen|bestätigen\s+wir)"
 # label -> (patterns that need data as their subject, patterns that name it)
 _DONE: dict[str, tuple[list[str], list[str]]] = {
@@ -212,6 +232,7 @@ _DONE: dict[str, tuple[list[str], list[str]]] = {
             rf"(?:{_CARRIED_OUT}|eingerichtet)\b",
             r"\bwe(?:\s+have|'ve)?\s+(?:\S+\s+){0,3}?(?:added|placed|put)\s+(?:\S+\s+){0,5}?"
             r"(?:suppression|do[- ]not[- ](?:contact|mail)|opt[- ]out|block)\s*list\b",
+            *_OFF_A_LIST,
         ],
     ),
     "objection noted": (
@@ -389,6 +410,7 @@ _DONE_RES = [
     (label, _compiled(needs_noun) if needs_noun else None, _compiled(named))
     for label, (needs_noun, named) in _DONE.items()
 ]
+_OFF_A_LIST_RE = _compiled(_OFF_A_LIST)
 
 
 def own_text(text: str) -> str:
@@ -500,22 +522,37 @@ def _completed(sentence: str, found: re.Match[str], *, no_data: bool) -> bool:
     return not (_VETO.search(head) or _AFTER_VETO.match(sentence, found.end()))
 
 
-def _done(sentences: list[str]) -> str | None:
+def _done(sentences: list[str]) -> list[str]:
+    """What the broker says it has done, in the order of the table."""
     final = [s for s in sentences if not _NOT_FINAL.search(s)]
-    for label, needs_noun, named in _DONE_RES:
-        no_data = label == "no data stored"
-        for sentence in final:
-            for found in _matches(named, sentence):
-                if _completed(sentence, found, no_data=no_data):
-                    return label
-            if needs_noun is None:
-                continue
-            for found in _matches(needs_noun, sentence):
-                if _completed(sentence, found, no_data=no_data) and _DATA_NOUN.search(
-                    _clause(sentence, found)
-                ):
-                    return label
-    return None
+    return [
+        label
+        for label, needs_noun, named in _DONE_RES
+        if _confirmed(label, needs_noun, named, final)
+    ]
+
+
+def _confirmed(
+    label: str,
+    needs_noun: re.Pattern[str] | None,
+    named: re.Pattern[str],
+    sentences: list[str],
+) -> bool:
+    no_data = label == "no data stored"
+    if label == "deleted":  # blanked to the same length, so a later "gelöscht" still counts
+        sentences = [_OFF_A_LIST_RE.sub(lambda m: " " * len(m[0]), s) for s in sentences]
+    for sentence in sentences:
+        for found in _matches(named, sentence):
+            if _completed(sentence, found, no_data=no_data):
+                return True
+        if needs_noun is None:
+            continue
+        for found in _matches(needs_noun, sentence):
+            if _completed(sentence, found, no_data=no_data) and _DATA_NOUN.search(
+                _clause(sentence, found)
+            ):
+                return True
+    return False
 
 
 def _delivery_failed(mail: IncomingMail) -> bool:
@@ -540,8 +577,13 @@ def classify(mail: IncomingMail, kind: str) -> Verdict:
     if asks:
         return Verdict(ACTION, f"The broker asks for {asks[0]}.", by_post=POST_ASK in asks)
     done = _done(sentences)
+    if kind == "erasure":
+        erased = [label for label in done if label in ERASED]
+        if done and not erased:
+            return Verdict(REPLY, NO_DELETION_NOTE.format(done[0]))
+        done = erased
     if done:
-        return Verdict(DONE, f"Looks done ({done}).")
+        return Verdict(DONE, f"Looks done ({done[0]}).")
     # an automated deletion confirmation is checked above, as any other mail
     if mail.auto_submitted or _ACK_RE.search(f"{mail.subject}\n{text}"):
         return Verdict(REPLY, ACK_NOTE)

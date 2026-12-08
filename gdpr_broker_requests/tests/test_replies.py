@@ -21,6 +21,9 @@ REPLY_NOTE = "Reply received; read it and set the status."
 ACK_NOTE = "Acknowledgement or auto-reply."
 NOTICE_NOTE = "Delivery notice (delayed or read), no answer yet."
 BOUNCE_NOTE = "The mail bounced; the address may be outdated."
+BLOCK_NOTE = "No deletion confirmed (advertising block); read it and set the status."
+OBJECTION_NOTE = "No deletion confirmed (objection noted); read it and set the status."
+DELETED = "Looks done (deleted)."
 
 
 def mail(text: str = "", **kw) -> IncomingMail:  # type: ignore[no-untyped-def]
@@ -270,21 +273,188 @@ def _note(text: str, kind: str = "erasure", **kw) -> str:  # type: ignore[no-unt
         ("Die Löschung Ihrer Daten wurde am 04.12.2026 durchgeführt.", "Looks done (deleted)."),
         ("Wir haben Ihre personenbezogenen Daten\ngelöscht.", "Looks done (deleted)."),
         ("Your personal data has been deleted.", "Looks done (deleted)."),
-        ("Ihre Adresse wurde für Werbezwecke gesperrt.", "Looks done (advertising block)."),
-        (
-            "Wir haben Ihre Anschrift in unsere Robinsonliste aufgenommen.",
-            "Looks done (advertising block).",
-        ),
-        (
-            "Ihren Widerspruch haben wir in unserem System gespeichert.",
-            "Looks done (objection noted).",
-        ),
+        # to an erasure a block alone is no deletion (see test_erasure_needs_the_data_gone)
+        ("Ihre Adresse wurde für Werbezwecke gesperrt.", BLOCK_NOTE),
+        ("Wir haben Ihre Anschrift in unsere Robinsonliste aufgenommen.", BLOCK_NOTE),
+        ("Ihren Widerspruch haben wir in unserem System gespeichert.", OBJECTION_NOTE),
         ("Zu Ihrer Person liegen uns keine weiteren Daten vor.", "Looks done (no data stored)."),
         ("We do not hold any personal data about you.", "Looks done (no data stored)."),
     ],
 )
 def test_done_needs_a_completed_statement(text: str, note: str) -> None:
     assert _note(GREETING + text + SIGNATURE) == note
+
+
+# The erasure letter may let the broker keep a blocklist entry: confirming it
+# deletes nothing, nor does an answer to the objection. To an objection a block
+# is the answer.
+@pytest.mark.parametrize(
+    ("text", "kind", "status", "note"),
+    [
+        (
+            "Ihre Daten wurden in unsere Werbesperrliste aufgenommen.",
+            "erasure",
+            "reply_received",
+            BLOCK_NOTE,
+        ),
+        (
+            "Ihrem Wunsch entsprechend haben wir Ihre Anschrift in unsere Werbesperrliste "
+            "aufgenommen. So erhalten Sie von uns keine Werbung mehr.",
+            "erasure",
+            "reply_received",
+            BLOCK_NOTE,
+        ),
+        ("We have added you to our suppression list.", "erasure", "reply_received", BLOCK_NOTE),
+        (
+            "Your details have been suppressed from all future mailings.",
+            "erasure",
+            "reply_received",
+            BLOCK_NOTE,
+        ),
+        # an acknowledgement that also confirms the block: the block is the news
+        (
+            "Wir haben Ihre Anfrage erhalten. Ihre Daten wurden in unsere Werbesperrliste "
+            "aufgenommen.",
+            "erasure",
+            "reply_received",
+            BLOCK_NOTE,
+        ),
+        # deleted, with or without the blocklist entry
+        (
+            "wie gewünscht haben wir Ihre Daten gelöscht. Damit Sie keine Werbung mehr erhalten, "
+            "haben wir Ihre Anschrift in unsere Werbesperrliste aufgenommen.",
+            "erasure",
+            "done",
+            "Looks done (deleted).",
+        ),
+        (
+            "We have added your e-mail address to our suppression list. All other personal data "
+            "has been deleted.",
+            "erasure",
+            "done",
+            "Looks done (deleted).",
+        ),
+        # nothing to delete
+        (
+            "Zu Ihrer Person sind bei uns keine Daten gespeichert. Ihre E-Mail-Adresse haben wir "
+            "in unsere Sperrliste aufgenommen.",
+            "erasure",
+            "done",
+            "Looks done (no data stored).",
+        ),
+        # a block that is not final is no block
+        ("Ihre Daten haben wir vorläufig gesperrt.", "erasure", "reply_received", REPLY_NOTE),
+        # off a mailing list is a block, not a deletion
+        (
+            "We have removed you from our mailing list. We have also added you to our "
+            "suppression list.",
+            "erasure",
+            "reply_received",
+            BLOCK_NOTE,
+        ),
+        (
+            "Wir haben Ihre Anschrift aus unseren Werbeverteilern entfernt und in unsere "
+            "Robinsonliste aufgenommen.",
+            "erasure",
+            "reply_received",
+            BLOCK_NOTE,
+        ),
+        (
+            "Wir haben Sie von unserer Mailingliste entfernt.",
+            "erasure",
+            "reply_received",
+            BLOCK_NOTE,
+        ),
+        # a deletion next to it still counts, and other lists are no mailing lists
+        (
+            "Ihre Daten wurden gelöscht und aus unserem Verteiler entfernt.",
+            "erasure",
+            "done",
+            "Looks done (deleted).",
+        ),
+        (
+            "Wir haben Sie aus unserem Verteiler entfernt und Ihre Daten gelöscht.",
+            "erasure",
+            "done",
+            "Looks done (deleted).",
+        ),
+        (
+            "We have removed you from our mailing list and deleted your data.",
+            "erasure",
+            "done",
+            "Looks done (deleted).",
+        ),
+        ("Ihre Daten wurden aus unseren Adresslisten gelöscht.", "erasure", "done", DELETED),
+        (
+            "Ihre Daten wurden aus allen Systemen, Datenbanken, Verteilern gelöscht.",
+            "erasure",
+            "done",
+            DELETED,
+        ),
+        (
+            "We have deleted all your data from our mailing list database.",
+            "erasure",
+            "done",
+            DELETED,
+        ),
+        (
+            "Your personal data has been removed from our database.",
+            "erasure",
+            "done",
+            "Looks done (deleted).",
+        ),
+        (
+            "Your data has been deleted from our systems and mailing lists.",
+            "erasure",
+            "done",
+            "Looks done (deleted).",
+        ),
+        (
+            "Ihre Daten wurden aus unserer Datenbank und allen Verteilern entfernt.",
+            "erasure",
+            "done",
+            "Looks done (deleted).",
+        ),
+        # an answer to the objection or to an access request is no deletion either
+        (
+            "Ihren Widerspruch haben wir vermerkt und Ihre Adresse in unsere Werbesperrliste "
+            "aufgenommen.",
+            "erasure",
+            "reply_received",
+            BLOCK_NOTE,
+        ),
+        ("Ihr Widerspruch wurde vermerkt.", "erasure", "reply_received", OBJECTION_NOTE),
+        (
+            "Anbei erhalten Sie die Auskunft.",
+            "erasure",
+            "reply_received",
+            "No deletion confirmed (access answered); read it and set the status.",
+        ),
+        # to an objection the block is the answer
+        (
+            "Ihre Daten wurden in unsere Werbesperrliste aufgenommen.",
+            "objection",
+            "done",
+            "Looks done (advertising block).",
+        ),
+        (
+            "We have added you to our suppression list.",
+            "objection",
+            "done",
+            "Looks done (advertising block).",
+        ),
+        (
+            "We have removed you from our mailing list.",
+            "objection",
+            "done",
+            "Looks done (advertising block).",
+        ),
+        ("Sie werden aus unserem Verteiler entfernt.", "objection", "reply_received", REPLY_NOTE),
+    ],
+)
+def test_erasure_needs_the_data_gone(text: str, kind: str, status: str, note: str) -> None:
+    verdict = replies.classify(mail(GREETING + text + SIGNATURE), kind)
+    assert (verdict.status, verdict.note) == (status, note)
 
 
 # Any ask, also a weak one, beats done wording.
@@ -333,16 +503,16 @@ def test_any_ask_beats_done(text: str, note: str) -> None:
         (
             "Ihr Widerspruch wurde vermerkt. Sie erhalten von uns keine Werbung mehr.\n\nBei "
             "Fragen nutzen Sie gerne unser Kontaktformular unter www.acme.example/kontakt.",
-            "Looks done (objection noted).",
+            OBJECTION_NOTE,
         ),
         (
             "Ihr Widerspruch wurde vermerkt. Nutzen Sie für Anliegen gerne unser Kontaktformular.",
-            "Looks done (objection noted).",
+            OBJECTION_NOTE,
         ),
         (
             "Ihre Adresse wurde für Werbezwecke gesperrt.\n\nFür weitere Informationen zur "
             "Verarbeitung Ihrer Daten lesen Sie bitte unsere Datenschutzhinweise.",
-            "Looks done (advertising block).",
+            BLOCK_NOTE,
         ),
         (
             "your data have been deleted.\n\nFor additional information please see our privacy "

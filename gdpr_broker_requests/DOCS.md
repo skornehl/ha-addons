@@ -382,7 +382,7 @@ original below it:
 | Sent | Mail sent, no answer yet |
 | Reply received | An answer that is neither of the two below, or an acknowledgement or auto-reply |
 | Needs ID/action | The company asks for an ID, a form, a signature, more data or a letter by post, or the mail bounced |
-| Done | "deleted", "advertising block", "objection noted", "no data stored", or for access requests an answer with an attachment. Shown as "Deletion confirmed", "Objection confirmed" or "Answered" |
+| Done | "deleted", "advertising block", "objection noted", "no data stored", or for access requests an answer with an attachment; an erasure request only with "deleted" or "no data stored". Shown as "Deletion confirmed", "Objection confirmed" or "Answered" |
 | Overdue | No final answer one month after sending |
 
 The guess can be wrong. Read the answers and correct the status on the
@@ -392,6 +392,15 @@ is done (e.g. "deleted; please send future requests by post"): then set it to
 done yourself. A reply the app cannot process or the mail
 server does not hand out, even after three tries, is skipped; the page and a
 notification name its sender's domain so you can set the status by hand.
+
+An erasure request is only done when the company confirms the deletion or
+says it has no data. The letter may let it keep an entry on its advertising
+blocklist, so a reply that only confirms such a block, the objection or an
+access answer does not close the request: its note says "No deletion
+confirmed (advertising block)" or names what was found. Read it and set the
+status. Taking the person off a mailing, newsletter or advertising list
+("aus unseren Verteilern entfernt") counts as an advertising block, not as
+deleted.
 
 ### Deadlines
 
