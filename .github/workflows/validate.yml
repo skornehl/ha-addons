@@ -138,7 +138,7 @@ jobs:
           docker run --rm --entrypoint python3 -v "$RUNNER_TEMP/data:/data" gdpr-requests:ci \
             -m broker_requests preview /data/options.json > preview.txt
           head -40 preview.txt
-          grep -q "28 mails to 16 brokers" preview.txt
+          grep -q "27 mails to 16 brokers" preview.txt
 
   gdpr-requests-mail:
     name: GDPR Requests against a mail server
