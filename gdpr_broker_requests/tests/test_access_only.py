@@ -14,6 +14,7 @@ from broker_requests.directory import (
     PACK_MORE_ADDRESS_BROKERS,
     Snapshot,
 )
+from broker_requests.mailbox import IncomingMail
 from broker_requests.store import Request
 from conftest import CHILD, ME, Clock, Rig, broker, options
 
@@ -116,3 +117,33 @@ def test_a_broker_of_yours_under_the_slug_keeps_its_kinds(snapshot: Snapshot, cl
     rig.tracker.check_deadlines()
     request = rig.store.latest(REGIS24, "erasure", "max")
     assert request is not None and request.status == "sent"
+
+
+def test_your_own_broker_under_the_slug_is_kept(snapshot: Snapshot) -> None:
+    own = broker(REGIS24, "privacy@own.example", name="Own Regis", source="custom",
+                 requests=("erasure",))  # fmt: skip
+    found = by_slug(directory.brokers(snapshot, packs=[PACK_ADDRESS_BROKERS], custom=[own]))
+    assert found[REGIS24] is own
+    # with the credit agencies, Regis24 of the list comes first, as for any slug
+    both = by_slug(directory.brokers(snapshot, packs=directory.PACKS, custom=[own]))
+    assert both[REGIS24].source == "datenanfragen"
+
+
+def test_a_reply_without_reference_does_not_close_the_access_request(
+    snapshot: Snapshot, clock: Clock
+) -> None:
+    rig = Rig(snapshot, config.from_mapping(options()), clock)
+    access = earlier_request(rig, "access")
+    earlier_request(rig, "objection")
+    rig.tracker.check_deadlines()  # closes the objection
+    rig.tracker.apply_mail(
+        IncomingMail(
+            uid=5,
+            subject="Ihr Schreiben",
+            sender="datenschutz@regis24.de",
+            message_id="<regis24-1@example>",
+            text="Wir bestätigen Ihnen, dass Ihr Widerspruch vermerkt wurde.",
+        )
+    )
+    kept = rig.store.by_reference(access.reference)
+    assert kept is not None and kept.status != "done"

@@ -466,7 +466,8 @@ def brokers(
                 web=record.get("web"),
             )
         )
+    taken = {b.slug for b in out}
     for broker in custom:
-        if broker.slug not in excluded and broker.slug not in in_packs:
+        if broker.slug not in excluded and broker.slug not in taken:
             out.append(broker)
     return sorted(out, key=lambda b: name_key(b.name))

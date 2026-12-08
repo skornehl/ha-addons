@@ -594,6 +594,15 @@ def test_never_twice_when_the_proof_cannot_be_written(
     assert request.status_note == webforms.UNSURE_NOTE
     assert rig.tracker.form_offered(request) is GROWBOTS
     assert out_messages(rig, request)[-1].classification == "objection, web form sending"
+    # once you set the status yourself, no more reminders, also after a restart
+    rig.tracker.set_status(asked.reference, "sent")
+    told = len(rig.reporter.notifications)
+    third = Tracker(
+        rig.cfg, rig.store, list(rig.tracker.brokers.values()), {}, web=http,
+        reporter=rig.reporter,
+    )  # fmt: skip
+    third.web_forms()
+    assert len(rig.reporter.notifications) == told
 
 
 def test_nothing_is_sent_when_the_note_before_cannot_be_written(

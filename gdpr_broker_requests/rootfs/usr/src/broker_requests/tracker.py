@@ -1544,8 +1544,14 @@ class Tracker:
             if not threaded:
                 requests = self._named_person(requests, mail)
             # Found only by the sender's domain, for several requests or with several
-            # persons: which one it answers is a guess, so it closes none of them.
-            guessed = not threaded and (len(requests) > 1 or len(self.cfg.persons) > 1)
+            # persons, or from a company whose other requests the app closed itself
+            # (it may answer one of those): which one it answers is a guess, so it
+            # closes none of them.
+            guessed = not threaded and (
+                len(requests) > 1
+                or len(self.cfg.persons) > 1
+                or self._closed_by_app({r.broker_slug for r in requests})
+            )
             count = 0
             for request in requests:
                 if mail.message_id and self.store.has_message(request.id, mail.message_id):
@@ -1553,6 +1559,13 @@ class Tracker:
                 self._apply_reply(request, mail, guessed=guessed)
                 count += 1
         return count
+
+    def _closed_by_app(self, slugs: set[str]) -> bool:
+        """Whether the app closed a request to one of these companies itself."""
+        return bool(slugs) and any(
+            r.broker_slug in slugs and (r.status_note or "").startswith(CLOSED_PREFIX)
+            for r in self.store.all()
+        )
 
     def _named_person(self, requests: list[Request], mail: IncomingMail) -> list[Request]:
         """Of requests for several persons, those of the one person the mail names.
@@ -1673,6 +1686,8 @@ class Tracker:
         for request in self.store.open():
             if (
                 request.reference in self._unfinished_told
+                or request.status != "action_needed"
+                or request.status_note != webforms.UNSURE_NOTE
                 or not self._app_messages(request, webforms.SENDING)
                 or self._app_messages(request, webforms.SUBMITTED)
             ):
