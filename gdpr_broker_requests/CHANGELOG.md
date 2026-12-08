@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.2
+
+- No web search link for a represented person (a child) on the ContactOut profile card: their name goes into no search, not even a link you open yourself. You check it yourself and record it with **Profile found** or **No profile** as before. The to-do item's description no longer mentions a search link.
+
 ## 0.10.1
 
 - ContactOut gets a request, by mail, by post or through its form, only once it is known to have a profile of the person. Until then its mails and letters wait, and the overview has a **ContactOut profile** card per person: a web search link you open yourself (the app never reads search pages), a field for the profile link and the buttons **Profile found** and **No profile**. A to-do item "check whether it has a profile" carries no name. A link on contactout.com in the person's `profile_urls` counts as found (and "No profile" is refused then); a link you enter fills the profile URL in the web form box.

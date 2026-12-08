@@ -6,8 +6,9 @@ someone checks whether ContactOut has a profile of the person. Without one the a
 sends nothing; the check is due again in the next cycle (``resend_months``).
 Requests that went out before are closed once the check finds no profile.
 
-The check is yours on the app's page: a search link and the buttons "Profile
-found" and "No profile". With ``brave_search_api_key`` the app searches itself,
+The check is yours on the app's page: the buttons "Profile found" and "No
+profile", and a search link for a person who writes for themselves (none with
+the name of a represented person). With ``brave_search_api_key`` the app searches itself,
 but only for persons who write for themselves: the name of a represented person
 (a child) goes to no search service. Of a search the app keeps only whether it
 found a profile and the day (the Brave Search API allows only transient storage

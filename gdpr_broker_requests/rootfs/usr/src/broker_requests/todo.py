@@ -82,8 +82,8 @@ FORM_HINT = (
     "Assistant; mark the request as submitted there."
 )
 PROFILE_HINT = (
-    "Nothing goes to the company until you checked it. The search link and the buttons "
-    '"Profile found" and "No profile" are on the GDPR requests page in Home Assistant.'
+    'Nothing goes to the company until you checked it. The buttons "Profile found" and '
+    '"No profile" are on the GDPR requests page in Home Assistant.'
 )
 LETTER_HINT = (
     "Print the letter on the GDPR requests page in Home Assistant and mark it as posted there."
@@ -249,7 +249,7 @@ def tracker_steps(tracker: Tracker) -> list[Step]:
 
 def profile_steps(tracker: Tracker) -> list[Step]:
     """Profile checks that wait for you: no search key, a represented person, or the
-    search failed. Without names: the search link is only on the page."""
+    search failed. Without names: the check is on the page."""
     steps = []
     for person, check in tracker.profile_needed():
         if tracker.profile_by_search(person):

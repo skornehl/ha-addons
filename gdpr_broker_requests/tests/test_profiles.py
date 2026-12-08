@@ -711,3 +711,15 @@ def test_an_unchecked_open_request_waits_for_the_check(snapshot: Snapshot, clock
     rig.tracker.set_profile("max", "contactout", True)
     assert rig.tracker.profile_first(reload(rig, request)) is None
     assert rig.tracker.form_offered(reload(rig, request)) is not None
+
+
+def test_no_search_link_for_a_represented_person(snapshot: Snapshot, clock: Clock) -> None:
+    rig = rig_for(snapshot, clock, persons=[ME, {**CHILD, "address_brokers": True}])
+    page = web.render_index(app_for(rig, snapshot), "/base")
+    assert f'href="{profiles.search_link(CONTACTOUT, NAME)}"' in page
+    assert profiles.search_link(CONTACTOUT, CHILD_NAME) not in page
+    assert "Erika+Mustermann" not in page  # in no search link (the mails show the name)
+    assert "No search link for a represented person" in page
+    assert 'name="profile_person" value="kind1"' in page  # the buttons stay
+    only_child = web.render_index(app_for(rig, snapshot), "/base", "kind1")
+    assert "Search the web" not in only_child

@@ -554,8 +554,10 @@ Until then its mails and letters wait. The overview has a **ContactOut profile**
 with a line per person: the state, a **Search the web** link (a Google search
 for the name and contactout.com that you open yourself; the app never reads
 search pages), a field for the profile link and the buttons **Profile found**
-and **No profile**. Below it are the mails that wait. A to-do item "check
-whether it has a profile" says so too; it carries the person's id, no name.
+and **No profile**. A represented person (a child) gets no search link: their
+name goes into no search, and you check it yourself. Below it are the mails
+that wait. A to-do item "check whether it has a profile" says so too; it
+carries the person's id, no name.
 
 - **Profile found**, with or without the link: the mails go out at the next
   run. A link you enter (https on contactout.com) fills the profile URL in the
