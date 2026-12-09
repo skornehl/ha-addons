@@ -223,8 +223,11 @@ def test_logins_and_wrong_password(mailserver: None) -> None:
     assert cfg.smtp is not None and cfg.imap is not None
     SmtpSender(cfg.smtp).test()
     ImapReader(cfg.imap).test()
-    with pytest.raises(OSError, match="cannot open folder"):
+    with pytest.raises(OSError, match="cannot open folder Gesendet") as caught:
         ImapReader(replace(cfg.imap, sent_folder="Gesendet")).test()
+    # the folders the server has, from LIST
+    assert "; folders on the server" in str(caught.value)
+    assert "INBOX" in str(caught.value).split("folders on the server", 1)[1]
 
     bad = config.from_mapping(_options(smtp_password="wrong", imap_password="wrong"))
     assert bad.smtp is not None and bad.imap is not None
