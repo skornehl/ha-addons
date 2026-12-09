@@ -641,6 +641,16 @@ def test_a_renamed_broker_gets_no_second_request(snapshot, cfg, clock) -> None: 
     assert rig.tracker.due() == []
 
 
+def test_a_custom_broker_taken_over_by_the_list_carries_on(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
+    own = broker("custom-acme", source="custom", requests=("erasure", "objection"))
+    rig = Rig(snapshot, cfg, clock, brokers=[own])
+    rig.tracker.send_due()
+    listed = broker("acme", packs=("marketing-traders",))  # same address, on the list now
+    held = rig.tracker.set_brokers([listed], hold_new=True)
+    assert held == []
+    assert rig.tracker.due() == []
+
+
 def test_admonition_refused_by_the_server_can_be_sent_again(snapshot, cfg, clock) -> None:  # type: ignore[no-untyped-def]
     rig = _one_broker_rig(snapshot, cfg, clock)
     rig.tracker.send_due()

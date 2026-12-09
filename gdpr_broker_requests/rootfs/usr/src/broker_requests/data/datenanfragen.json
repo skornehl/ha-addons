@@ -304,6 +304,25 @@
    ],
    "source": "https://www.performancelead.de/datenschutz"
   },
+  "rohner-direktpartner": {
+   "checked": "2026-12-09",
+   "note": "named by GEMINI DIRECT (2026-12-09) as the source of its address data; e-mail address from that answer, its web page is being rebuilt",
+   "required-elements": [
+    {
+     "desc": "Name",
+     "type": "name"
+    },
+    {
+     "desc": "E-Mail",
+     "type": "email"
+    },
+    {
+     "desc": "Adresse",
+     "type": "address"
+    }
+   ],
+   "source": "https://onlineinfo.ch/firma/rohner-direktpartner---che-104-377-467"
+  },
   "supreme-me": {
    "checked": "2026-12-07",
    "required-elements": [
@@ -1263,6 +1282,15 @@
    "suggested-transport-medium": "email",
    "web": "https://www.regis24.de"
   },
+  "rohner-direktpartner": {
+   "address": "In der Hinterzelg 2\n8700 Küsnacht ZH\nSchweiz",
+   "email": "office@rohner.biz",
+   "name": "Rohner Direktpartner (Hans Rohner)",
+   "quality": "verified",
+   "slug": "rohner-direktpartner",
+   "suggested-transport-medium": "email",
+   "web": "https://www.rohner.biz"
+  },
   "sales-rocks-bv": {
    "address": "Halfrond 41\n3071 PP Rotterdam, Zuid-Holland\nThe Netherlands",
    "email": "datasubjectrequest@sales.rocks",
@@ -1487,6 +1515,7 @@
    "mygimi",
    "performance-profis-de",
    "performancelead-de",
+   "rohner-direktpartner",
    "supreme-me",
    "traffego",
    "trusted-traffic",

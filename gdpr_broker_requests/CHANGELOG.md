@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.0
+
+- Rohner Direktpartner (Küsnacht, Switzerland) is a new marketing trader: GEMINI DIRECT names it as the source of the address data it keeps. Datenanfragen.de has no record of it, so the app brings its own (address from the Swiss commercial register, `office@rohner.biz` from GEMINI DIRECT's answer); a list update keeps it. It gets erasure and objection with name, e-mail and address, like the other traders. Switched on marketing traders hold it until you release it.
+- A company of your own in `custom_brokers` that is on the list now with the same e-mail address gives way to the list's entry: its requests carry on under the list's entry (no second request, nothing held), and the log says you can remove yours.
+
 ## 0.14.1
 
 - If `imap_folder` or `imap_sent_folder` does not open at the start, the log lists the folders the server has (with the separator, e.g. `INBOX.Sent`, and the sent folder marked), so the right name can be copied into the option. A name with umlauts also shows how to write it there.

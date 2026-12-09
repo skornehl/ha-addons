@@ -55,7 +55,7 @@ def test_bundled_more_credit_agencies(snapshot: Snapshot) -> None:
 
 def test_bundled_marketing_traders(snapshot: Snapshot) -> None:
     traders = snapshot.packs["marketing-traders"]
-    assert len(traders) == len(set(traders)) == 21
+    assert len(traders) == len(set(traders)) == 22
     others = {
         s
         for pack, members in snapshot.packs.items()
@@ -115,9 +115,26 @@ def test_pack_choice_exclude_and_custom(snapshot: Snapshot) -> None:
     assert "infoscore" in slugs
 
 
+def test_own_record_without_datenanfragen(snapshot: Snapshot) -> None:
+    out = directory.brokers(snapshot, packs=["marketing-traders"])
+    rohner = next(b for b in out if b.slug == "rohner-direktpartner")
+    assert rohner.email == "office@rohner.biz"
+    assert "Küsnacht" in (rohner.postal_address or "")
+    assert [e.type for e in rohner.elements] == ["name", "email", "address"]
+    assert snapshot.checked["rohner-direktpartner"]["source"].startswith("https://")
+
+
+def test_custom_broker_on_the_list_gives_way(snapshot: Snapshot) -> None:
+    own = broker("custom-rohner-direktpartner", email="Office@Rohner.biz", source="custom")
+    out = directory.brokers(snapshot, packs=["marketing-traders"], custom=[own])
+    slugs = [b.slug for b in out]
+    assert "rohner-direktpartner" in slugs
+    assert "custom-rohner-direktpartner" not in slugs
+
+
 def test_more_address_brokers_on_request(snapshot: Snapshot) -> None:
     out = directory.brokers(snapshot, packs=directory.PACKS)
-    assert len(out) == 17 + 26 + 4 + 21
+    assert len(out) == 17 + 26 + 4 + 22
     assert not {"growbots", "rocketreach"} & {b.slug for b in out}  # removed for good
     panadress = next(b for b in out if b.slug == "panadress")
     assert panadress.packs == ("more-address-brokers",)
@@ -199,7 +216,7 @@ def test_bundled_checked_corrections(snapshot: Snapshot) -> None:
     assert set(snapshot.checked) == own | {"dealfront-group-gmbh"}
     for fix in snapshot.checked.values():
         assert fix["source"].startswith(("https://", "http://"))
-        assert fix["checked"] in {"2026-12-07", "2026-12-08"}
+        assert fix["checked"] in {"2026-12-07", "2026-12-08", "2026-12-09"}
     demda = next(
         b for b in directory.brokers(snapshot, packs=["more-credit-agencies"]) if b.slug == "demda"
     )
@@ -330,6 +347,19 @@ def test_fetch_takes_own_pack_members_from_the_image(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(directory, "derived_members", lambda: {"more-address-brokers": ["x"]})
     snap = directory.fetch(get=_getter({**SOURCE_FILES, "companies/x.json": {"slug": "x"}}))
     assert snap.packs["more-address-brokers"] == ["x"]
+
+
+def test_fetch_does_not_look_up_own_records(tmp_path: Path) -> None:
+    requested: list[str] = []
+    derived = {"marketing-traders": ["acme", "rohner-direktpartner"]}
+    snap = directory.fetch(derived=derived, get=_getter(SOURCE_FILES, requested))
+    assert not [u for u in requested if "rohner" in u]
+    assert snap.packs["marketing-traders"] == ["acme"]
+    updated = tmp_path / "update.json"
+    directory.save_update(snap, updated)
+    loaded = directory.load(updated_path=updated)
+    assert "rohner-direktpartner" in loaded.packs["marketing-traders"]
+    assert loaded.record("rohner-direktpartner")["email"] == "office@rohner.biz"
 
 
 def test_http_get_turns_404_into_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
