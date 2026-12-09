@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import sqlite3
 import threading
 from collections.abc import Iterable, Iterator
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_request ON messages (request_id);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+
 CREATE TABLE IF NOT EXISTS insights (
     message_id INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
     state TEXT NOT NULL,
@@ -170,6 +172,46 @@ class Insight:
     error: str | None
 
 
+@dataclass
+class Attachment:
+    """A PDF kept with a company's mail (without its bytes)."""
+
+    id: int
+    message_id: int  # the row of the mail in messages
+    name: str
+    size: int
+
+
+# PDF attachments (0.14.0), created in the migration so that the mails stored before
+# are queued for a lookup in the same transaction. A file is kept once however many
+# mails carry it; the trigger drops it with its last attachment row.
+_PDF_SCHEMA = (
+    """CREATE TABLE attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL REFERENCES messages (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL
+)""",
+    "CREATE INDEX attachments_message ON attachments (message_id)",
+    "CREATE INDEX attachments_file ON attachments (sha256)",
+    "CREATE TABLE pdf_files (sha256 TEXT PRIMARY KEY, data BLOB NOT NULL)",
+    """CREATE TRIGGER attachments_unused AFTER DELETE ON attachments BEGIN
+    DELETE FROM pdf_files WHERE sha256 = OLD.sha256
+        AND NOT EXISTS (SELECT 1 FROM attachments WHERE sha256 = OLD.sha256);
+END""",
+    # Mails stored before 0.14.0 (text only) still to be looked up in the mailbox.
+    """CREATE TABLE pdf_lookups (
+    message_id INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+    failures INTEGER NOT NULL DEFAULT 0
+)""",
+)
+
+
+class NoRoom(Exception):
+    """The PDF files kept take the most the app keeps."""
+
+
 _REQUEST_COLUMNS = [f.name for f in fields(Request)]
 _MESSAGE_COLUMNS = [f.name for f in fields(Message)]
 
@@ -181,6 +223,9 @@ class Store:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.execute("PRAGMA foreign_keys = ON")
+        # What is deleted (an attachment, a request) is overwritten in the file, not
+        # just marked free.
+        self._db.execute("PRAGMA secure_delete = ON")
         with self._lock:
             self._db.executescript(_SCHEMA)
             with self.transaction():
@@ -188,6 +233,14 @@ class Store:
                 self._db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _migrate(self) -> None:
+        tables = {
+            row[0]
+            for row in self._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        if "attachments" not in tables:
+            for ddl in _PDF_SCHEMA:
+                self._db.execute(ddl)
+            self.queue_pdf_lookups()
         have = {row[1] for row in self._db.execute("PRAGMA table_info(requests)")}
         for name, ddl in _ADDED_COLUMNS.items():
             if name not in have:
@@ -456,6 +509,118 @@ class Store:
         with self._lock:
             row = self._db.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
         return None if row is None else Message(*row)
+
+    def add_attachment(
+        self, message_row: int, name: str, data: bytes, *, max_total: int
+    ) -> int | None:
+        """Keep a PDF with a stored mail; None if that mail has the same file already.
+        Raises NoRoom if a new file would make all of them larger than max_total."""
+        digest = hashlib.sha256(data).hexdigest()
+        with self.transaction():
+            if self._db.execute(
+                "SELECT 1 FROM attachments WHERE message_id = ? AND sha256 = ?",
+                (message_row, digest),
+            ).fetchone():
+                return None
+            if not self._db.execute(
+                "SELECT 1 FROM pdf_files WHERE sha256 = ?", (digest,)
+            ).fetchone():
+                total = self._db.execute(
+                    "SELECT coalesce(sum(length(data)), 0) FROM pdf_files"
+                ).fetchone()[0]
+                if total + len(data) > max_total:
+                    raise NoRoom
+                self._db.execute(
+                    "INSERT INTO pdf_files (sha256, data) VALUES (?, ?)", (digest, data)
+                )
+            cursor = self._db.execute(
+                "INSERT INTO attachments (message_id, name, size, sha256) VALUES (?, ?, ?, ?)",
+                (message_row, name, len(data), digest),
+            )
+        return cursor.lastrowid
+
+    def attachments_of(self, request_id: int) -> list[Attachment]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT a.id, a.message_id, a.name, a.size FROM attachments a"
+                " JOIN messages m ON m.id = a.message_id WHERE m.request_id = ?"
+                " ORDER BY a.id",
+                (request_id,),
+            ).fetchall()
+        return [Attachment(*row) for row in rows]
+
+    def attachment(self, attachment_id: int) -> tuple[Attachment, int, bytes] | None:
+        """The attachment, the id of its request and its bytes."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT a.id, a.message_id, a.name, a.size, m.request_id, f.data"
+                " FROM attachments a JOIN messages m ON m.id = a.message_id"
+                " JOIN pdf_files f ON f.sha256 = a.sha256 WHERE a.id = ?",
+                (attachment_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return Attachment(*row[:4]), int(row[4]), bytes(row[5])
+
+    def attachment_request(self, attachment_id: int) -> int | None:
+        """The id of the request an attachment belongs to (without reading the file)."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT m.request_id FROM attachments a JOIN messages m ON m.id = a.message_id"
+                " WHERE a.id = ?",
+                (attachment_id,),
+            ).fetchone()
+        return None if row is None else int(row[0])
+
+    def delete_attachment(self, attachment_id: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
+
+    def queue_pdf_lookups(self) -> None:
+        """Queue the stored company mails for a lookup of their PDFs in the mailbox
+        (the migration to 0.14.0: they were kept as text only)."""
+        with self._lock:
+            self._db.execute(
+                "INSERT OR IGNORE INTO pdf_lookups (message_id) SELECT id FROM messages"
+                " WHERE direction = 'in' AND message_id IS NOT NULL"
+            )
+
+    def pdf_lookups(self, limit: int) -> list[tuple[int, str]]:
+        """Queued mails, oldest first: (row, Message-ID). Rows that are no company mail
+        any more (relabelled as your own answer) leave the queue."""
+        with self._lock:
+            self._db.execute(
+                "DELETE FROM pdf_lookups WHERE message_id IN (SELECT id FROM messages"
+                " WHERE direction != 'in' OR message_id IS NULL)"
+            )
+            rows = self._db.execute(
+                "SELECT m.id, m.message_id FROM pdf_lookups l JOIN messages m"
+                " ON m.id = l.message_id ORDER BY m.id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [(int(r[0]), str(r[1])) for r in rows]
+
+    def pdf_lookup_queued(self, row: int) -> bool:
+        with self._lock:
+            found = self._db.execute(
+                "SELECT 1 FROM pdf_lookups WHERE message_id = ?", (row,)
+            ).fetchone()
+        return found is not None
+
+    def pdf_lookup_done(self, row: int) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM pdf_lookups WHERE message_id = ?", (row,))
+
+    def pdf_lookup_failed(self, row: int) -> int:
+        """Count a failed lookup of this mail; returns how many failed so far."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE pdf_lookups SET failures = failures + 1 WHERE message_id = ?", (row,)
+            )
+            found = self._db.execute(
+                "SELECT failures FROM pdf_lookups WHERE message_id = ?", (row,)
+            ).fetchone()
+        return int(found[0]) if found else 0
 
     def has_message(self, request_id: int, message_id: str) -> bool:
         with self._lock:

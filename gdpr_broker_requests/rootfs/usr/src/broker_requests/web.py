@@ -23,7 +23,7 @@ from typing import Any
 from . import __version__, insights, letters, profiles, replies, webforms
 from .config import Config, Identity
 from .directory import CLOSED_PREFIX, Broker, Snapshot, name_key
-from .store import OPEN_STATUSES, STATUSES, Request
+from .store import OPEN_STATUSES, STATUSES, Attachment, Request
 from .tracker import (
     ADMONITION_DAYS,
     DETAIL_NAMES,
@@ -820,6 +820,46 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
     return "".join(parts)
 
 
+def _attachments_card(app: App, base: str, request: Request, files: list[Attachment]) -> str:
+    """The PDFs that came with the company's mails: download or delete each."""
+    when = {m.id: m for m in app.tracker.store.messages(request.id)}
+    rows = []
+    for file in files:
+        mail = when.get(file.message_id)
+        came = f"{_local(mail.at)}, {mail.sender or '?'}" if mail is not None else ""
+        query = urllib.parse.urlencode({"id": str(file.id), "token": app.token})
+        rows.append(
+            f"<tr><td>{_e(file.name)}</td><td>{_e(_size(file.size))}</td><td>{_e(came)}</td>"
+            f'<td><a class=button href="{_e(base)}/attachment?{_e(query)}">Download</a> '
+            + _action_form(
+                app,
+                base,
+                "delete_attachment",
+                "Delete",
+                confirm=f"Delete {file.name} from the app for good? The mail stays.",
+                ref=request.reference,
+                attachment=str(file.id),
+            )
+            + "</td></tr>"
+        )
+    return (
+        f"<h2>PDF attachments ({len(files)})</h2><div class=card><p class=muted>Kept with the "
+        "company's mails, only in the app's data folder.</p><table><tr><th>File</th>"
+        "<th>Size</th><th>Came</th><th></th></tr>" + "".join(rows) + "</table></div>"
+    )
+
+
+def _disposition(name: str) -> str:
+    """Content-Disposition for a download (RFC 6266): an ASCII name for old browsers,
+    the real one encoded."""
+    plain = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in name)
+    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{urllib.parse.quote(name, safe='')}"
+
+
+def _size(size: int) -> str:
+    return f"{size / 1_000_000:.1f} MB" if size >= 1_000_000 else f"{max(1, size // 1000)} kB"
+
+
 def _answered_card(app: App, base: str, request: Request) -> str:
     """You answered the company from your mail program, and the app did not see it."""
     tracker = app.tracker
@@ -1040,8 +1080,15 @@ def render_request(app: App, base: str, reference: str) -> str | None:
                 "sends it.</p>" + _letter_block(tracker.complaint(request)) + "</div>"
             )
 
+    files = tracker.store.attachments_of(request.id)
+    if files:
+        parts.append(_attachments_card(app, base, request, files))
+
     parts.append("<h2>Messages</h2>")
     read = app.insights.insights_of(request) if app.insights is not None else {}
+    clips: dict[int, int] = {}
+    for file in files:
+        clips[file.message_id] = clips.get(file.message_id, 0) + 1
     for mail in tracker.store.messages(request.id):
         if mail.classification == OWN_ANSWER:
             who = "Your answer (from your mail program)"
@@ -1053,6 +1100,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         parts.append(
             f"<div class=card><details><summary><b>{_e(who)}</b> · {_e(_local(mail.at))} · "
             f"{_e(mail.subject or '')} <span class=muted>{_e(mail.classification or '')}"
+            f"{f' · {clips[mail.id]} PDF' if mail.id in clips else ''}"
             f"</span>{line}</summary><pre>{_e(mail.body or '')}</pre></details></div>"
         )
     return _page(f"{request.broker_name} · GDPR request", "".join(parts))
@@ -1344,6 +1392,14 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         request = tracker.mark_request_posted(reference, day)
         app.add_flash(_posted_flash(day, request.deadline_date))
         return reference
+    if action == "delete_attachment":
+        try:
+            attachment = int(form.get("attachment", ""))
+        except ValueError:
+            raise ValueError("no such attachment") from None
+        request = tracker.delete_attachment(attachment)
+        app.add_flash("Attachment deleted.")
+        return request.reference
     if action == "answered":
         try:
             day = date.fromisoformat(form.get("day", ""))
@@ -1437,6 +1493,11 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
                 if self._token_ok(params):
                     self._send_letter(params)
                 return
+            if parsed.path == "/attachment":
+                params = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+                if self._token_ok(params):
+                    self._send_attachment(params)
+                return
             if parsed.path not in {"/", ""}:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
@@ -1494,6 +1555,25 @@ def make_handler(app: App, allowed: frozenset[str]) -> type[BaseHTTPRequestHandl
             self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _send_attachment(self, form: dict[str, str]) -> None:
+            try:
+                found = app.tracker.store.attachment(int(form.get("id", "")))
+            except ValueError:
+                found = None
+            if found is None:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            attachment, _request_id, data = found
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Disposition", _disposition(attachment.name))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "sandbox")
             self.end_headers()
             self.wfile.write(data)
 

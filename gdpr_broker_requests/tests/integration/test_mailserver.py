@@ -415,3 +415,34 @@ def test_your_answers_in_the_sent_folder(mailserver: None) -> None:
     before = len(_messages(ME, "Sent"))
     sent.reader.append_sent(answer)
     assert len(_messages(ME, "Sent")) == before
+
+
+def test_pdf_attachments_kept_and_looked_up_again(mailserver: None) -> None:
+    """A company's answer with a PDF: kept with the request. Mails stored before 0.14.0
+    have only their text: the PDF is read again from the mailbox, once."""
+    sent = Sent(config.from_mapping(_options()))
+    erasure = sent.erasure
+    original = _at_broker(erasure.reference)
+    answer = EmailMessage()
+    answer["From"] = f"ACME Datenschutz <{BROKER}>"
+    answer["To"] = ME
+    answer["Subject"] = f"AW: {original['Subject']}"
+    answer["Message-ID"] = make_msgid(domain="acme.test")
+    answer["In-Reply-To"] = original["Message-ID"]
+    answer.set_content("Anbei unsere Antwort.")
+    pdf = b"%PDF-1.4\n% Antwort\n%%EOF\n"
+    answer.add_attachment(pdf, maintype="application", subtype="pdf", filename="Antwort.pdf")
+    _deliver(bytes(answer))
+    assert sent.tracker.check_inbox(sent.reader) == 1
+    files = sent.store.attachments_of(erasure.id)
+    assert [(f.name, f.size) for f in files] == [("Antwort.pdf", len(pdf))]
+
+    # as before 0.14.0: the text only
+    sent.store.delete_attachment(files[0].id)
+    sent.store.queue_pdf_lookups()
+    assert sent.tracker.backfill_pdfs(sent.reader) == 1
+    kept = sent.store.attachments_of(erasure.id)
+    stored = sent.store.attachment(kept[0].id)
+    assert stored is not None and stored[2] == pdf
+    assert sent.tracker.backfill_pdfs(sent.reader) == 0
+    assert not sent.tracker.pdf_backfill_pending()

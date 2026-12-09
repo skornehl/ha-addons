@@ -162,6 +162,8 @@ class Loop:
             self.last_check = now
             matched = self._step("Mailbox check", tracker.check_inbox, self.reader)
             _LOGGER.debug("Mailbox checked, %s replies matched", matched)
+            if matched is not None and tracker.pdf_backfill_pending():  # the mailbox works
+                self._step("PDF attachments of earlier mails", tracker.backfill_pdfs, self.reader)
         if not cfg.dry_run:
             # before sending: a company may only get a request once it has a profile
             self._step("Profile checks", tracker.check_profiles)

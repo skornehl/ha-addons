@@ -35,14 +35,32 @@ TIMEOUT_SECONDS = 30
 # How long to wait for the answer to the final dot (RFC 5321 4.5.3.2.6: 10 minutes).
 FINAL_DOT_TIMEOUT_SECONDS = 600
 MAX_MESSAGES_PER_CHECK = 500
-MAX_BODY_BYTES = 5_000_000
+# Larger mails that belong to a request are still read whole (a PDF answer can be
+# large); a mail provider takes at most about this much anyway.
+MAX_BODY_BYTES = 25_000_000
+# PDF attachments kept per mail, and the size of one.
+MAX_PDFS = 10
+MAX_PDF_BYTES = 20_000_000
+MAX_PDF_NAME = 120
+# PDF bytes one check holds at most; the mails after that come at the next check.
+MAX_PDF_BYTES_PER_CHECK = 100_000_000
 # Bodies up to this size are always read; larger ones only when the headers point to a request.
 SCAN_BODY_BYTES = 512_000
 _MSGID_RE = re.compile(r"<[^<>\s]+>")
+# The Message-ID the tracker gives a mail without one (tracker._check_folder).
+_OWN_ID_RE = re.compile(r"<imap-(\d+)-(\d+)@gdpr-requests>")
 # In-Reply-To plus the newest References; a thread never needs more.
 MAX_REFERENCES = 20
 _TAG_RE = re.compile(r"<[^>]+>")
 _SPACE_RE = re.compile(r"[ \t\r\f\v]+")
+
+
+@dataclass(frozen=True)
+class Pdf:
+    """A PDF attached to a mail: its file name (made safe) and its bytes."""
+
+    name: str
+    data: bytes = field(repr=False)
 
 
 @dataclass
@@ -57,6 +75,8 @@ class IncomingMail:
     auto_submitted: bool = False
     bounce: bool = False
     attachments: tuple[str, ...] = field(default=())
+    # The PDF attachments, kept with the request (at most MAX_PDFS, each MAX_PDF_BYTES).
+    pdfs: tuple[Pdf, ...] = field(default=(), repr=False)
     # Why the server did not hand out this mail (IMAP NO or BAD). Then only its
     # headers are known, if any: it must not be matched, but read again later.
     unreadable: str | None = None
@@ -477,6 +497,7 @@ def _parse(uid: int, raw: bytes) -> IncomingMail:
         auto_submitted=(auto not in {"", "no"}) or bool(message.get("X-Autoreply")),
         bounce=bounce,
         attachments=tuple(_attachments(message)),
+        pdfs=tuple(_pdfs(message)),
     )
 
 
@@ -510,6 +531,43 @@ def _text(message: Message) -> str:
         plain = [unescape(_TAG_RE.sub(" ", h)) for h in html]
     joined = "\n".join(plain).replace("\xa0", " ")
     return "\n".join(_SPACE_RE.sub(" ", line).strip() for line in joined.splitlines())
+
+
+def _pdfs(message: Message) -> Iterator[Pdf]:
+    """The PDF files of a mail (also of a mail forwarded in it): by their type or
+    their name, and only if they start like a PDF."""
+    count = 0
+    for part in message.walk():
+        if part.is_multipart():
+            continue
+        name = part.get_filename() or ""
+        ctype = part.get_content_type()
+        if ctype not in {"application/pdf", "application/x-pdf"} and not (
+            name.lower().endswith(".pdf")
+            and ctype in {"application/octet-stream", "binary/octet-stream"}
+        ):
+            continue
+        data = part.get_payload(decode=True)  # broken base64 gives what it can, no error
+        if not isinstance(data, bytes) or not data.startswith(b"%PDF-"):
+            continue
+        if len(data) > MAX_PDF_BYTES:
+            continue
+        yield Pdf(pdf_name(name), data)
+        count += 1
+        if count >= MAX_PDFS:
+            return
+
+
+def pdf_name(raw: str) -> str:
+    """A file name safe to keep and to offer as a download: no path, no control
+    characters, at most MAX_PDF_NAME characters, ending in .pdf."""
+    name = raw.replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(c for c in name if c.isprintable() and c not in '"<>:|?*').strip(" .")
+    if not name.lower().endswith(".pdf"):
+        name = (name or "attachment") + ".pdf"
+    if len(name) > MAX_PDF_NAME:
+        name = name[: MAX_PDF_NAME - 4].rstrip(" .") + ".pdf"
+    return name
 
 
 def _attachments(message: Message) -> Iterator[str]:
@@ -618,6 +676,25 @@ class ImapReader:
             with contextlib.suppress(Exception):
                 client.logout()
 
+    def find(self, message_ids: list[str]) -> Iterator[tuple[str, IncomingMail | None]]:
+        """Each Message-ID with its mail in the folder, or None if it is not there any
+        more (or the server does not hand it out, or it is too large), in this order
+        and one at a time (one connection, read only). A Message-ID the app gave a mail
+        without one, ``<imap-VALIDITY-UID@gdpr-requests>``, is found by its uid while
+        the folder keeps that validity. Connecting and opening the folder happen here
+        and raise here; a connection lost later raises while iterating."""
+        client = self._factory(self._settings)
+        try:
+            typ, data = client.select(_quote(self._settings.folder), readonly=True)
+            if typ != "OK":
+                raise OSError(f"cannot open folder {self._settings.folder}: {data}")
+            validity = _response_code(client, "UIDVALIDITY")
+        except BaseException:
+            with contextlib.suppress(Exception):
+                client.logout()
+            raise
+        return _found(client, message_ids, validity)
+
     @staticmethod
     def _has_copy(client: Any, folder: str, message_id: str) -> bool:
         """Whether the folder holds a mail with this Message-ID. When in doubt: no (a
@@ -676,6 +753,7 @@ class ImapReader:
         uids = sorted(uids)[:MAX_MESSAGES_PER_CHECK]
         self._last_uid = max([since_uid, *uids])
         mails = []
+        held = 0
         for uid in uids:
             try:
                 mail = _read(client, uid, interesting, headers_first=headers_first)
@@ -692,6 +770,10 @@ class ImapReader:
                 # It is read again (the caller sets the position back), and the mails
                 # after it with it; their fetches would most likely fail as well.
                 self._last_uid = uid
+                break
+            held += sum(len(f.data) for f in mail.pdfs)
+            if held > MAX_PDF_BYTES_PER_CHECK:
+                self._last_uid = uid  # the mails after it come at the next check
                 break
         return mails
 
@@ -763,6 +845,41 @@ def _response_code(client: Any, name: str) -> str:
             value = data[0]
             return value.decode() if isinstance(value, bytes) else str(value)
     return ""
+
+
+def _found(
+    client: Any, message_ids: list[str], validity: str | None
+) -> Iterator[tuple[str, IncomingMail | None]]:
+    try:
+        for message_id in message_ids:
+            yield message_id, _find_one(client, message_id, validity)
+    finally:
+        with contextlib.suppress(Exception):
+            client.logout()
+
+
+def _find_one(client: Any, message_id: str, validity: str | None) -> IncomingMail | None:
+    own = _OWN_ID_RE.fullmatch(message_id)
+    if own is not None:
+        uids = [int(own.group(2))] if own.group(1) == validity else []
+    elif message_id.isascii() and _MSGID_RE.fullmatch(message_id):
+        try:
+            uids = _search(client, f"HEADER Message-ID {_quote(message_id)}")
+        except imaplib.IMAP4.abort:
+            raise
+        except imaplib.IMAP4.error:  # a NO or BAD answer: this one is skipped
+            return None
+    else:
+        return None  # IMAP commands are ASCII: such an id cannot be searched for
+    for uid in uids[:1]:
+        try:
+            if _fetch_size(client, uid) > MAX_BODY_BYTES:
+                return None
+            raw = _fetch_part(client, uid, "BODY.PEEK[]")
+        except Unreadable:
+            return None
+        return parse(uid, raw) if raw is not None else None
+    return None
 
 
 def _search(client: Any, criteria: str) -> list[int]:

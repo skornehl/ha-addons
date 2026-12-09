@@ -8,6 +8,7 @@ are only ever drafts.
 from __future__ import annotations
 
 import calendar
+import contextlib
 import json
 import logging
 import re
@@ -25,8 +26,16 @@ from typing import Any, Protocol
 from . import letters, pdf, profiles, replies, webforms
 from .config import Config, Identity
 from .directory import ACCESS_ONLY, CLOSED_PREFIX, REMOVED, REMOVED_NOTE, Broker, Element, name_key
-from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
-from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Message, Request, Store
+from .mailbox import IncomingMail, MaybeSent, NotSent, Pdf, Sender, Unreadable
+from .store import (
+    OPEN_STATUSES,
+    STATUSES,
+    WAITING_STATUSES,
+    Message,
+    NoRoom,
+    Request,
+    Store,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,6 +86,14 @@ META_DELETED_MAILS = "deleted_mail_ids"
 MAX_DELETED_MAILS = 2000
 # The own addresses whose old mails were last turned into your answers (adopt_own_answers).
 META_ADOPTED = "own_answers_adopted"
+# The PDF attachments of the mails stored before 0.14.0 are looked up in the mailbox
+# once (Store.pdf_lookups): this many mails per check, a mail given up after that
+# many failed lookups.
+PDF_BACKFILL_BATCH = 25
+PDF_LOOKUP_TRIES = 3
+# All PDF files kept together (in /data, so in every backup); later ones stay in the
+# mailbox only.
+MAX_PDF_TOTAL_BYTES = 300_000_000
 # Statuses the overview hides, as you chose them on the page: "done,sent".
 META_HIDDEN_STATUSES = "hidden_statuses"
 META_PROFILES = "profile_checks"  # "<person>/<slug>" -> found, checked, by (profiles)
@@ -243,6 +260,7 @@ class Tracker:
         self._undeleted: set[int] = set()  # unsent requests the store could not delete
         self._apply_failures: dict[int, int] = {}
         self._sent_failures: dict[int, int] = {}  # the same for the sent folder
+        self._pdfs_full_told = False  # the warning that no more PDFs are kept
         self._skipped: deque[str] = deque(maxlen=MAX_SKIPPED)
         self._search = search
         # "<person>/<slug>" -> the profile link a search found: shown until a restart,
@@ -1452,6 +1470,97 @@ class Tracker:
         _LOGGER.info("%d mails from your own addresses are now your answers", len(found))
         return len(found)
 
+    # PDF attachments ------------------------------------------------------------------
+
+    def delete_attachment(self, attachment_id: int) -> Request:
+        """Delete one PDF kept with a company's mail (the page's button)."""
+        with self.lock:
+            request_id = self.store.attachment_request(attachment_id)
+            if request_id is None:
+                raise KeyError("this attachment is gone already")
+            request = self.store.get(request_id)
+            if request is None:
+                raise KeyError("its request is gone")
+            self.store.delete_attachment(attachment_id)
+        _LOGGER.info("Deleted a PDF attachment of %s on your word", request.reference)
+        self._reporter.changed()
+        return request
+
+    def _keep_pdfs(self, row: int, files: tuple[Pdf, ...]) -> int:
+        """Keep the PDFs of a stored company mail (in /data only); returns how many."""
+        kept = 0
+        for file in files:
+            try:
+                if self.store.add_attachment(
+                    row, file.name, file.data, max_total=MAX_PDF_TOTAL_BYTES
+                ):
+                    kept += 1
+            except NoRoom:
+                if not self._pdfs_full_told:
+                    self._pdfs_full_told = True
+                    _LOGGER.warning(
+                        "The PDF attachments kept take %d MB, the most the app keeps; "
+                        "new ones stay in the mailbox only",
+                        MAX_PDF_TOTAL_BYTES // 1_000_000,
+                    )
+        return kept
+
+    def pdf_backfill_pending(self) -> bool:
+        return bool(self.store.pdf_lookups(1))
+
+    def backfill_pdfs(self, reader: Any) -> int:
+        """Once after the update to 0.14.0: the PDF attachments of the company mails
+        stored before (they kept only the text), read again from the mailbox while the
+        mail is still there, PDF_BACKFILL_BATCH mails per check. Returns the number of
+        files kept. A failure counts against the first mail not looked up yet."""
+        queued = self.store.pdf_lookups(PDF_BACKFILL_BATCH)
+        if not queued:
+            return 0
+        kept = 0
+        done: set[str] = set()
+        # Connecting fails for all mails alike: that counts against none of them.
+        found = reader.find(list(dict.fromkeys(m for _r, m in queued)))
+        try:
+            with contextlib.closing(found):
+                for message_id, mail in found:
+                    with self.lock:  # one mail id can be stored with several requests
+                        for row, stored_id in queued:
+                            if stored_id == message_id:
+                                kept += self._backfill_row(row, message_id, mail)
+                    done.add(message_id)
+        except Exception:
+            rest = [row for row, message_id in queued if message_id not in done]
+            if rest and self.store.pdf_lookup_failed(rest[0]) >= PDF_LOOKUP_TRIES:
+                self.store.pdf_lookup_done(rest[0])
+                _LOGGER.warning(
+                    "A stored mail could not be looked up in the mailbox %d times; "
+                    "its PDF attachments are not read again",
+                    PDF_LOOKUP_TRIES,
+                )
+            raise
+        finally:
+            if kept:
+                _LOGGER.info("Kept %d PDF attachments of earlier mails", kept)
+                self._reporter.changed()
+        if not self.store.pdf_lookups(1):
+            _LOGGER.info("PDF attachments of earlier mails: all looked up")
+        return kept
+
+    def _backfill_row(self, row: int, message_id: str, mail: IncomingMail | None) -> int:
+        # Still queued and still that mail: a row deleted meanwhile (with its request)
+        # left the queue, and a new mail may have its id now.
+        stored = self.store.message(row)
+        if (
+            not self.store.pdf_lookup_queued(row)
+            or stored is None
+            or stored.direction != "in"
+            or stored.message_id != message_id
+        ):
+            return 0
+        kept = self._keep_pdfs(row, mail.pdfs) if mail is not None else 0
+        self.store.pdf_lookup_done(row)
+        return kept
+
     # letters by post ----------------------------------------------------------------
 
     def _printed(self) -> dict[str, tuple[str, date]]:
@@ -2308,6 +2417,7 @@ class Tracker:
             body=mail.text[:20000],
             classification=verdict.status,
         )
+        self._keep_pdfs(row, mail.pdfs)
         if verdict.note == replies.NOTICE_NOTE:
             return row  # a delay report or read receipt is kept, but it is no answer
         values: dict[str, Any] = {"reply_at": (mail.date or now).isoformat(timespec="seconds")}

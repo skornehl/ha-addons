@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0
+
+- PDF attachments of the companies' mails are kept with the request (in the app's database in `/data` only): listed on the request's page, **Download** and **Delete** for each, deleted with the request too. Up to 10 PDFs per mail of up to 20 MB each, a file on several mails kept once, 300 MB in all; mails of a request are read whole up to 25 MB (was 5 MB).
+- The mails kept before as text only are queued by the update and get their PDFs from the mailbox once (by Message-ID, read only, 25 per check, given up after three failed lookups) while the mail is still there.
+
 ## 0.13.0
 
 - Growbots Inc. (it only keeps business contact data) and RocketReach (its Datenanfragen.de record named its EU representative VeraSafe, no data broker) are off the list for good: 26 more address brokers instead of 28. Their open requests close themselves with the note "Closed: company removed from the list." (no admonition, no re-send), and no list update brings them back. RocketReach's web form is gone too.
