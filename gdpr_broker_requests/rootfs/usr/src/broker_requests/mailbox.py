@@ -4,6 +4,7 @@ messages are read with BODY.PEEK, so nothing is marked as read or moved.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
 import email
@@ -645,16 +646,26 @@ class ImapReader:
                 client.logout()
 
     def test(self) -> None:
-        """Log in and open the folder without reading anything."""
+        """Log in and open the folder without reading anything. A folder that does not
+        open is reported with the folders the server has."""
         client = self._factory(self._settings)
         try:
-            typ, data = client.select(_quote(self._settings.folder), readonly=True)
-            if typ != "OK":
-                raise OSError(f"cannot open folder {self._settings.folder}: {data}")
-            if self._settings.sent_folder:
-                typ, data = client.select(_quote(self._settings.sent_folder), readonly=True)
+            for folder in (self._settings.folder, self._settings.sent_folder):
+                if not folder:
+                    continue
+                data: Any
+                try:
+                    typ, data = client.select(_quote(folder), readonly=True)
+                except imaplib.IMAP4.abort:
+                    raise
+                except imaplib.IMAP4.error as err:  # a BAD answer
+                    typ, data = "NO", str(err)
+                except UnicodeEncodeError:  # imaplib sends commands as ASCII
+                    typ, data = "NO", "the name has letters beyond ASCII"
                 if typ != "OK":
-                    raise OSError(f"cannot open folder {self._settings.sent_folder}: {data}")
+                    message = f"cannot open folder {folder}: {data}"
+                    listing = _folder_listing(client)
+                    raise OSError(f"{message}; {listing}" if listing else message)
         finally:
             with contextlib.suppress(Exception):
                 client.logout()
@@ -880,6 +891,91 @@ def _find_one(client: Any, message_id: str, validity: str | None) -> IncomingMai
             return None
         return parse(uid, raw) if raw is not None else None
     return None
+
+
+# LIST answer: (flags) "separator" name, the name quoted, an atom or a literal.
+_LIST_RE = re.compile(rb'\((?P<flags>[^)]*)\)\s+(?P<sep>NIL|"(?:[^"\\]|\\.)*")\s+(?P<name>.*)')
+_SPECIAL_USE = ("\\sent", "\\drafts", "\\trash", "\\junk", "\\archive")
+MAX_LISTED_FOLDERS = 40
+
+
+def _folder_listing(client: Any) -> str | None:
+    """'folders on the server (separator "."): INBOX, INBOX.Sent (sent), ...' from an
+    IMAP LIST, or None if LIST does not work. Folders that cannot be opened
+    (\\Noselect) are left out; a name with other than ASCII letters also shows how
+    to write it in the options (modified UTF-7, RFC 3501 5.1.3)."""
+    try:
+        typ, data = client.list()
+        if typ != "OK" or not data:
+            return None
+        entries = [e for e in (_list_entry(item) for item in data) if e is not None]
+    except Exception:
+        return None
+    if not entries:
+        return None
+    separators = {sep for sep, _name, _flags in entries if sep}
+    # The folders with a role (sent, trash, ...) first: they must not be cut off.
+    entries.sort(key=lambda e: not any(f in e[2] for f in _SPECIAL_USE))
+    names = []
+    for _sep, raw, flags in entries:
+        if "\\noselect" in flags or "\\nonexistent" in flags:
+            continue
+        shown = decode_folder(raw)
+        if shown != raw:
+            shown += f" (option: {raw})"
+        roles = [f[1:] for f in _SPECIAL_USE if f in flags]
+        names.append(f"{shown} ({', '.join(roles)})" if roles else shown)
+    if not names:
+        return None
+    more = len(names) - MAX_LISTED_FOLDERS
+    listed = ", ".join(names[:MAX_LISTED_FOLDERS]) + (f", … ({more} more)" if more > 0 else "")
+    where = f' (separator "{separators.pop()}")' if len(separators) == 1 else ""
+    return f"folders on the server{where}: {listed}"
+
+
+def _list_entry(item: Any) -> tuple[str, str, set[str]] | None:
+    """(separator, raw name, lower-case flags) of one LIST line; None for anything else."""
+    literal = None
+    if isinstance(item, tuple):  # the name came as a literal
+        item, literal = item[0], item[1]
+    if not isinstance(item, bytes):
+        return None
+    found = _LIST_RE.fullmatch(item.strip())
+    if found is None:
+        return None
+    flags = {f.lower() for f in found["flags"].decode("ascii", "replace").split()}
+    sep = "" if found["sep"] == b"NIL" else _unquote(found["sep"])
+    name = found["name"]
+    if literal is not None and re.fullmatch(rb"\{\d+\}", name):
+        raw = bytes(literal).decode("utf-8", "replace")
+    elif name.startswith(b'"'):
+        raw = _unquote(name)
+    else:
+        raw = name.decode("utf-8", "replace")
+    return (sep, raw, flags) if raw else None
+
+
+def _unquote(quoted: bytes) -> str:
+    text = quoted.decode("utf-8", "replace")
+    if len(text) >= 2 and text[0] == text[-1] == '"':
+        text = re.sub(r"\\(.)", r"\1", text[1:-1])
+    return text
+
+
+def decode_folder(raw: str) -> str:
+    """A folder name as the server sends it (modified UTF-7) as readable text; the raw
+    name if it is not valid modified UTF-7."""
+
+    def piece(found: re.Match[str]) -> str:
+        if not found[1]:
+            return "&"
+        b64 = found[1].replace(",", "/")
+        return base64.b64decode(b64 + "=" * (-len(b64) % 4), validate=True).decode("utf-16-be")
+
+    try:
+        return re.sub(r"&([A-Za-z0-9+,]*)-", piece, raw)
+    except ValueError:  # bad base64 or UTF-16
+        return raw
 
 
 def _search(client: Any, criteria: str) -> list[int]:

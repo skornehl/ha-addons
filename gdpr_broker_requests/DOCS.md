@@ -464,8 +464,8 @@ before ContactOut's profile check.
 You may also answer a company from your own mail program. The app sees your
 answer in two ways:
 
-- **In the sent folder.** With `imap_sent_folder` set (e.g. `Sent` or
-  `Gesendet`), the app reads that folder too, read only like the inbox. A mail
+- **In the sent folder.** With `imap_sent_folder` set (as the server names
+  it, e.g. `Sent` or `INBOX.Sent`), the app reads that folder too, read only like the inbox. A mail
   there that answers in a request's thread (its `In-Reply-To` or `References`
   name the company's mail or one the app sent) or names the request's
   reference in its subject belongs to that request. The app reads only the
@@ -891,7 +891,7 @@ changes it.
 | `from_address` | your e-mail | Sender address, if it differs |
 | `imap_host`, `imap_port`, `imap_security`, `imap_username`, `imap_password` | port 993, `ssl` | Incoming mail; login defaults to the SMTP login |
 | `imap_folder` | `INBOX` | Folder the replies arrive in |
-| `imap_sent_folder` | | Your sent folder, e.g. `Sent`: the app reads your own answers to the companies from it (see [Your own answers](#your-own-answers)) and puts a copy of each mail it sends there, unless your provider filed one there itself (same Message-ID) |
+| `imap_sent_folder` | | Your sent folder, e.g. `Sent`: the app reads your own answers to the companies from it (see [Your own answers](#your-own-answers)) and puts a copy of each mail it sends there, unless your provider filed one there itself (same Message-ID). Write it as the server does, e.g. `INBOX.Sent`; if a folder does not open, the log at the start lists the server's folders |
 | `resend_months` | 6 | Re-send cycle, 0 = off |
 | `check_interval_minutes` | 30 | Mailbox check |
 | `send_pause_seconds` | 20 | Pause between two mails |

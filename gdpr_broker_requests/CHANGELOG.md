@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+
+- If `imap_folder` or `imap_sent_folder` does not open at the start, the log lists the folders the server has (with the separator, e.g. `INBOX.Sent`, and the sent folder marked), so the right name can be copied into the option. A name with umlauts also shows how to write it there.
+
 ## 0.14.0
 
 - PDF attachments of the companies' mails are kept with the request (in the app's database in `/data` only): listed on the request's page, **Download** and **Delete** for each, deleted with the request too. Up to 10 PDFs per mail of up to 20 MB each, a file on several mails kept once, 300 MB in all; mails of a request are read whole up to 25 MB (was 5 MB).
