@@ -437,3 +437,30 @@ def test_client_errors(error: Exception, expected: type[Exception]) -> None:
 
 def test_retry_waits_grow() -> None:
     assert (timedelta(minutes=10), timedelta(minutes=30)) == insights.RETRY_AFTER
+
+
+def test_a_held_notice_of_a_deleted_request_never_goes_out(
+    snapshot: Snapshot, clock: Clock
+) -> None:
+    """Row numbers of deleted mails come back for new ones: a held "needs you" notice
+    of a deleted request must not go out for the request whose mail got its number."""
+    rig, _reader = setup(snapshot, clock)
+    erasure = reply(rig)  # held, not sent yet
+    row = last_in(rig, erasure)
+    rig.tracker.delete_request(erasure.reference)
+    objection = rig.store.latest("acme", "objection", "max")
+    assert objection is not None
+    rig.store.update(objection.id, clock.now, status="action_needed")
+    reused = rig.store.add_message(
+        objection.id,
+        direction="in",
+        at=clock.now,
+        subject="AW",
+        sender="privacy@acme.example",
+        message_id="<other@acme.example>",
+        body="Bitte Ausweis.",
+        classification="action_needed",
+    )
+    assert reused == row
+    insights.flush_held(rig.store, rig.reporter)
+    assert rig.reporter.notifications == []

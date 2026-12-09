@@ -35,7 +35,7 @@ GDPR. So a person with the address traders only gets nothing from it. Ikadis
 Finance has no e-mail address in the database: the page has its letters to
 print and post (see [Letters by post](#letters-by-post)). With both packs on (the default), the
 first send is 27 mails to 16 companies per person; `more_address_brokers`
-adds 56 mails to 28 more companies, `more_credit_agencies` 4 mails to 4 more,
+adds 52 mails to 26 more companies, `more_credit_agencies` 4 mails to 4 more,
 `marketing_traders` 42 mails to 21 more.
 
 ### More address brokers
@@ -46,14 +46,14 @@ requests by e-mail and are in neither pack: Add Conti, Adresskontor
 (FirmenListe), AmazingHiring, Apollo.io, Arnold, Demmerer & Partner, B2B
 Monster, b2b-datenbank.de, beDirect, Contactout, Dealfront, Dun & Bradstreet
 Deutschland, E2Ma, Fabian Wolf – Data Services (adressbar), Geno Media Circle,
-Global Group TDA, Growbots, KASPR, Media Information Systems, N.F.O ("Me"
-app), Nexiga, panadress, RB Information Services, RocketReach, Sales.Rocks,
-SAZ Services, useArtemis, WINDATEN and ZoomInfo. That is 56 more mails per
-person; ContactOut's two go out only once it is known to have a profile of
+Global Group TDA, KASPR, Media Information Systems, N.F.O ("Me" app),
+Nexiga, panadress, RB Information Services, Sales.Rocks, SAZ Services,
+useArtemis, WINDATEN and ZoomInfo. That is 52 more mails per person; ContactOut's two go out only once it is known to have a profile of
 the person (see [ContactOut profile check](#contactout-profile-check)).
-Dealfront and RocketReach get mail at the address their own privacy
-notice names (`privacy@leadfeeder.com`, `privacy@rocketreach.co`), not the one
-of their Datenanfragen.de record.
+Dealfront gets mail at the address its own privacy notice names
+(`privacy@leadfeeder.com`), not the one of its Datenanfragen.de record.
+Growbots and RocketReach were on this list until 0.12.0 and are out for good
+(see [Broker list updates](#broker-list-updates)).
 
 Many of them trade business contact data (name, work e-mail and phone of
 people in companies) rather than home addresses, so they matter most if you
@@ -459,6 +459,74 @@ request's note says how many. Answered the same day, it stays. In detail:
 Not offered in `dry_run`, for a paused company, while a mail is on its way or
 before ContactOut's profile check.
 
+### Your own answers
+
+You may also answer a company from your own mail program. The app sees your
+answer in two ways:
+
+- **In the sent folder.** With `imap_sent_folder` set (e.g. `Sent` or
+  `Gesendet`), the app reads that folder too, read only like the inbox. A mail
+  there that answers in a request's thread (its `In-Reply-To` or `References`
+  name the company's mail or one the app sent) or names the request's
+  reference in its subject belongs to that request. The app reads only the
+  headers of the other mails there, never their text, and keeps nothing of
+  them. The first read goes back to the day of the oldest open request, once,
+  so answers you sent before this version count too.
+- **In the inbox.** A mail from one of your addresses (the mailbox's `email`,
+  and each person's `email`, `other_emails` and `reply_to`) found the same way,
+  or by the one reference its text names, e.g. a copy to yourself in CC or BCC.
+
+Such a mail is your answer, never the company's, even if it quotes the
+company's question. It shows as "Your answer (from your mail program)" among
+the messages, and the request waits for the company again ("Sent"):
+
+- **"Needs ID/action":** the deadline rests from the company's question (its
+  last mail that asked something; an acknowledgement after it does not count)
+  to the day of your answer, as with [Sending details](#sending-details) (the
+  same rules). The to-do item and "needs you" notification go away.
+- **"Reply received":** the company asked for nothing, so the deadline stays.
+
+The answer is only kept, and changes nothing, if the company asked again after
+it (an answer read only later, from the sent folder), if the request has
+another status, or if the company's mail it answers covered several persons'
+requests (a mail without a reference) and your subject names none of them. A
+forward (subject `WG:`/`Fwd:` or a "forwarded message" block), an away notice
+and a read receipt are no answers; a company's reply you forwarded from another
+mailbox of yours (see `reply_to`) stays the company's reply.
+
+**I answered.** The app did not see your answer (no sent folder set, or your
+mail is not in the thread)? Press **I answered** on the request's page with
+the day you answered (not before the company's mail): it has the same effect
+as an answer found in the sent folder.
+
+Mails from your addresses that earlier versions kept as the company's reply
+become yours at the next check (forwards stay as they are). A "Needs
+ID/action" or "Reply received" request changes as above if the latest of them
+came after the company's mail, and goes back to "Sent" if there is no company
+mail at all; anything else such a mail set before stays, so check those
+requests. This runs once, and again when you add an address to the options.
+
+### Deleting a request
+
+**Delete request** on a request's page, after one more question, removes the
+request and its mails from the app for good, for example when it went to a
+company that is no data broker. The app then does not send this kind of
+request to this company for this person again: not at the next run, not in a
+new cycle, not after a list update (not even under a new name with the same
+address). A later mail that names the deleted request or answers one of its
+mails is matched to no request. The overview lists such requests under
+**Deleted requests**; **Allow again** lets the app send it when it is due
+(at once, if there is no other request of that kind). Requests of earlier
+cycles and of other persons stay. The event `gdpr_broker_requests_deleted`
+names the request.
+
+### The overview
+
+Above the requests, **Show** lets you tick the statuses whose requests the
+overview lists, e.g. without "Done". The choice is kept (in `/data`, also
+after a restart) until you change it; the heading counts what is shown and
+what there is.
+
 ### Summaries by a local language model
 
 Optional: with `ollama_url` set to an [Ollama](https://ollama.com) server (the
@@ -509,8 +577,9 @@ weeks. If those pass too, the app tells you again and the page shows a
 complaint draft for the data protection authority. The app never sends the
 complaint.
 
-"Needs ID/action" stops the clock. With **Send details** it rests until you
-answer (see [Sending details](#sending-details)). If you sent what was asked
+"Needs ID/action" stops the clock. With **Send details**, your own answer
+from your mail program or **I answered** it rests until you answer (see
+[Sending details](#sending-details) and [Your own answers](#your-own-answers)). If you sent what was asked
 another way and set the status back to "Sent" or "Reply received" by hand, a
 new month starts. The same
 happens when you set an overdue request back (the company asked for the
@@ -564,14 +633,11 @@ app knows the form; it was checked by hand (read only, nothing was sent) on
 | --- | --- | --- | --- |
 | ContactOut | [contactout.com/optout](https://contactout.com/optout) | erasure | e-mail, then a link by mail; name and profile URL; human checks |
 | Dealfront | [privacycockpit.leadfeeder.com](https://privacycockpit.leadfeeder.com/?locale=de-DE) | erasure | e-mail, then a link by mail; you delete each record; hidden check |
-| Growbots | [Google form](https://forms.gle/S7vW6zXPwgtnZ9ZF9) | objection | e-mail; then the confirmation link in Growbots' mail |
 | infoscore | [selbstauskunft.experian.de](https://selbstauskunft.experian.de/) | access | name, birth date, addresses; image code; no ID document |
-| RocketReach | [VeraSafe form](https://verasafe.com/public-resources/contact-data-protection-representative/) | all three | name, e-mail, the request text; browser check |
 | ZoomInfo | [privacy request](https://www.zoominfo.com/trust-center/privacy-request) | all three | e-mail, country, the right; human check |
 
-All but Growbots' form have a human check (CAPTCHA, Turnstile), a link sent by
-mail or both, so the app never fills them in or sends them (Growbots' it may
-send, see below). When such a company
+All have a human check (CAPTCHA, Turnstile), a link sent by mail or both, so
+the app never fills them in or sends them. When such a company
 asks for its form ("Formular", "web form", "opt-out form", "privacy form",
 "Google Form", "privacy center" or "privacy cockpit"), the request needs
 action with the note "The company asks for its web form", and only then the
@@ -593,45 +659,16 @@ next. A mail that then asks you to confirm a link needs action with the note
 "asks for a confirmation": click the link in that mail.
 
 A form takes only the kinds listed. ContactOut's and Dealfront's forms only
-delete, Growbots' only takes the objection: for the other kinds the mailed
+delete: for the other kinds the mailed
 request stands, as the company's own privacy notice names the e-mail address
 for them, and the page says so. infoscore's auto-reply says it handles the
 mailed request too, so its form is only needed if it does not.
 
-**Sent by the app (optional).** Growbots' objection form has no human check
-and asks for the e-mail address only. With `submit_web_forms: true` (off by
-default, `send` mode only) the app sends it itself right after the mailbox
-check that found Growbots' answer: once, with the person's e-mail address and
-nothing else. It keeps the time, the form's address, the HTTP status and the
-text of the answer page as a message of the request, and Growbots has a month
-from that day again. If the form changed, got a human check or asks for a
-Google sign-in, the app sends nothing and leaves it to you: the note says
-why, and you get the box, the to-do item and a notification. Without a
-connection it tries again an hour later, three times in all. If the answer
-page does not confirm it, the app does not send it again; check it and send it
-by hand if needed. A form you marked as submitted yourself is not sent again.
-The app notes the submission before it sends, so it never sends twice, not
-even after a restart; if it stopped in between, the note says to check it and
-you get a notification.
-Until the app has tried, the page says it sends the form itself, and there is
-no to-do item or notification yet.
-Growbots says it usually does not handle requests from free mail addresses
-(Gmail and the like).
-
-**Confirmation link (optional).** Growbots then mails a link to confirm the
-request. With `open_confirmation_links: true` as well (off by default) the app
-opens it once, right after the mailbox check that found the mail, and only if
-all of this holds: the app sent the form itself (not you) at most 14 days
-before, the mail comes from Growbots' own domain (`growbots.com`), it has
-exactly one https link to `growbots.com` that looks like a confirmation, and a
-redirect stays on `growbots.com`. The app only opens the page and fills in
-nothing. Only if the page says the request is confirmed, Growbots has a
-month from that day again; the page is kept as proof, with the site's name but
-not the link and its token. Anything else stays with you: a page with a form,
-an error or no confirmation, a second link, another sender, a form you sent
-again by hand, or a second person's form sent within those 14 days, by the app
-or by you (which mail is whose?). Then the request needs action and you open the link in the mail
-yourself. A link is never opened twice.
+Until 0.12.0 the app could send Growbots' form itself and open the
+confirmation link of its mail (`submit_web_forms`, `open_confirmation_links`).
+Growbots is off the list since 0.13.0, so both options are gone. A value left
+in the options does nothing: Home Assistant notes in the Supervisor log that
+the option no longer exists, and the app's log says you can remove it.
 
 ### ContactOut profile check
 
@@ -719,13 +756,13 @@ the page lists the mails by company and then by person.
 
 Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `_deadline` (deadline day), `_overdue`, `_admonition_sent`,
-`_admonition_expired` and `_details_sent` (with `details`, the names of the
-details sent), each with `person` (the id), `broker`, `broker_slug`,
+`_admonition_expired`, `_details_sent` (with `details`, the names of the
+details sent) and `_deleted` (a request you deleted), each with `person` (the id), `broker`, `broker_slug`,
 `kind`, `reference`, `deadline` and `status` (an `_action_needed` for a
 letter-only company has `person`, `broker`, `broker_slug` and `reason`; a
 letter marked as posted fires `_sent` or `_admonition_sent` with `by_post:
 true`, a request marked as submitted via a web form `_sent` with `web_form:
-true`, and `by_app: true` when the app sent the form itself). Needing action, deadlines and the
+true`). Needing action, deadlines and the
 letter-only companies also create a notification in Home Assistant, and with
 `notify_service` (e.g. `notify.mobile_app_phone`) a push message.
 
@@ -736,7 +773,7 @@ and the app ticks it off once the step is resolved:
 
 | Item | When | Ticked off when |
 | --- | --- | --- |
-| `<id>: <company> – reply needed (<kind>)` | The company asked something (an ID document, more data) | The request no longer needs action: a new reply came, you sent details, or you set the status on the page |
+| `<id>: <company> – reply needed (<kind>)` | The company asked something (an ID document, more data) | The request no longer needs action: a new reply came, you sent details, answered from your mail program or pressed I answered, you deleted the request, or you set the status on the page |
 | `… – send the request by post (<kind>)` | The company takes letters only, asked for a letter, got the last request by post, or the mail bounced | You mark the letter as posted |
 | `… – send the admonition (<kind>)` | The deadline passed | The admonition went out or is marked as posted |
 | `… – consider a complaint (<kind>)` | The two weeks of the admonition passed too | The request is done or you set another status |
@@ -781,10 +818,13 @@ run**. Your own `custom_brokers` are not held. A company that only got a new
 slug but kept its address gets no second request; two companies that share a
 privacy mailbox each get their own.
 
-A company that cannot be reached at all is taken out for good: so far only
-blueleads GmbH (`4wave`), whose addresses both bounce. No update brings it
-back. When the app starts with such a version, it closes the open requests to
-that company ("Closed" on the page) with the note "Closed: company removed
+A company that cannot be reached, or should get no request, is taken out for
+good: blueleads GmbH (`4wave`), whose addresses both bounce, and since 0.13.0
+Growbots Inc. (`growbots`), which only keeps business contact data, and
+RocketReach (`rocketreach`), taken off on 2026-12-09 (its Datenanfragen.de
+record named VeraSafe, its EU representative, which is no data broker). No
+update brings them back. When the app starts with such a version, it closes the
+open requests to that company ("Closed" on the page) with the note "Closed: company removed
 from the list." and the reason; they get no reminder, admonition, to-do item
 or re-send, and no `_done` event. One you set back to an open status is closed
 again at the next check. A company of your own in `custom_brokers` is not
@@ -816,7 +856,7 @@ changes it.
 | `persons` → `reply_to` | the mailbox | Own reply address (not read by the app) |
 | `persons` → `representation` | `self` | `self`, `guardian` (minor) or `attorney` (power of attorney) |
 | `persons` → `address_brokers`, `credit_agencies` | on | Which packs apply to this person |
-| `persons` → `more_address_brokers` | off | The 28 more address brokers for this person |
+| `persons` → `more_address_brokers` | off | The 26 more address brokers for this person |
 | `persons` → `more_credit_agencies` | off | The 4 more credit agencies for this person |
 | `persons` → `marketing_traders` | off | The 21 lead and marketing data traders for this person |
 | `exclude_brokers` | | Slugs to leave out for everybody (pausing is on the page) |
@@ -825,15 +865,13 @@ changes it.
 | `from_address` | your e-mail | Sender address, if it differs |
 | `imap_host`, `imap_port`, `imap_security`, `imap_username`, `imap_password` | port 993, `ssl` | Incoming mail; login defaults to the SMTP login |
 | `imap_folder` | `INBOX` | Folder the replies arrive in |
-| `imap_sent_folder` | | Folder for a copy of each sent mail, e.g. `Sent` (leave empty if your provider stores sent mail itself) |
+| `imap_sent_folder` | | Your sent folder, e.g. `Sent`: the app reads your own answers to the companies from it (see [Your own answers](#your-own-answers)) and puts a copy of each mail it sends there, unless your provider filed one there itself (same Message-ID) |
 | `resend_months` | 6 | Re-send cycle, 0 = off |
 | `check_interval_minutes` | 30 | Mailbox check |
 | `send_pause_seconds` | 20 | Pause between two mails |
 | `ha_mqtt_discovery` | on | Sensors through MQTT |
 | `notify_service` | | Optional push notification service |
 | `todo_entity` | | Optional to-do list for the steps that wait for you, e.g. `todo.gdpr_requests` |
-| `submit_web_forms` | off | Send a company's [web form](#web-forms) without a human check itself (Growbots' objection form), once, in `send` mode only |
-| `open_confirmation_links` | off | After a form the app sent itself, open the confirmation link of the company's mail once: only on the company's own domain, within 14 days; needs `submit_web_forms` |
 | `brave_search_api_key` | | Optional key of the Brave Search API: the app checks itself whether ContactOut has a profile of a person who writes for themselves, in `send` mode only; see [ContactOut profile check](#contactout-profile-check) |
 | `ollama_url` | | Optional Ollama server, e.g. `http://76e18fb5-ollama:11434`: a local language model summarizes the companies' mails; see [Summaries](#summaries-by-a-local-language-model) |
 | `ollama_model` | `qwen2.5:7b` | The model that reads the mails |
@@ -850,5 +888,5 @@ ships snapshot `19bf3b5` of 2026-11-29. The `more-address-brokers`,
 selection from that data, not Datenanfragen.de packs. Where a company's own privacy policy names a different
 privacy address, the app uses that one; the snapshot records the page and the
 day it was read. MyGimi is an exception: its privacy address did not work
-(see [Marketing traders](#marketing-traders)). blueleads is out of every list
-for good.
+(see [Marketing traders](#marketing-traders)). blueleads, Growbots and
+RocketReach are out of every list for good.

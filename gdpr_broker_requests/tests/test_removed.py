@@ -111,3 +111,27 @@ def test_other_companies_off_the_list_stay_open(
     rig.tracker.set_brokers([blueleads()])
     assert rig.tracker.close_removed() == []
     assert {r.broker_slug for r in rig.store.open()} == {BLUELEADS, "listco"}
+
+
+def test_growbots_is_removed_for_good(snapshot: Snapshot, clock: Clock) -> None:
+    """Growbots keeps business contact data only (2026-12-09): no request, and its open
+    ones close without admonition or re-send."""
+    assert "growbots" in directory.REMOVED
+    assert "growbots" not in {b.slug for b in directory.brokers(snapshot, packs=directory.PACKS)}
+    growbots = broker(
+        "growbots", "privacy@growbots.example", name="Growbots Inc.", packs=(PACK_ADDRESS_BROKERS,)
+    )
+    cfg = config.from_mapping(options())
+    rig = Rig(snapshot, cfg, clock, brokers=[growbots, other()])
+    rig.tracker.send_due()
+    objection = rig.store.latest("growbots", "objection", "max")
+    assert objection is not None and objection.status == "sent"
+    rig.tracker.set_brokers([other()])  # the list as the app now has it
+    rig.tracker.check_deadlines()
+    closed = rig.store.by_reference(objection.reference)
+    assert closed is not None and closed.status == "done"
+    assert closed.status_note is not None
+    assert closed.status_note.startswith(directory.REMOVED_NOTE)
+    assert "business contact data" in closed.status_note
+    clock.advance(days=400)
+    assert "growbots" not in {p.broker.slug for p in rig.tracker.due()}

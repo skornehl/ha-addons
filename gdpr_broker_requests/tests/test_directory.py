@@ -31,7 +31,8 @@ def test_bundled_snapshot_is_complete(snapshot: Snapshot) -> None:
 
 def test_bundled_more_address_brokers(snapshot: Snapshot) -> None:
     more = snapshot.packs["more-address-brokers"]
-    assert len(more) == len(set(more)) == 28
+    assert len(more) == len(set(more)) == 26
+    assert not set(more) & set(directory.REMOVED)  # growbots, rocketreach: out for good
     source = set(snapshot.packs["address-brokers"]) | set(snapshot.packs["credit-agencies"])
     assert not source & set(more)
     assert all(snapshot.companies[slug].get("email") for slug in more)
@@ -116,12 +117,13 @@ def test_pack_choice_exclude_and_custom(snapshot: Snapshot) -> None:
 
 def test_more_address_brokers_on_request(snapshot: Snapshot) -> None:
     out = directory.brokers(snapshot, packs=directory.PACKS)
-    assert len(out) == 17 + 28 + 4 + 21
+    assert len(out) == 17 + 26 + 4 + 21
+    assert not {"growbots", "rocketreach"} & {b.slug for b in out}  # removed for good
     panadress = next(b for b in out if b.slug == "panadress")
     assert panadress.packs == ("more-address-brokers",)
     assert panadress.by_email
     only = directory.brokers(snapshot, packs=["more-address-brokers"], exclude=["panadress"])
-    assert len(only) == 27
+    assert len(only) == 25
     assert {b.packs for b in only} == {("more-address-brokers",)}
 
 
@@ -193,8 +195,8 @@ def test_own_pack_members_come_from_the_image(tmp_path: Path) -> None:
 
 def test_bundled_checked_corrections(snapshot: Snapshot) -> None:
     own = set(snapshot.packs["more-credit-agencies"]) | set(snapshot.packs["marketing-traders"])
-    # and two more address brokers whose own privacy notice names another address
-    assert set(snapshot.checked) == own | {"dealfront-group-gmbh", "rocketreach"}
+    # and one more address broker whose own privacy notice names another address
+    assert set(snapshot.checked) == own | {"dealfront-group-gmbh"}
     for fix in snapshot.checked.values():
         assert fix["source"].startswith(("https://", "http://"))
         assert fix["checked"] in {"2026-12-07", "2026-12-08"}
@@ -203,7 +205,6 @@ def test_bundled_checked_corrections(snapshot: Snapshot) -> None:
     )
     more = {b.slug: b for b in directory.brokers(snapshot, packs=["more-address-brokers"])}
     assert more["dealfront-group-gmbh"].email == "privacy@leadfeeder.com"
-    assert more["rocketreach"].email == "privacy@rocketreach.co"
     assert demda.email == "koehler@demda.de"  # info@demda.de in the Datenanfragen.de record
     assert snapshot.companies["demda"]["email"] == "info@demda.de"
     assert demda.postal_address is not None

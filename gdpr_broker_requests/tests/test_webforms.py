@@ -28,8 +28,6 @@ CONFIRM_LINK = (
 
 def traders() -> list[Any]:
     return [
-        broker("growbots", "privacy@growbots.example", name="Growbots Inc.",
-               packs=(PACK_ADDRESS_BROKERS,)),
         broker("contactout", "support@contactout.example", name="Contactout Limited",
                packs=(PACK_ADDRESS_BROKERS,)),
         broker("zoominfo", "privacy@zoominfo.example", name="Zoom Information, Inc.",
@@ -101,14 +99,16 @@ def _fake_request(slug: str, kind: str) -> Request:
 
 def test_a_reply_asking_for_a_known_form_points_to_it(snapshot: Snapshot, clock: Clock) -> None:
     rig = sent_rig(snapshot, clock)
-    request = ask_for_form(rig, "growbots", "objection")
+    request = ask_for_form(rig, "zoominfo", "objection")
     assert request.status == "action_needed"
     assert request.status_note == webforms.FORM_NOTE
-    assert webforms.asks_for_form(request) is webforms.FORMS["growbots"]
+    assert webforms.asks_for_form(request) is webforms.FORMS["zoominfo"]
     steps = {s.key: s for s in todo.tracker_steps(rig.tracker)}
-    step = steps[todo.step_key("max", "growbots", "objection", todo.STEP_FORM)]
-    assert step.summary == todo.summary("max", "Growbots Inc.", "fill in the web form (objection)")
-    assert webforms.FORMS["growbots"].url in step.description
+    step = steps[todo.step_key("max", "zoominfo", "objection", todo.STEP_FORM)]
+    assert step.summary == todo.summary(
+        "max", "Zoom Information, Inc.", "fill in the web form (objection)"
+    )
+    assert webforms.FORMS["zoominfo"].url in step.description
     # the to-do never carries personal data
     for text in (step.summary, step.description):
         assert NAME not in text and EMAIL not in text
@@ -116,19 +116,19 @@ def test_a_reply_asking_for_a_known_form_points_to_it(snapshot: Snapshot, clock:
 
 def test_a_form_that_does_not_take_the_kind(snapshot: Snapshot, clock: Clock) -> None:
     rig = sent_rig(snapshot, clock)
-    before = rig.store.latest("growbots", "erasure", "max")
+    before = rig.store.latest("contactout", "objection", "max")
     assert before is not None
     page = web.render_request(app_for(rig, snapshot), "", before.reference)
-    assert page is not None and "Web form" not in page  # Growbots never mentioned it
-    request = ask_for_form(rig, "growbots", "erasure")  # Growbots' form takes objections only
+    assert page is not None and "Web form" not in page  # ContactOut never mentioned it
+    request = ask_for_form(rig, "contactout", "objection")  # its form only deletes
     assert request.status == "action_needed"
     assert request.status_note == webforms.OTHER_FORM_NOTE
     assert webforms.asks_for_form(request) is None
     keys = {s.key for s in todo.tracker_steps(rig.tracker)}
-    assert todo.step_key("max", "growbots", "erasure", todo.STEP_REPLY) in keys
+    assert todo.step_key("max", "contactout", "objection", todo.STEP_REPLY) in keys
     page = web.render_request(app_for(rig, snapshot), "", request.reference)
     assert page is not None
-    assert webforms.FORMS["growbots"].by_mail in page.replace("&#x27;", "'")
+    assert webforms.FORMS["contactout"].by_mail in page.replace("&#x27;", "'")
     assert "Open the form" not in page
 
 
@@ -176,7 +176,6 @@ def test_no_form_box_until_the_company_asks(snapshot: Snapshot, clock: Clock) ->
     for slug, kind in (
         ("zoominfo", "erasure"),
         ("contactout", "objection"),
-        ("growbots", "erasure"),
     ):
         request = rig.store.latest(slug, kind, "max")
         assert request is not None
@@ -245,14 +244,7 @@ def test_someone_else_and_missing_values(snapshot: Snapshot) -> None:
     )
     assert infoscore["Geburtsdatum"] == webforms.NOT_IN_OPTIONS
     assert infoscore["Frühere Anschriften"] == webforms.NOT_IN_OPTIONS
-    # VeraSafe's "Your ..." fields: who writes; ContactOut's "Full name": whose profile
-    rocketreach = dict(
-        (f.label, v)
-        for f, v in webforms.values(
-            webforms.FORMS["rocketreach"], child, _fake_request("rocketreach", "erasure"), "T"
-        )
-    )
-    assert rocketreach["Your First Name / Your Last Name"] == NAME  # the parent
+    # ContactOut's "Full name": whose profile
     contactout = dict(
         (f.label, v)
         for f, v in webforms.values(
@@ -318,7 +310,7 @@ def test_marking_it_submitted_is_refused_when_it_makes_no_sense(
 
 def test_the_page_action_marks_it(snapshot: Snapshot, clock: Clock) -> None:
     rig = sent_rig(snapshot, clock)
-    request = ask_for_form(rig, "growbots", "objection")
+    request = ask_for_form(rig, "zoominfo", "objection")
     app = app_for(rig, snapshot)
     form = {
         "action": "form_submitted",
@@ -385,14 +377,14 @@ def test_a_confirmation_link_after_the_form_is_no_new_form_ask(
     snapshot: Snapshot, clock: Clock
 ) -> None:
     rig = sent_rig(snapshot, clock)
-    request = ask_for_form(rig, "growbots", "objection")
+    request = ask_for_form(rig, "zoominfo", "objection")
     rig.tracker.mark_form_submitted(request.reference, clock.today())
     clock.advance(hours=1)
-    after = ask_for_form(rig, "growbots", "objection", CONFIRM_LINK)
+    after = ask_for_form(rig, "zoominfo", "objection", CONFIRM_LINK)
     assert after.status == "action_needed"
     assert after.status_note == "The broker asks for a confirmation."
     keys = {s.key for s in todo.tracker_steps(rig.tracker)}
-    assert todo.step_key("max", "growbots", "objection", todo.STEP_REPLY) in keys
+    assert todo.step_key("max", "zoominfo", "objection", todo.STEP_REPLY) in keys
 
 
 @pytest.mark.parametrize(
@@ -414,7 +406,7 @@ def test_more_ways_to_say_form(snapshot: Snapshot, clock: Clock, text: str) -> N
 def test_a_form_without_reasons_keeps_the_plain_note() -> None:
     # infoscore's form takes access only and has no by_mail text: the classifier's note
     assert webforms.form_note("infoscore", "objection") is None
-    assert webforms.form_note("growbots", "erasure") == webforms.OTHER_FORM_NOTE
+    assert webforms.form_note("contactout", "objection") == webforms.OTHER_FORM_NOTE
     assert webforms.form_note("zoominfo", "access") == webforms.FORM_NOTE
 
 

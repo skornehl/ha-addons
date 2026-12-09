@@ -310,15 +310,20 @@ class Store:
     def by_reference(self, reference: str) -> Request | None:
         return self._one("SELECT * FROM requests WHERE reference = ?", (reference,))
 
-    def by_message_ids(self, message_ids: Iterable[str]) -> list[Request]:
+    def by_message_ids(
+        self, message_ids: Iterable[str], *, any_direction: bool = False
+    ) -> list[Request]:
+        """The requests one of these mails belongs to: the request's own mail or one
+        sent later (with ``any_direction`` also one the company sent)."""
         ids = list(dict.fromkeys(m for m in message_ids if m))[:MAX_LOOKUP_IDS]
         if not ids:
             return []
         marks = ",".join("?" for _ in ids)
+        direction = "" if any_direction else "direction = 'out' AND "
         return self._all(
             f"SELECT * FROM requests WHERE message_id IN ({marks})"  # noqa: S608 - only marks
-            f" OR id IN (SELECT request_id FROM messages WHERE direction = 'out'"
-            f" AND message_id IN ({marks}))",
+            f" OR id IN (SELECT request_id FROM messages WHERE {direction}"
+            f"message_id IN ({marks}))",
             (*ids, *ids),
         )
 
@@ -413,6 +418,22 @@ class Store:
                 ),
             )
         return int(cursor.lastrowid or 0)
+
+    def incoming_senders(self) -> list[tuple[int, int, str | None]]:
+        """Every incoming mail as (row id, request id, sender), without its text."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, request_id, sender FROM messages WHERE direction = 'in' ORDER BY id"
+            ).fetchall()
+        return [(int(r[0]), int(r[1]), r[2]) for r in rows]
+
+    def relabel_message(self, row: int, *, direction: str, classification: str | None) -> None:
+        """Change what a stored mail counts as (e.g. your own answer, not the company's)."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE messages SET direction = ?, classification = ? WHERE id = ?",
+                (direction, classification, row),
+            )
 
     def delete_message(self, request_id: int, message_id: str) -> None:
         """Remove a stored outgoing mail that did not go out after all."""

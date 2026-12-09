@@ -20,7 +20,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from email.headerregistry import Address
 from email.message import EmailMessage, Message
 from email.utils import getaddresses, parsedate_to_datetime
@@ -42,10 +42,6 @@ _MSGID_RE = re.compile(r"<[^<>\s]+>")
 # In-Reply-To plus the newest References; a thread never needs more.
 MAX_REFERENCES = 20
 _TAG_RE = re.compile(r"<[^>]+>")
-_HREF_RE = re.compile(r"""href\s*=\s*["']?(https://[^"'\s>]+)""", re.IGNORECASE)
-_URL_RE = re.compile(r"https://[^\s<>\"']+")
-MAX_LINKS = 50
-MAX_LINK_LENGTH = 2000
 _SPACE_RE = re.compile(r"[ \t\r\f\v]+")
 
 
@@ -61,8 +57,6 @@ class IncomingMail:
     auto_submitted: bool = False
     bounce: bool = False
     attachments: tuple[str, ...] = field(default=())
-    # https links of the mail (plain text and HTML hrefs), for a confirmation link
-    links: tuple[str, ...] = field(default=())
     # Why the server did not hand out this mail (IMAP NO or BAD). Then only its
     # headers are known, if any: it must not be matched, but read again later.
     unreadable: str | None = None
@@ -480,7 +474,6 @@ def _parse(uid: int, raw: bytes) -> IncomingMail:
         in_reply_to=tuple(refs),
         date=date,
         text=_text(message),
-        links=_links(message),
         auto_submitted=(auto not in {"", "no"}) or bool(message.get("X-Autoreply")),
         bounce=bounce,
         attachments=tuple(_attachments(message)),
@@ -517,32 +510,6 @@ def _text(message: Message) -> str:
         plain = [unescape(_TAG_RE.sub(" ", h)) for h in html]
     joined = "\n".join(plain).replace("\xa0", " ")
     return "\n".join(_SPACE_RE.sub(" ", line).strip() for line in joined.splitlines())
-
-
-def _links(message: Message) -> tuple[str, ...]:
-    """The https links of the text and HTML parts, in order, at most MAX_LINKS."""
-    found: list[str] = []
-    for part in message.walk():
-        if part.is_multipart() or part.get_content_disposition() == "attachment":
-            continue
-        ctype = part.get_content_type()
-        if ctype not in {"text/plain", "text/html"}:
-            continue
-        payload = part.get_payload(decode=True)
-        if not isinstance(payload, bytes):
-            continue
-        try:
-            text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
-        except (LookupError, ValueError):
-            text = payload.decode("utf-8", errors="replace")
-        pattern = _HREF_RE if ctype == "text/html" else _URL_RE
-        for match in pattern.finditer(text):
-            link = unescape(match.group(1) if pattern is _HREF_RE else match.group(0))
-            if len(link) <= MAX_LINK_LENGTH and link not in found:
-                found.append(link)
-            if len(found) >= MAX_LINKS:
-                return tuple(found)
-    return tuple(found)
 
 
 def _attachments(message: Message) -> Iterator[str]:
@@ -589,15 +556,32 @@ class ImapReader:
         since_uid: int | None,
         uid_validity: str | None = None,
         interesting: Callable[[IncomingMail], bool] = lambda _mail: True,
+        *,
+        folder: str | None = None,
+        first_since: date | None = None,
+        headers_first: bool = False,
     ) -> list[IncomingMail]:
         """Messages after ``since_uid`` (None: none yet, start from now), oldest first.
 
-        ``interesting`` sees the headers of a large message and decides whether its
-        body is read too.
+        ``interesting`` sees the headers of a large message (with ``headers_first``:
+        of every message) and decides whether its body is read too; a message it does
+        not want comes with its headers only.
+
+        ``folder``: another folder than the settings' (the sent folder). ``first_since``:
+        the first read starts with the messages of that day and later instead of from
+        now (after the folder was rebuilt it starts from now, as without it).
         """
         client = self._factory(self._settings)
         try:
-            return self._fetch(client, since_uid, uid_validity, interesting)
+            return self._fetch(
+                client,
+                since_uid,
+                uid_validity,
+                interesting,
+                folder=folder or self._settings.folder,
+                first_since=first_since,
+                headers_first=headers_first,
+            )
         finally:
             with contextlib.suppress(Exception):
                 client.logout()
@@ -618,12 +602,15 @@ class ImapReader:
                 client.logout()
 
     def append_sent(self, message: EmailMessage) -> None:
-        """Put a copy of a sent message into the sent folder, if one is set."""
+        """Put a copy of a sent message into the sent folder, if one is set, unless the
+        provider filed it there itself (a mail with its Message-ID is there already)."""
         folder = self._settings.sent_folder
         if not folder:
             return
         client = self._factory(self._settings)
         try:
+            if self._has_copy(client, folder, str(message.get("Message-ID") or "")):
+                return
             client.append(
                 _quote(folder), "(\\Seen)", imaplib.Time2Internaldate(time.time()), bytes(message)
             )
@@ -631,20 +618,52 @@ class ImapReader:
             with contextlib.suppress(Exception):
                 client.logout()
 
+    @staticmethod
+    def _has_copy(client: Any, folder: str, message_id: str) -> bool:
+        """Whether the folder holds a mail with this Message-ID. When in doubt: no (a
+        second copy is better than none)."""
+        found = _MSGID_RE.findall(message_id)
+        if not found:
+            return False
+        try:
+            typ, _data = client.select(_quote(folder), readonly=True)
+            if typ != "OK":
+                return False
+            return bool(_search(client, f"HEADER Message-ID {_quote(found[0])}"))
+        except (imaplib.IMAP4.abort, OSError):
+            raise
+        except Exception:
+            return False
+
     def _fetch(
         self,
         client: Any,
         since_uid: int | None,
         uid_validity: str | None,
         interesting: Callable[[IncomingMail], bool],
+        *,
+        folder: str,
+        first_since: date | None = None,
+        headers_first: bool = False,
     ) -> list[IncomingMail]:
-        typ, data = client.select(_quote(self._settings.folder), readonly=True)
+        typ, data = client.select(_quote(folder), readonly=True)
         if typ != "OK":
-            raise OSError(f"cannot open folder {self._settings.folder}: {data}")
+            raise OSError(f"cannot open folder {folder}: {data}")
         validity = _response_code(client, "UIDVALIDITY")
         uidnext = int(_response_code(client, "UIDNEXT") or 0)
         self._uid_validity = validity
-        if since_uid is None or (uid_validity and validity and validity != uid_validity):
+        rebuilt = bool(uid_validity and validity and validity != uid_validity)
+        if since_uid is None and first_since is not None:
+            # First read: the messages of that day and later, in parts if there are many.
+            found = _search(client, f"SINCE {_imap_date(first_since)}")
+            if not found:
+                if not uidnext:
+                    uids = _search(client, "ALL")
+                    uidnext = (max(uids) + 1) if uids else 1
+                self._last_uid = uidnext - 1
+                return []
+            since_uid = min(found) - 1
+        elif since_uid is None or rebuilt:
             # First check or the folder was rebuilt: start from here, old mail stays unread.
             if not uidnext:
                 uids = _search(client, "ALL")
@@ -659,7 +678,7 @@ class ImapReader:
         mails = []
         for uid in uids:
             try:
-                mail = _read(client, uid, interesting)
+                mail = _read(client, uid, interesting, headers_first=headers_first)
             except (imaplib.IMAP4.abort, OSError):
                 raise  # the connection is gone: the whole check runs again later
             except Exception as err:  # NO or BAD for this mail, or a bug: this mail only
@@ -697,14 +716,19 @@ def _unreadable(client: Any, uid: int, reason: str) -> IncomingMail:
 
 
 def _read(
-    client: Any, uid: int, interesting: Callable[[IncomingMail], bool]
+    client: Any,
+    uid: int,
+    interesting: Callable[[IncomingMail], bool],
+    *,
+    headers_first: bool = False,
 ) -> IncomingMail | None:
-    """The mail, or None if it is gone (deleted since the search).
+    """The mail, or None if it is gone (deleted since the search). A large one (with
+    ``headers_first`` any one) only with its headers unless ``interesting`` wants it.
 
     Raises Unreadable when the server refuses a fetch.
     """
     size = _fetch_size(client, uid)
-    if size > SCAN_BODY_BYTES:
+    if headers_first or size > SCAN_BODY_BYTES:
         headers = _fetch_part(client, uid, "BODY.PEEK[HEADER]")
         if headers is None:
             return None
@@ -718,6 +742,14 @@ def _read(
             return mail
     raw = _fetch_part(client, uid, "BODY.PEEK[]")
     return parse(uid, raw) if raw is not None else None
+
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _imap_date(day: date) -> str:
+    """A day as IMAP SEARCH wants it (RFC 3501 date: 7-Dec-2026), whatever the locale."""
+    return f"{day.day}-{_MONTHS[day.month - 1]}-{day.year}"
 
 
 def _quote(folder: str) -> str:

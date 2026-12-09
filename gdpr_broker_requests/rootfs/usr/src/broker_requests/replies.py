@@ -603,6 +603,25 @@ def classify(mail: IncomingMail, kind: str) -> Verdict:
     return Verdict(REPLY, "Reply received; read it and set the status.")
 
 
+# A forward: the subject starts with a forward marker (not with a reply's), or the
+# text holds the header block mail programs put above a forwarded mail.
+_FORWARD_SUBJECT_RE = re.compile(r"^\s*(?:fwd?|wg|wtr|tr)\s*(?:\[\d+\])?\s*:", re.IGNORECASE)
+_REPLY_SUBJECT_RE = re.compile(r"^\s*(?:re|aw|antw|sv|vs)\s*(?:\[\d+\])?\s*:", re.IGNORECASE)
+_FORWARD_TEXT_RE = re.compile(
+    r"-{2,}\s*(?:forwarded message|weitergeleitete nachricht)\s*-{2,}"
+    r"|^\s*(?:begin forwarded message|anfang der weitergeleiteten nachricht)\s*:",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def is_forward(subject: str, text: str) -> bool:
+    """Whether a mail forwards another one (say a company's reply you forwarded from
+    another mailbox of yours) rather than answering it."""
+    if _FORWARD_SUBJECT_RE.match(subject):
+        return True
+    return not _REPLY_SUBJECT_RE.match(subject) and bool(_FORWARD_TEXT_RE.search(text))
+
+
 def references_in(mail: IncomingMail) -> list[str]:
     found = REFERENCE_RE.findall(mail.subject) + REFERENCE_RE.findall(mail.text)
     return list(dict.fromkeys(found))

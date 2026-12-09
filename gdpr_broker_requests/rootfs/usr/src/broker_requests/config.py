@@ -71,6 +71,10 @@ class ConfigError(ValueError):
     """Raised when the options are missing or invalid."""
 
 
+# Options of earlier versions that do nothing now (the Supervisor drops them too).
+GONE_OPTIONS = ("submit_web_forms", "open_confirmation_links")
+
+
 @dataclass(frozen=True, repr=False)
 class Identity:
     """One person requests are made for.
@@ -144,10 +148,6 @@ class Config:
     ha_mqtt_discovery: bool = True
     notify_service: str | None = None
     todo_entity: str | None = None  # the to-do list for the steps you have to take
-    # Send a known web form without a human check by itself (Growbots), mode send only.
-    submit_web_forms: bool = False
-    # Open the confirmation link in the mail after such a form, once, on the company's domain.
-    open_confirmation_links: bool = False
     # Your own Brave Search API key: the app checks itself whether a company such as
     # ContactOut has a profile of a person who writes for themselves (see profiles).
     brave_search_api_key: str = field(default="", repr=False)
@@ -282,18 +282,12 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     pause = _int(options, "send_pause_seconds", 20, (1, 600), problems)
 
     discovery = _bool(options, "ha_mqtt_discovery", True, problems)
-    submit_forms = _bool(options, "submit_web_forms", False, problems)
-    open_links = _bool(options, "open_confirmation_links", False, problems)
-    if (submit_forms or open_links) and not sending:
-        warnings.append(
-            "submit_web_forms and open_confirmation_links only work in mode send: the dry run "
-            "sends no form and opens no link"
-        )
-    if open_links and not submit_forms:
-        warnings.append(
-            "open_confirmation_links only opens links after a form the app sent itself: turn "
-            "on submit_web_forms too"
-        )
+    for gone in GONE_OPTIONS:
+        if options.get(gone) not in (None, False, ""):
+            warnings.append(
+                f"{gone} is gone since 0.13.0 (it was only for Growbots' form, and Growbots "
+                "is off the list): it does nothing, you can remove it"
+            )
     brave_key = _text(options, "brave_search_api_key")
     if brave_key and not sending:
         warnings.append(
@@ -335,8 +329,6 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         ha_mqtt_discovery=discovery,
         notify_service=notify_service,
         todo_entity=todo_entity,
-        submit_web_forms=submit_forms,
-        open_confirmation_links=open_links,
         brave_search_api_key=brave_key,
         ollama_url=ollama_url,
         ollama_model=ollama_model,

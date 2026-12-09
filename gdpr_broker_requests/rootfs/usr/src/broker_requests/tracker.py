@@ -8,7 +8,6 @@ are only ever drafts.
 from __future__ import annotations
 
 import calendar
-import hashlib
 import json
 import logging
 import re
@@ -16,7 +15,6 @@ import sqlite3
 import threading
 import time
 import traceback
-import urllib.parse
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -29,13 +27,15 @@ from .config import Config, Identity
 from .directory import ACCESS_ONLY, CLOSED_PREFIX, REMOVED, REMOVED_NOTE, Broker, Element, name_key
 from .mailbox import IncomingMail, MaybeSent, NotSent, Sender, Unreadable
 from .store import OPEN_STATUSES, STATUSES, WAITING_STATUSES, Message, Request, Store
-from .webclient import Http, UrllibHttp
 
 _LOGGER = logging.getLogger(__name__)
 
 ADMONITION_DAYS = 14
 META_IMAP_UID = "imap_last_uid"
 META_IMAP_VALIDITY = "imap_uid_validity"
+# Where reading the sent folder (imap_sent_folder) stands, like the two above.
+META_SENT_UID = "imap_sent_last_uid"
+META_SENT_VALIDITY = "imap_sent_uid_validity"
 # Letters by post the user was told about: "person/slug/kind/cycle" keys.
 META_POST_NOTICE = "post_due_notice"
 # Both hold "person/slug" keys (a company is new for each person on its own).
@@ -47,16 +47,17 @@ META_PAUSED = "paused_brokers"
 # JSON {"person/slug/kind/cycle": [reference, day printed]}, so the paper and the
 # request agree, and a reply to the paper is not lost.
 META_POST_REFERENCES = "post_references"
-# Confirmation links waiting to be opened once: {"<reference>": "<url>"}.
-META_CONFIRM_LINKS = "confirmation_links"
 DETAILS_CLASSIFICATION = "details"  # an answer with details the company asked for
+OWN_ANSWER = "own answer"  # your answer from your mail program, seen in the mailbox
+# The statuses in which your answer makes a request wait for the company again.
+WAITS_FOR_YOU = ("action_needed", "reply_received")
 
 
-# Delivery reports: no answer of the company
 class DetailsNotSent(ValueError):
     """The mail server refused the details: nothing went out, nothing changed."""
 
 
+# Delivery reports: no answer of the company
 _DAEMON = re.compile(r"(?i)^(mailer-daemon|postmaster)$")
 # Nobody reads mail to these
 _NOT_A_PERSON = re.compile(r"(?i)^(mailer-daemon|postmaster)$|no[-_.]?reply|do[-_.]?not[-_.]?reply")
@@ -67,24 +68,20 @@ DETAIL_NAMES = {  # for notes and the log; the mail uses letters.DETAIL_LABELS
     "other_emails": "other e-mail addresses",
     "phone": "phone number",
 }
+# Requests you deleted on the page: {"<person>/<slug>/<kind>": {"on": day, "company":
+# name}}. The app does not send that request again until you allow it again.
+META_DELETED = "deleted_requests"
+# The references and Message-IDs of deleted requests and their mails: a mail that
+# names one is not matched to another request of the company by its domain.
+META_DELETED_MAILS = "deleted_mail_ids"
+MAX_DELETED_MAILS = 2000
+# The own addresses whose old mails were last turned into your answers (adopt_own_answers).
+META_ADOPTED = "own_answers_adopted"
+# Statuses the overview hides, as you chose them on the page: "done,sent".
+META_HIDDEN_STATUSES = "hidden_statuses"
 META_PROFILES = "profile_checks"  # "<person>/<slug>" -> found, checked, by (profiles)
 SEARCH_RETRY = timedelta(days=1)  # a profile search that got no answer is tried again
 PROFILE_FIRST = "first check whether {company} has a profile (see the overview)"
-META_OPENED_LINKS = "confirmation_links_opened"  # hashes: a link is never opened twice
-MAX_OPENED_LINKS = 200
-# What a form or link the app handled resets, as a letter by post does.
-_RESTART = {
-    "reminded_at": None,
-    "overdue_at": None,
-    "admonition_text": None,
-    "admonition_sent_at": None,
-    "admonition_deadline": None,
-    "admonition_reminded_at": None,
-    "admonition_posted_on": None,
-}
-# A web form the network kept from sending: tried again after this, at most FORM_TRIES times.
-FORM_RETRY = timedelta(hours=1)
-FORM_TRIES = 3
 # How far back the day a letter was posted may be.
 POST_DAYS_BACK = 60
 # After a failed login or connection, sending pauses 5 min, then 10, 20, ... up to 6 h.
@@ -222,7 +219,6 @@ class Tracker:
         sleep: Callable[[float], Any] = time.sleep,
         local_today: Callable[[], date] | None = None,
         stopping: Callable[[], bool] = lambda: False,
-        web: Callable[[], Http] = UrllibHttp,
         search: profiles.Search | None = None,
     ) -> None:
         self.cfg = cfg
@@ -246,16 +242,13 @@ class Tracker:
         self._last_accepted: datetime | None = None
         self._undeleted: set[int] = set()  # unsent requests the store could not delete
         self._apply_failures: dict[int, int] = {}
+        self._sent_failures: dict[int, int] = {}  # the same for the sent folder
         self._skipped: deque[str] = deque(maxlen=MAX_SKIPPED)
-        self._web = web
-        self._form_tries: dict[str, tuple[int, datetime]] = {}
-        self._forms_tried: set[str] = set()  # sent or about to be, in this process
         self._search = search
         # "<person>/<slug>" -> the profile link a search found: shown until a restart,
         # never stored (the search's terms allow only transient storage)
         self._found_links: dict[str, str] = {}
         self._search_next: dict[str, datetime] = {}  # searches that failed: not before
-        self._unfinished_told: set[str] = set()  # forms begun without an answer, told
         # Takes a "needs you" notification to send it once the mail is read (insights):
         # (message row id, key, title, message) -> True if it took it.
         self.notice_hold: Callable[[int, str, str, str], bool] | None = None
@@ -458,12 +451,24 @@ class Tracker:
         return [p for p in self._planned() if not p.by_post]
 
     def _planned(self) -> list[Planned]:
-        """Every request due now, by e-mail or by post."""
+        """Every request due now, by e-mail or by post (none you deleted, see
+        ``delete_request``)."""
         today = self._today()
+        deleted = self.deleted()
+        # A company deleted under the slug it had before a list update: by its address.
+        deleted_to = set()
+        for key, entry in deleted.items():
+            who, slug, kind = [*key.split("/"), "", ""][:3]
+            if entry.get("to") and slug not in self.brokers:
+                deleted_to.add((who, entry["to"].lower(), kind))
         out = []
         for person in self.cfg.persons:
             for broker in self.brokers.values():
                 for kind in letters.plan(broker, person.packs):
+                    if f"{person.key}/{broker.slug}/{kind}" in deleted or (
+                        broker.email and (person.key, broker.email.lower(), kind) in deleted_to
+                    ):
+                        continue
                     latest = self.store.latest(broker.slug, kind, person.key)
                     if latest is None and broker.email:
                         earlier = self.store.latest_to(broker.email, kind, person.key)
@@ -1052,23 +1057,30 @@ class Tracker:
             moment = moment.replace(tzinfo=UTC)
         return self._today() - (now.astimezone().date() - moment.astimezone().date())
 
-    def details_rest(self, request: Request, mail: Message, today: date) -> int:
-        """The days the deadline rests for an answer sent today (Art. 12(6) GDPR; EDPB
-        Guidelines 01/2022 para. 159): from the company's question to the answer.
+    def _asked_day(self, request: Request, mail: Message, answered: date) -> date:
+        """The day of the company's question: from its Date header, but no earlier than
+        the request or the last mail you sent before it, and no later than the answer."""
+        sent = [
+            self._day_of(m.at)
+            for m in self.store.messages(request.id)
+            if m.direction == "out" and m.id < mail.id
+        ]
+        return min(max([self._day_of(mail.at), request.sent_date, *sent]), answered)
+
+    def details_rest(self, request: Request, mail: Message, answered: date) -> int:
+        """The days the deadline rests for an answer of ``answered`` (Art. 12(6) GDPR;
+        EDPB Guidelines 01/2022 para. 159): from the company's question to the answer.
 
         None unless the request waits for you ("Needs ID/action"): a second answer to
         the same question, or one nobody asked for, does not move it. None if the
         company asked only after the deadline: it did not ask "without undue delay".
-        The question's day comes from its Date header, so it counts no earlier than the
-        request or the last mail you sent, and no later than today.
         """
         if request.status != "action_needed":
             return 0
-        sent = [self._day_of(m.at) for m in self.store.messages(request.id) if m.direction == "out"]
-        asked = min(max([self._day_of(mail.at), request.sent_date, *sent]), today)
+        asked = self._asked_day(request, mail, answered)
         if asked > request.deadline_date:
             return 0
-        return (today - asked).days
+        return (answered - asked).days
 
     def send_details(
         self, reference: str, details: Iterable[str], text: str, digest: str
@@ -1104,7 +1116,7 @@ class Tracker:
             names = [DETAIL_NAMES[d] for d in letters.DETAIL_LABELS if d in chosen]
             if text.strip():
                 names.append("your text")
-            values = self._details_values(request, mail, today, now)
+            values = self._answer_values(request, mail, today, now)
             values["status_note"] = (
                 f"Details sent on {today:%d.%m.%Y} ({', '.join(names)}). " + values["status_note"]
             )
@@ -1150,45 +1162,49 @@ class Tracker:
             f"{done.deadline_date:%d.%m.%Y}",
         )
         self._reporter.event("details_sent", {**self._event_data(done), "details": sorted(chosen)})
-        if request.status == "action_needed" and done.status != "action_needed":
-            self._reporter.dismiss(f"request_{reference}")  # "needs you"
-        if done.status == "overdue" and request.overdue_at is None:
-            # It asked after the deadline, before the deadline check came: overdue
-            # now, told as the check would have.
-            self._reporter.event("overdue", {**self._event_data(done), "status": "overdue"})
-            self._notify_deadlines([], [done], [])
+        self._answered(request, done)
         self._reporter.changed()
         return done
 
-    def _details_values(
-        self, request: Request, mail: Message, today: date, now: datetime
+    def _answer_values(
+        self, request: Request, mail: Message, answered: date, now: datetime
     ) -> dict[str, Any]:
-        """What changes on the request when its details go out (note: the reason)."""
+        """What changes on the request when you answer the company's question
+        (``mail``) on ``answered``, with Send details or from your mail program."""
+        today = self._today()
         if request.status != "action_needed":
             return {
                 "status_note": 'The request did not wait for you ("Needs ID/action"), so '
                 f"the deadline stays {request.deadline_date:%d.%m.%Y}."
             }
-        rested = self.details_rest(request, mail, today)
+        rested = self.details_rest(request, mail, answered)
         deadline = request.deadline_date + timedelta(days=rested)
+        days = "1 day" if rested == 1 else f"{rested} days"
         if deadline < today:
-            # It asked after the deadline: it stays overdue, a sent admonition with it.
+            # Asked after the deadline, or answered too late: overdue, a sent
+            # admonition stays.
+            late = self._asked_day(request, mail, answered) > request.deadline_date
             values: dict[str, Any] = {
                 "status": "overdue",
-                "status_note": "The company asked only after the deadline "
-                f"{request.deadline_date:%d.%m.%Y}, so it does not rest: overdue, "
-                "admonition draft ready.",
+                "status_note": (
+                    "The company asked only after the deadline "
+                    f"{request.deadline_date:%d.%m.%Y}, so it does not rest"
+                    if late
+                    else f"The deadline rested {days} (Art. 12(6) GDPR) and passed on "
+                    f"{deadline:%d.%m.%Y}"
+                )
+                + ": overdue, admonition draft ready.",
+                "deadline": deadline.isoformat(),
                 "overdue_at": request.overdue_at or now.isoformat(timespec="seconds"),
             }
             if not request.admonition_text:
                 values["admonition_text"] = self.admonition(request).body
             return values
-        days = "1 day" if rested == 1 else f"{rested} days"
         return {
             # Back to waiting for the company, as after set_status; a sent admonition
             # stays in the messages.
             "status": "sent",
-            "status_note": "The deadline rested while the company waited for them "
+            "status_note": "The deadline rested while the company waited for your answer "
             f"(Art. 12(6) GDPR): {days} added, now {deadline:%d.%m.%Y}.",
             "deadline": deadline.isoformat(),
             "reminded_at": request.reminded_at if rested == 0 else None,
@@ -1199,6 +1215,242 @@ class Tracker:
             "admonition_reminded_at": None,
             "admonition_posted_on": None,
         }
+
+    def _answered(self, before: Request, after: Request) -> None:
+        """Tell what your answer changed: "needs you" goes, overdue is told once."""
+        if before.status == "action_needed" and after.status != "action_needed":
+            self._reporter.dismiss(f"request_{after.reference}")  # "needs you"
+        if after.status == "overdue" and before.overdue_at is None:
+            # It asked after the deadline, before the deadline check came: overdue
+            # now, told as the check would have.
+            self._reporter.event("overdue", {**self._event_data(after), "status": "overdue"})
+            self._notify_deadlines([], [after], [])
+
+    # your own answers, from your mail program ------------------------------------------
+
+    def _is_own(self, sender: str | None) -> bool:
+        """Whether a mail comes from one of your addresses (the mailbox's, the persons')."""
+        address = parseaddr(sender or "")[1].strip().lower()
+        return bool(address) and address in {a.lower() for a in self._own_addresses() if a}
+
+    def _own_requests(self, mail: IncomingMail) -> tuple[list[Request], bool]:
+        """The requests your own mail belongs to, and whether it answers them for sure.
+
+        By its thread (it answers the company's mail or one the app sent), else by the
+        reference in its subject, else by the one reference its text names (only a copy
+        in the inbox has its text here). Never by a domain or a guess. A thread that
+        covers several persons' requests (a company mail without a reference, matched
+        by its domain) is only sure with one's reference in the subject; else the mail
+        is kept with each of them and changes none.
+        """
+        named = {
+            r.id: r
+            for ref in replies.REFERENCE_RE.findall(mail.subject)
+            if (r := self.store.by_reference(ref)) is not None
+        }
+        found = {r.id: r for r in self.store.by_message_ids(mail.in_reply_to, any_direction=True)}
+        if found:
+            if len({r.person_id for r in found.values()}) <= 1:
+                return list(found.values()), True
+            chosen = [r for key, r in found.items() if key in named]
+            return (chosen, True) if chosen else (list(found.values()), False)
+        if named:
+            return list(named.values()), True
+        in_text = [
+            r
+            for ref in dict.fromkeys(replies.REFERENCE_RE.findall(mail.text))
+            if (r := self.store.by_reference(ref)) is not None
+        ]
+        return (in_text if len(in_text) == 1 else []), True
+
+    def apply_own_mail(self, mail: IncomingMail) -> int:
+        """Your own mail to a company, from the sent folder or a copy in the mailbox:
+        kept as your answer, never read as the company's (``_apply_own_answer``).
+        Returns the number of requests it belongs to."""
+        if mail.auto_submitted or mail.bounce or replies.is_forward(mail.subject, mail.text):
+            # An automatic reply of your mailbox (an away notice, a read receipt) answers
+            # nothing, and a forward (to someone else) is no answer to the company.
+            return 0
+        count = 0
+        with self.lock:
+            requests, sure = self._own_requests(mail)
+            for request in requests:
+                if mail.message_id and (
+                    self.store.has_message(request.id, mail.message_id)
+                    or mail.message_id == request.message_id  # a mail the app sent
+                ):
+                    continue
+                self._apply_own_answer(request, mail, change=sure)
+                count += 1
+        return count
+
+    def _open_question(self, request: Request) -> Message | None:
+        """The company's mail your answer answers: for "Needs ID/action" its last mail
+        that asked something (an acknowledgement or auto-reply after it changes
+        nothing), else its last mail. Delivery reports do not count."""
+        mails = [
+            m
+            for m in self.store.messages(request.id)
+            if m.direction == "in" and not _DAEMON.search(self._local_part(m.sender))
+        ]
+        asked = [m for m in mails if m.classification == "action_needed"]
+        pool = asked if request.status == "action_needed" and asked else mails
+        return max(pool, key=lambda m: m.id) if pool else None
+
+    def _apply_own_answer(self, request: Request, mail: IncomingMail, *, change: bool) -> None:
+        """Keep your answer as your message. A request that waited for you ("Needs
+        ID/action", or "Reply received") waits for the company again
+        (``_own_answer_values``), unless the company asked again after your answer (read
+        later, from the sent folder) or it is not sure whose request it answers."""
+        now = self._clock()
+        at = _aware(mail.date or now)
+        question = self._open_question(request)
+        values = (
+            self._own_answer_values(
+                request, question, self._day_of(at.isoformat()), now, "from your mail program"
+            )
+            if change and question is not None and at >= _when(question)
+            else {}
+        )
+        with self.store.transaction():
+            self.store.add_message(
+                request.id,
+                direction="out",
+                at=at,
+                subject=mail.subject,
+                sender=mail.sender,
+                message_id=mail.message_id,
+                body=mail.text[:20000],
+                classification=OWN_ANSWER,
+            )
+            if values:
+                self.store.update(request.id, now, **values)
+        self._own_answer_told(request, "Your own answer to %s (%s) is read")
+
+    def _own_answer_values(
+        self, request: Request, question: Message | None, day: date, now: datetime, how: str
+    ) -> dict[str, Any]:
+        """The changes your answer of ``day`` brings: none unless the request waits for
+        you and the company wrote to it. "Needs ID/action": as with Send details, the
+        deadline rests from the question to the answer. "Reply received": the company
+        asked for nothing, so the deadline stays."""
+        if request.status not in WAITS_FOR_YOU or question is None:
+            return {}
+        answered = min(max(day, self._day_of(question.at)), self._today())
+        if request.status == "action_needed":
+            values = self._answer_values(request, question, answered, now)
+        else:
+            values = {
+                "status": "sent",
+                "status_note": 'The company asked for nothing ("Reply received"), so the '
+                f"deadline stays {request.deadline_date:%d.%m.%Y}.",
+            }
+        values["status_note"] = (
+            f"Your answer of {answered:%d.%m.%Y} {how}. " + values["status_note"]
+        )
+        return values
+
+    def _own_answer_told(self, request: Request, line: str) -> None:
+        after = self._reload(request)
+        _LOGGER.info(
+            line + "; status %s, deadline %s",
+            request.broker_name,
+            request.reference,
+            after.status,
+            f"{after.deadline_date:%d.%m.%Y}",
+        )
+        self._answered(request, after)
+        self._reporter.changed()
+
+    def answer_offered(self, request: Request) -> bool:
+        """Whether the page offers "I answered": the request waits for you, the company
+        wrote, and the person is still in the options."""
+        return (
+            request.status in WAITS_FOR_YOU
+            and self.cfg.person(request.person_id) is not None
+            and self._open_question(request) is not None
+        )
+
+    def answer_earliest(self, request: Request) -> date:
+        """The first day "I answered" takes: the day of the mail it answers."""
+        question = self._open_question(request)
+        return self._day_of(question.at) if question is not None else request.sent_date
+
+    def mark_answered(self, reference: str, day: date) -> Request:
+        """You answered the company on ``day`` in a way the app did not see (the page's
+        "I answered"): as your own answer from the sent folder, without a mail."""
+        with self.lock:
+            request = self.store.by_reference(reference)
+            if request is None:
+                raise KeyError(reference)
+            question = self._open_question(request)
+            if not self.answer_offered(request) or question is None:
+                raise ValueError("the request does not wait for an answer of yours")
+            if day > self._today():
+                raise ValueError("the day lies ahead")
+            asked = self._day_of(question.at)
+            if day < asked:
+                raise ValueError(f"the company's mail came only on {asked:%d.%m.%Y}")
+            now = self._clock()
+            values = self._own_answer_values(request, question, day, now, "(marked on the page)")
+            self.store.update(request.id, now, **values)
+        self._own_answer_told(request, "You marked an answer to %s (%s)")
+        return self._reload(request)
+
+    def adopt_own_answers(self) -> int:
+        """Mails from your own addresses kept as the company's replies (before 0.13.0,
+        or from an address added to the options since) become your answers. A request
+        whose latest of them came after the company's last mail waits for the company
+        again (see ``_apply_own_answer``). Returns how many mails changed."""
+        own = {a.lower() for a in self._own_addresses() if a}
+        mark = ",".join(sorted(own))
+        if self.store.get_meta(META_ADOPTED) == mark:
+            return 0  # done for these addresses: new mails of yours never come in as replies
+        found = []
+        for row, request_id, sender in self.store.incoming_senders():
+            if parseaddr(sender or "")[1].strip().lower() not in own:
+                continue
+            stored = self.store.message(row)
+            if stored is None or replies.is_forward(stored.subject or "", stored.body or ""):
+                continue  # a company's reply you forwarded from another mailbox of yours
+            found.append((row, request_id))
+        if not found:
+            self.store.set_meta(META_ADOPTED, mark)
+            return 0
+        with self.lock:
+            for row, _request_id in found:
+                self.store.relabel_message(row, direction="out", classification=OWN_ANSWER)
+            for request_id in sorted({request_id for _row, request_id in found}):
+                request = self.store.get(request_id)
+                if request is None:
+                    continue
+                mine = [
+                    m for m in self.store.messages(request_id) if m.classification == OWN_ANSWER
+                ]
+                if not mine or request.status not in WAITS_FOR_YOU:
+                    continue
+                last = max(mine, key=lambda m: (_when(m), m.id))
+                question = self._open_question(request)
+                now = self._clock()
+                if question is None:
+                    # Only your own mail was there, and it set the status: back to Sent.
+                    values: dict[str, Any] = {
+                        "status": "sent",
+                        "status_note": "Only your own mail was there, read as the company's "
+                        "reply before: back to Sent.",
+                    }
+                elif (_when(last), last.id) < (_when(question), question.id):
+                    continue  # the company wrote again after it
+                else:
+                    values = self._own_answer_values(
+                        request, question, self._day_of(last.at), now, "from your mail program"
+                    )
+                if values:
+                    self.store.update(request.id, now, **values)
+                    self._own_answer_told(request, "Your own answer to %s (%s) is read")
+            self.store.set_meta(META_ADOPTED, mark)
+        _LOGGER.info("%d mails from your own addresses are now your answers", len(found))
+        return len(found)
 
     # letters by post ----------------------------------------------------------------
 
@@ -1708,6 +1960,7 @@ class Tracker:
     def check_deadlines(self) -> None:
         """Reminder on the deadline day, overdue (with admonition draft) the day after."""
         self.close_removed()
+        self.adopt_own_answers()
         today = self._today()
         now = self._clock()
         stamp = now.isoformat(timespec="seconds")
@@ -1782,48 +2035,90 @@ class Tracker:
     # replies ----------------------------------------------------------------------
 
     def check_inbox(self, reader: Any) -> int:
-        """Read new mail and update matching requests. Returns the number of matches."""
-        last = self.store.get_meta(META_IMAP_UID)
-        validity = self.store.get_meta(META_IMAP_VALIDITY)
-        domains = {b.domain for b in self.brokers.values() if b.domain}
+        """Read new mail and update matching requests, then your answers in the sent
+        folder if one is set (``check_sent``). Returns the number of matches."""
+        return self._check_folder(reader, sent=False) + self.check_sent(reader)
 
-        def wanted(mail: IncomingMail) -> bool:
-            return (
-                bool(replies.references_in(mail))
-                or any(replies.domain_matches(mail.sender_domain, d) for d in domains)
-                or bool(self.store.by_message_ids(mail.in_reply_to))
-            )
+    def check_sent(self, reader: Any) -> int:
+        """Your own answers to the companies in the sent folder (``imap_sent_folder``):
+        mails in the thread of a request or with its reference in the subject, kept as
+        your answers (``apply_own_mail``). Only their headers are read unless they
+        belong to a request. The first read goes back to the oldest open request, once."""
+        if self.cfg.imap is None or not self.cfg.imap.sent_folder:
+            return 0
+        return self._check_folder(reader, sent=True)
+
+    def _check_folder(self, reader: Any, *, sent: bool) -> int:
+        uid_key, validity_key = (
+            (META_SENT_UID, META_SENT_VALIDITY) if sent else (META_IMAP_UID, META_IMAP_VALIDITY)
+        )
+        last = self.store.get_meta(uid_key)
+        validity = self.store.get_meta(validity_key)
+        options: dict[str, Any] = {}
+        folder = self.cfg.imap.sent_folder if self.cfg.imap is not None else None
+        if sent:
+            if not folder:
+                return 0
+
+            def wanted(mail: IncomingMail) -> bool:
+                return bool(self._own_requests(mail)[0])
+
+            # Answers to closed requests change nothing: from the oldest open one.
+            first = min((r.sent_date for r in self.store.open()), default=self._today())
+            options = {
+                "folder": folder,
+                "first_since": first,
+                "headers_first": True,
+            }
+        else:
+            domains = {b.domain for b in self.brokers.values() if b.domain}
+
+            def wanted(mail: IncomingMail) -> bool:
+                return (
+                    bool(replies.references_in(mail))
+                    or any(replies.domain_matches(mail.sender_domain, d) for d in domains)
+                    or bool(self.store.by_message_ids(mail.in_reply_to))
+                )
 
         mails: list[IncomingMail] = reader.fetch_new(
-            int(last) if last is not None else None, validity, wanted
+            int(last) if last is not None else None, validity, wanted, **options
         )
         position = reader.last_uid
+        failures = self._sent_failures if sent else self._apply_failures
         matched = 0
         for mail in mails:
             if not mail.message_id:  # so that reading it again cannot count it twice
-                mail.message_id = f"<imap-{reader.uid_validity or 0}-{mail.uid}@gdpr-requests>"
+                where = "sent-" if sent else ""
+                mail.message_id = (
+                    f"<imap-{where}{reader.uid_validity or 0}-{mail.uid}@gdpr-requests>"
+                )
             try:
                 if mail.unreadable is not None:
                     if mail.sender and not wanted(mail):
                         continue  # its headers show it is not for us
                     raise Unreadable(mail.unreadable)
-                matched += self.apply_mail(mail)
+                if sent:
+                    # Only the headers of a mail that is not for us were read.
+                    matched += self.apply_own_mail(mail) if wanted(mail) else 0
+                else:
+                    matched += self.apply_mail(mail)
             except Exception as err:
-                if self._apply_failed(mail, err):
+                if self._apply_failed(mail, err, sent=sent):
                     position = mail.uid - 1  # read it again at the next check
                     break
-            self._apply_failures.pop(mail.uid, None)
+            failures.pop(mail.uid, None)
         # Saved after the mails are applied: a crash in between reads them again.
-        self.store.set_meta(META_IMAP_UID, str(position))
-        self.store.set_meta(META_IMAP_VALIDITY, reader.uid_validity or None)
+        self.store.set_meta(uid_key, str(position))
+        self.store.set_meta(validity_key, reader.uid_validity or None)
         if matched:
             self._reporter.changed()
         return matched
 
-    def _apply_failed(self, mail: IncomingMail, err: Exception) -> bool:
+    def _apply_failed(self, mail: IncomingMail, err: Exception, *, sent: bool = False) -> bool:
         """Count a failure; True: stop and read the mail again, False: skip it."""
-        tries = self._apply_failures.get(mail.uid, 0) + 1
-        self._apply_failures[mail.uid] = tries
+        failures = self._sent_failures if sent else self._apply_failures
+        tries = failures.get(mail.uid, 0) + 1
+        failures[mail.uid] = tries
         kind = type(err).__name__
         _LOGGER.debug("Mail %d failed: %s", mail.uid, self.cfg.redact(traceback.format_exc()))
         if isinstance(err, (sqlite3.Error, OSError)):
@@ -1847,16 +2142,29 @@ class Tracker:
             )
             return True
         received = f"{mail.date:%d.%m.%Y}" if mail.date else "date unknown"
-        sender = mail.sender_domain or "an unknown sender"
-        line = (
-            f"A mail from {sender} ({received}) could not be {failed} and was skipped. "
-            "Read it in your mailbox and set the status by hand."
-        )
+        if sent:
+            line = (
+                f"A mail of yours in the sent folder ({received}) could not be {failed} and "
+                'was skipped. If it answers a company, press "I answered" on its request.'
+            )
+            key, title = f"skipped_sent_{mail.uid}", "GDPR requests: a sent mail was skipped"
+        else:
+            sender = mail.sender_domain or "an unknown sender"
+            line = (
+                f"A mail from {sender} ({received}) could not be {failed} and was skipped. "
+                "Read it in your mailbox and set the status by hand."
+            )
+            key, title = f"skipped_{mail.uid}", "GDPR requests: a reply was skipped"
         _LOGGER.warning(
-            "Mail %d could not be %s %d times (%s); skipped", mail.uid, failed, tries, kind
+            "%s %d could not be %s %d times (%s); skipped",
+            "Sent mail" if sent else "Mail",
+            mail.uid,
+            failed,
+            tries,
+            kind,
         )
         self._skipped.append(line)
-        self._reporter.notify(f"skipped_{mail.uid}", "GDPR requests: a reply was skipped", line)
+        self._reporter.notify(key, title, line)
         return False
 
     def inbox_started(self) -> bool:
@@ -1864,6 +2172,8 @@ class Tracker:
         return self.store.get_meta(META_IMAP_UID) is not None
 
     def apply_mail(self, mail: IncomingMail) -> int:
+        if self._is_own(mail.sender) and not replies.is_forward(mail.subject, mail.text):
+            return self.apply_own_mail(mail)  # yours (a copy to yourself), not the company's
         with self.lock:
             for reference in replies.references_in(mail):
                 if self.store.by_reference(reference) is None:
@@ -1878,6 +2188,10 @@ class Tracker:
                 ),
             )
             threaded = self._threaded(mail)
+            if not threaded and self._names_deleted(mail):
+                # It is about a request you deleted: not one of the company's others.
+                _LOGGER.info("Mail %d is about a request you deleted; not matched", mail.uid)
+                return 0
             if not threaded:
                 requests = self._named_person(requests, mail)
             # Found only by the sender's domain, for several requests or with several
@@ -1891,7 +2205,10 @@ class Tracker:
             )
             count = 0
             for request in requests:
-                if mail.message_id and self.store.has_message(request.id, mail.message_id):
+                if mail.message_id and (
+                    self.store.has_message(request.id, mail.message_id)
+                    or mail.message_id == request.message_id  # the app's own mail
+                ):
                     continue
                 self._apply_reply(request, mail, guessed=guessed)
                 count += 1
@@ -1943,8 +2260,6 @@ class Tracker:
         with self.store.transaction():  # the reply and the status together, or neither
             row = self._store_reply(request, mail, verdict, now)
         status = self._reply_status(request, verdict)
-        if status == "action_needed" and verdict.note == replies.CONFIRM_NOTE:
-            self._remember_link(request, mail, now)
         _LOGGER.info(
             "Reply from %s to %s (%s): %s",
             request.broker_name,
@@ -1956,8 +2271,6 @@ class Tracker:
         self._reporter.event("reply", data)
         if status == "action_needed" and request.status != "action_needed":
             self._reporter.event("action_needed", {**data, "reason": "reply"})
-            if self.form_by_app(self._reload(request)) is not None:
-                return  # the app sends the form itself; you hear if it cannot
             key = f"request_{request.reference}"
             title = f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you"
             message = (
@@ -2228,365 +2541,88 @@ class Tracker:
                 self._found_links.pop(key, None)  # you decided meanwhile
         return done
 
-    # web forms the app sends itself ----------------------------------------------
+    # manual changes ---------------------------------------------------------------
 
-    def web_forms(self) -> None:
-        """One run: send the forms companies asked for (submit_web_forms), then open
-        the confirmation links waiting (open_confirmation_links). Mode send only."""
-        if self.cfg.dry_run:
-            return
-        self._unfinished_forms()
-        if self.cfg.submit_web_forms:
-            self.submit_forms()
-        self.open_confirmation_links()
-
-    def _unfinished_forms(self) -> None:
-        """Tell you once about a form the app began to send without keeping the
-        answer (it stopped, or the database failed): it may have gone out."""
-        for request in self.store.open():
-            if (
-                request.reference in self._unfinished_told
-                or request.status != "action_needed"
-                or request.status_note != webforms.UNSURE_NOTE
-                or not self._app_messages(request, webforms.SENDING)
-                or self._app_messages(request, webforms.SUBMITTED)
-            ):
-                continue
-            self._unfinished_told.add(request.reference)
-            _LOGGER.warning(
-                "The web form of %s (%s) may have gone out, the app kept no answer; check it",
-                request.broker_name,
-                request.reference,
-            )
-            self._reporter.notify(
-                f"request_{request.reference}",
-                f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you",
-                f"The app began to send the web form of {request.broker_name} "
-                f"({request.reference}) but kept no answer. Check it on the app's page; the "
-                "app does not send it again.",
-            )
-
-    def form_by_app(self, request: Request) -> webforms.WebForm | None:
-        """The form the app sends itself for this request (submit_web_forms): the
-        company just asked for it, and neither the app nor you sent it yet."""
-        if not self.cfg.submit_web_forms or self.cfg.dry_run:
-            return None
-        form = webforms.waits_for_app(request)
-        if (
-            form is None
-            or request.reference in self._forms_tried
-            or self.cfg.person(request.person_id) is None
-            or self.request_paused(request)
-        ):
-            return None
-        if any(
-            self._app_messages(request, suffix)
-            for suffix in (webforms.SUBMITTED, webforms.NOT_SENT, webforms.SENDING)
-        ):
-            return None  # tried before, or submitted by hand
-        return form
-
-    def _app_messages(self, request: Request, suffix: str) -> list[Any]:
-        return [
-            m
-            for m in self.store.messages(request.id)
-            if m.direction == "out" and (m.classification or "").endswith(suffix)
-        ]
-
-    def submit_forms(self) -> list[Request]:
-        """Send each form the app may send itself (``auto``) that a company asked for.
-
-        Once per request: a form that went out, or that could not be sent for a
-        reason other than the network, is never tried again; you get the box on
-        the page instead.
-        """
-        done = []
-        now = self._clock()
-        for request in self.store.open():
-            form = self.form_by_app(request)
-            person = self.cfg.person(request.person_id)
-            if form is None or person is None:
-                continue
-            tries, after = self._form_tries.get(request.reference, (0, now))
-            if after > now:
-                continue
-            http = self._web()
-            try:
-                prepared = webforms.prepare(form, http, person.email)
-            except webforms.NotSent as err:
-                if err.retry and tries + 1 < FORM_TRIES:
-                    self._form_tries[request.reference] = (tries + 1, now + FORM_RETRY)
-                    _LOGGER.warning(
-                        "Could not send the web form of %s (%s): %s; trying again later",
-                        request.broker_name,
-                        request.reference,
-                        err.problem,
-                    )
-                    continue
-                self._form_tries.pop(request.reference, None)
-                done.append(self._form_not_sent(request, form, err.problem))
-                continue
-            self._form_tries.pop(request.reference, None)
-            # Never twice: noted (and committed) before anything goes out. If that
-            # fails, nothing is sent; if the app stops while sending, the note
-            # says to check it.
-            self._forms_tried.add(request.reference)
-            self._form_sending(request, form)
-            answer = webforms.send(form, http, prepared)
-            done.append(self._form_sent(request, form, answer))
-        if done:
-            self._reporter.changed()
-        return done
-
-    def _form_not_sent(self, request: Request, form: webforms.WebForm, problem: str) -> Request:
-        now = self._clock()
-        note = webforms.FAILED_NOTE.format(problem=problem)
-        with self.lock, self.store.transaction():
-            self.store.add_message(
-                request.id,
-                direction="out",
-                at=now,
-                subject=f"Web form {form.url}",
-                sender=None,
-                message_id=None,
-                body=f"The app did not send the web form {form.url}: {problem}.",
-                classification=f"{request.kind}{webforms.NOT_SENT}",
-            )
-            self.store.update(request.id, now, status_note=note)
-        _LOGGER.warning(
-            "Did not send the web form of %s (%s): %s; it is left to you",
-            request.broker_name,
-            request.reference,
-            problem,
-        )
-        self._reporter.notify(
-            f"request_{request.reference}",
-            f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you",
-            f"The app could not send the web form of {request.broker_name} "
-            f"({request.reference}): {problem}. The link and the values are on the app's page.",
-        )
-        return self._reload(request)
-
-    def _form_sending(self, request: Request, form: webforms.WebForm) -> None:
-        now = self._clock()
-        with self.lock, self.store.transaction():
-            self.store.add_message(
-                request.id,
-                direction="out",
-                at=now,
-                subject=f"Web form {form.url}",
-                sender=None,
-                message_id=None,
-                body=f"The app sends the web form {form.url} at "
-                f"{now.isoformat(timespec='seconds')}; what it answered follows.",
-                classification=f"{request.kind}{webforms.SENDING}",
-            )
-            self.store.update(request.id, now, status_note=webforms.UNSURE_NOTE)
-
-    def _form_sent(
-        self, request: Request, form: webforms.WebForm, answer: webforms.Answer
-    ) -> Request:
-        now = self._clock()
-        today = self._today()
-        body = (
-            f"{webforms.APP_SENT} {answer.url} at {now.isoformat(timespec='seconds')}, "
-            f"HTTP {answer.status}. Sent: the e-mail address only."
-        )
-        if answer.text:
-            body += f"\n\nWhat the form answered:\n{answer.text}"
-        values: dict[str, Any]
-        if answer.ok:
-            values = {
-                "status": "sent",
-                "status_note": webforms.APP_SENT_NOTE.format(day=f"{today:%d.%m.%Y}"),
-                "deadline": add_months(today, 1).isoformat(),
-                **_RESTART,
-            }
-        else:
-            values = {"status_note": webforms.UNSURE_NOTE}
-        with self.lock, self.store.transaction():
-            self.store.add_message(
-                request.id,
-                direction="out",
-                at=now,
-                subject=f"Web form {form.url}",
-                sender=None,
-                message_id=None,
-                body=body,
-                classification=f"{request.kind}{webforms.SUBMITTED}",
-            )
-            self.store.update(request.id, now, **values)
-        request = self._reload(request)
-        if answer.ok:
-            _LOGGER.info(
-                "Sent the %s request to %s via its web form (%s), deadline %s",
-                request.kind,
-                request.broker_name,
-                request.reference,
-                request.deadline,
-            )
-            data = {**self._event_data(request), "web_form": True, "by_app": True}
-            self._reporter.event("sent", data)
-        else:
-            _LOGGER.warning(
-                "Sent the web form of %s (%s), but %s; check it",
-                request.broker_name,
-                request.reference,
-                answer.problem,
-            )
-            self._reporter.notify(
-                f"request_{request.reference}",
-                f"GDPR request: {self._label(request.broker_name, request.person_id)} needs you",
-                f"The app sent the web form of {request.broker_name} ({request.reference}), but "
-                "its answer page did not confirm it. Check it on the app's page.",
-            )
-        return request
-
-    def _remember_link(self, request: Request, mail: IncomingMail, now: datetime) -> None:
-        """Note the confirmation link of a mail answering the app's own form, to open it
-        once in the next run (open_confirmation_links)."""
-        if not self.cfg.open_confirmation_links or self.cfg.dry_run:
-            return
-        form = webforms.form_for(request.broker_slug, request.kind)
-        if (
-            form is None
-            or not form.link_domains
-            or self._app_messages(request, webforms.LINK_OPENED)
-        ):
-            return
-        # now: when the app read it, not the mail's own Date (it may lack a time zone)
-        if not self._sent_by_app_lately(request, now):
-            return
-        # Which submission does it confirm? With another one of the same form, the
-        # app's or yours (two persons), the link is left to you.
-        others = [
-            r
-            for r in self.store.open()
-            if r.id != request.id
-            and webforms.form_for(r.broker_slug, r.kind) is form
-            and self._last_submission(r, now) is not None
-        ]
-        if others:
-            _LOGGER.info(
-                "%s sent a confirmation mail for %s; it is left to you (more than one form "
-                "the app sent)",
-                request.broker_name,
-                request.reference,
-            )
-            return
-        link = webforms.confirmation_link(form, mail.sender, mail.links)
-        if link is None:
-            _LOGGER.info(
-                "%s sent a confirmation mail for %s; it is left to you (no single link on its "
-                "own site)",
-                request.broker_name,
-                request.reference,
-            )
-            return
-        links = self._pending_links()
-        links[request.reference] = link
-        self.store.set_meta(META_CONFIRM_LINKS, json.dumps(links, sort_keys=True))
-
-    def _last_submission(self, request: Request, now: datetime) -> Any | None:
-        """The request's last web form submission (the app's or yours), if it is at
-        most LINK_DAYS old."""
-        sent = self._app_messages(request, webforms.SUBMITTED)
-        if not sent:
-            return None
-        last = max(sent, key=lambda m: m.at)
-        age = now - datetime.fromisoformat(last.at)
-        return last if timedelta(0) <= age <= timedelta(days=webforms.LINK_DAYS) else None
-
-    def _sent_by_app_lately(self, request: Request, now: datetime) -> bool:
-        """The request's last web form submission is the app's own, within LINK_DAYS."""
-        last = self._last_submission(request, now)
-        return last is not None and (last.body or "").startswith(webforms.APP_SENT)
-
-    def _opened_links(self) -> list[str]:
+    def deleted(self) -> dict[str, dict[str, str]]:
+        """Requests you deleted: "<person>/<slug>/<kind>" -> {"on": day, "company": name}."""
         try:
-            raw = json.loads(self.store.get_meta(META_OPENED_LINKS) or "[]")
-        except ValueError:
-            return []
-        return [str(h) for h in raw] if isinstance(raw, list) else []
-
-    def _pending_links(self) -> dict[str, str]:
-        try:
-            raw = json.loads(self.store.get_meta(META_CONFIRM_LINKS) or "{}")
+            raw = json.loads(self.store.get_meta(META_DELETED) or "{}")
         except ValueError:
             return {}
-        return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(key): {str(k): str(v) for k, v in value.items()}
+            for key, value in raw.items()
+            if isinstance(value, dict)
+        }
 
-    def open_confirmation_links(self) -> list[Request]:
-        """Open each waiting confirmation link once (GET) and keep the page as proof."""
-        links = self._pending_links()
-        if not links:
-            return []
-        self.store.set_meta(META_CONFIRM_LINKS, None)  # once, whatever happens
-        done = []
-        for reference, url in sorted(links.items()):
+    def delete_request(self, reference: str) -> Request:
+        """Delete a request and its mails for good (the page's button, after a question).
+
+        The app then does not send this kind of request to the company for this person
+        again, whatever the plan says (a new cycle, a list update), until you allow it
+        again on the overview (``allow_again``). Older requests of earlier cycles stay.
+        """
+        with self.lock:
             request = self.store.by_reference(reference)
-            if (
-                not self.cfg.open_confirmation_links
-                or request is None
-                or request.status != "action_needed"
-                or request.status_note != replies.CONFIRM_NOTE
-                or self.request_paused(request)
-                or self._app_messages(request, webforms.LINK_OPENED)
-            ):
-                continue
-            form = webforms.form_for(request.broker_slug, request.kind)
-            key = hashlib.sha256(url.encode()).hexdigest()
-            opened = self._opened_links()
-            if form is None or key in opened:
-                continue
-            self.store.set_meta(META_OPENED_LINKS, json.dumps([*opened, key][-MAX_OPENED_LINKS:]))
-            answer = webforms.open_link(form, self._web(), url)
-            done.append(self._link_opened(request, answer))
-        if done:
-            self._reporter.changed()
-        return done
-
-    def _link_opened(self, request: Request, answer: webforms.Answer) -> Request:
-        now = self._clock()
-        today = self._today()
-        # Only the site: path and query may carry the token.
-        host = urllib.parse.urlsplit(answer.url).hostname or "?"
-        body = (
-            f"Opened by the app: the confirmation link of the company's mail on {host} at "
-            f"{now.isoformat(timespec='seconds')}, HTTP {answer.status}."
-        )
-        if answer.text:
-            body += f"\n\nWhat the page showed:\n{answer.text}"
-        if answer.ok:
-            values: dict[str, Any] = {
-                "status": "sent",
-                "status_note": webforms.LINK_OPENED_NOTE.format(day=f"{today:%d.%m.%Y}"),
-                "deadline": add_months(today, 1).isoformat(),
-                **_RESTART,
+            if request is None:
+                raise KeyError(reference)
+            if request.pending:
+                raise ValueError("the request is still on its way to the mail server")
+            deleted = self.deleted()
+            deleted[f"{request.person_id}/{request.broker_slug}/{request.kind}"] = {
+                "on": self._today().isoformat(),
+                "company": request.broker_name,
+                "to": request.recipient or "",
             }
-        else:
-            values = {"status_note": webforms.LINK_MORE_NOTE.format(problem=answer.problem)}
-        with self.lock, self.store.transaction():
-            self.store.add_message(
-                request.id,
-                direction="out",
-                at=now,
-                subject="Confirmation link",
-                sender=None,
-                message_id=None,
-                body=body,
-                classification=f"{request.kind}{webforms.LINK_OPENED}",
-            )
-            self.store.update(request.id, now, **values)
+            gone = [
+                request.reference,
+                request.message_id or "",
+                *(m.message_id or "" for m in self.store.messages(request.id)),
+            ]
+            kept = [*self._deleted_mails(), *(g for g in gone if g)][-MAX_DELETED_MAILS:]
+            with self.store.transaction():
+                self.store.set_meta(META_DELETED, json.dumps(deleted, sort_keys=True))
+                self.store.set_meta(META_DELETED_MAILS, json.dumps(list(dict.fromkeys(kept))))
+                self.store.delete_request(request.id)
         _LOGGER.info(
-            "Opened the confirmation link of %s (%s): %s",
+            "Deleted the %s request to %s for %s (%s) on your word; it is not sent again",
+            request.kind,
             request.broker_name,
+            request.person_id,
             request.reference,
-            "confirmed" if answer.ok else answer.problem,
         )
-        return self._reload(request)
+        self._reporter.event("deleted", self._event_data(request))
+        self._reporter.dismiss(f"request_{reference}")
+        self._reporter.changed()
+        return request
 
-    # manual changes ---------------------------------------------------------------
+    def _deleted_mails(self) -> list[str]:
+        try:
+            raw = json.loads(self.store.get_meta(META_DELETED_MAILS) or "[]")
+        except ValueError:
+            return []
+        return [str(x) for x in raw] if isinstance(raw, list) else []
+
+    def _names_deleted(self, mail: IncomingMail) -> bool:
+        """Whether a mail names a deleted request or answers one of its mails."""
+        gone = set(self._deleted_mails())
+        return bool(gone) and bool(gone & {*replies.references_in(mail), *mail.in_reply_to})
+
+    def allow_again(self, key: str) -> str:
+        """Let the app send a deleted request again (at the next run, if it is due).
+        Returns the company's name."""
+        with self.lock:
+            deleted = self.deleted()
+            entry = deleted.pop(key, None)
+            if entry is None:
+                raise ValueError("this request is not among the deleted ones")
+            self.store.set_meta(
+                META_DELETED, json.dumps(deleted, sort_keys=True) if deleted else None
+            )
+        self._reporter.changed()
+        return entry.get("company") or key
 
     def resend_blocker(self, request: Request) -> str | None:
         """Why the request cannot be sent again now, or None if it can."""
@@ -2704,6 +2740,18 @@ class Tracker:
             raise KeyError(request.reference)
         return updated
 
+    # the overview --------------------------------------------------------------------
+
+    def hidden_statuses(self) -> frozenset[str]:
+        """The statuses whose requests the overview hides (kept until you change it)."""
+        raw = self.store.get_meta(META_HIDDEN_STATUSES) or ""
+        return frozenset(s for s in raw.split(",") if s in STATUSES)
+
+    def set_hidden_statuses(self, statuses: Iterable[str]) -> frozenset[str]:
+        hidden = frozenset(s for s in statuses if s in STATUSES)
+        self.store.set_meta(META_HIDDEN_STATUSES, ",".join(sorted(hidden)) or None)
+        return hidden
+
     # labels -----------------------------------------------------------------------
 
     def several_persons(self) -> bool:
@@ -2785,6 +2833,16 @@ def _pdf_name(letter: letters.Letter) -> str:
 
 def _key(planned: Planned) -> tuple[str, str, str]:
     return (planned.person.key, planned.broker.slug, planned.kind)
+
+
+def _aware(at: datetime) -> datetime:
+    """A time with a zone (a Date header without one counts as UTC)."""
+    return at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+
+
+def _when(message: Message) -> datetime:
+    """When a stored mail came or went, comparable whatever its zone."""
+    return _aware(datetime.fromisoformat(message.at))
 
 
 def _mentions(name: str, text: str) -> bool:

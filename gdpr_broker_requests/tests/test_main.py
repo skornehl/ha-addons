@@ -61,9 +61,6 @@ class Recorder:
         self.calls.append("send")
         return 0
 
-    def web_forms(self) -> None:
-        self.calls.append("forms")
-
     def check_profiles(self) -> int:
         self.calls.append("profiles")
         return 0
@@ -82,13 +79,13 @@ def test_the_mailbox_is_checked_before_sending() -> None:
     start = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
     loop = Loop(cfg, tracker, object(), lambda: published.append(True), now=start)  # type: ignore[arg-type]
     loop.tick(start)
-    # a reply counts before overdue; a form a reply asked for goes out in the same run
-    assert tracker.calls == ["inbox", "forms", "profiles", "deadlines", "send"]
+    # a reply counts before overdue
+    assert tracker.calls == ["inbox", "profiles", "deadlines", "send"]
     loop.tick(start + timedelta(minutes=1))
     # the mailbox every 30 minutes
-    assert tracker.calls[5:] == ["forms", "profiles", "deadlines", "send"]
+    assert tracker.calls[4:] == ["profiles", "deadlines", "send"]
     loop.tick(start + timedelta(minutes=2), checking=True)
-    assert tracker.calls[9:] == ["inbox", "forms", "profiles", "deadlines", "send"]
+    assert tracker.calls[7:] == ["inbox", "profiles", "deadlines", "send"]
     loop.tick(start + timedelta(minutes=16))
     assert published == [True]
     dry = Loop(config.from_mapping(options(mode="dry_run")), Recorder(), object(), list)  # type: ignore[arg-type]
@@ -111,4 +108,4 @@ def test_a_failing_mailbox_check_does_not_stop_the_other_steps() -> None:
     tracker = Broken()
     loop = Loop(config.from_mapping(options()), tracker, object(), list)  # type: ignore[arg-type]
     loop.tick(datetime(2026, 12, 7, 9, 0, tzinfo=UTC))
-    assert tracker.calls == ["inbox", "forms", "profiles", "deadlines", "send"]
+    assert tracker.calls == ["inbox", "profiles", "deadlines", "send"]

@@ -7,6 +7,7 @@ import imaplib
 import smtplib
 import socket
 from collections.abc import Iterator
+from datetime import date
 from email.message import EmailMessage
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -96,6 +97,10 @@ class FakeImap:
         return name, [None]
 
     def uid(self, command: str, *args: Any) -> tuple[str, list[Any]]:
+        if command == "SEARCH" and args[1].startswith("HEADER Message-ID "):
+            wanted = args[1].split(" ", 2)[2].strip('"').encode()
+            found = [u for u, raw in self.messages.items() if b"Message-ID: " + wanted in raw]
+            return "OK", [" ".join(str(u) for u in found).encode()]
         if command == "SEARCH":
             criteria = args[1]
             assert criteria.startswith("UID ")
@@ -161,6 +166,65 @@ def test_large_messages_only_headers_unless_interesting(monkeypatch: pytest.Monk
     assert (2, "(BODY.PEEK[])") not in fake.fetched
 
 
+class FakeSentFolder(FakeImap):
+    """Answers SEARCH SINCE too: the uids from ``since_uid`` on, as if dated so."""
+
+    def __init__(self, messages: dict[int, bytes], first_of_the_day: int) -> None:
+        super().__init__(messages)
+        self.first_of_the_day = first_of_the_day
+        self.searched: list[str] = []
+        self.selected: list[str] = []
+
+    def select(self, folder: str, readonly: bool = False) -> tuple[str, list[bytes]]:
+        self.selected.append(folder)
+        return super().select(folder, readonly)
+
+    def uid(self, command: str, *args: Any) -> tuple[str, list[Any]]:
+        if command == "SEARCH" and args[1].startswith("SINCE "):
+            self.searched.append(args[1])
+            found = [u for u in self.messages if u >= self.first_of_the_day]
+            return "OK", [" ".join(str(u) for u in sorted(found)).encode()]
+        return super().uid(command, *args)
+
+
+def test_the_sent_folder_is_read_from_a_day_on_headers_first() -> None:
+    fake = FakeSentFolder({1: PLAIN, 2: PLAIN, 3: PLAIN}, first_of_the_day=2)
+    reader = ImapReader(SETTINGS, factory=lambda _s: fake)
+    mails = reader.fetch_new(
+        None,
+        None,
+        interesting=lambda m: m.uid == 3,
+        folder="Sent",
+        first_since=date(2026, 12, 7),
+        headers_first=True,
+    )
+    assert fake.selected == ['"Sent"']
+    assert fake.searched == ["SINCE 7-Dec-2026"]  # English month names, whatever the locale
+    assert [m.uid for m in mails] == [2, 3]
+    assert (2, "(BODY.PEEK[])") not in fake.fetched  # only its headers: not wanted
+    assert (3, "(BODY.PEEK[])") in fake.fetched
+    assert mails[0].text == "" and mails[1].text.strip()
+    assert reader.last_uid == 3
+    assert reader.fetch_new(3, "42", folder="Sent", first_since=date(2026, 12, 7)) == []
+    assert fake.searched == ["SINCE 7-Dec-2026"]  # once only
+
+
+def test_a_rebuilt_sent_folder_starts_from_now() -> None:
+    fake = FakeSentFolder({5: PLAIN, 6: PLAIN}, first_of_the_day=5)
+    fake.validity = "99"
+    reader = ImapReader(SETTINGS, factory=lambda _s: fake)
+    assert reader.fetch_new(2, "42", folder="Sent", first_since=date(2026, 12, 7)) == []
+    assert fake.searched == []  # no second backfill: it would store mails twice
+    assert reader.last_uid == 6
+
+
+def test_a_first_read_with_nothing_since_that_day_starts_from_now() -> None:
+    fake = FakeSentFolder({1: PLAIN, 2: PLAIN}, first_of_the_day=99)
+    reader = ImapReader(SETTINGS, factory=lambda _s: fake)
+    assert reader.fetch_new(None, folder="Sent", first_since=date(2026, 12, 7)) == []
+    assert reader.last_uid == 2
+
+
 def test_append_sent_and_test() -> None:
     fake = FakeImap({1: PLAIN})
     reader = ImapReader(SETTINGS, factory=lambda _s: fake)
@@ -169,6 +233,14 @@ def test_append_sent_and_test() -> None:
     message["Subject"] = "x"
     reader.append_sent(message)
     assert fake.appended[0][0] == '"Sent"'
+    # the provider filed it itself: no second copy
+    message["Message-ID"] = "<filed@example.org>"
+    fake.messages[2] = b"Message-ID: <filed@example.org>\r\nSubject: x\r\n\r\nx"
+    reader.append_sent(message)
+    assert len(fake.appended) == 1
+    message.replace_header("Message-ID", "<new@example.org>")
+    reader.append_sent(message)
+    assert len(fake.appended) == 2
     broken = ImapReader(
         Imap("imap.example.org", 993, "ssl", "max", "pw", "Archiv"), factory=lambda _s: fake
     )

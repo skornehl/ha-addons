@@ -411,7 +411,7 @@ def test_no_previous_addresses_to_traders_that_ask_for_no_address() -> None:
 
 def test_letters_for_every_more_address_broker(snapshot: Snapshot) -> None:
     more = directory.brokers(snapshot, packs=[PACK_MORE_ADDRESS_BROKERS])
-    assert len(more) == 28
+    assert len(more) == 26
     for target in more:
         assert letters.plan(target, MORE.packs) == ("erasure", "objection"), target.slug
         for kind in letters.plan(target, MORE.packs):

@@ -24,7 +24,14 @@ from . import __version__, insights, letters, profiles, replies, webforms
 from .config import Config, Identity
 from .directory import CLOSED_PREFIX, Broker, Snapshot, name_key
 from .store import OPEN_STATUSES, STATUSES, Request
-from .tracker import ADMONITION_DAYS, DETAIL_NAMES, DetailsNotSent, Planned, Tracker
+from .tracker import (
+    ADMONITION_DAYS,
+    DETAIL_NAMES,
+    OWN_ANSWER,
+    DetailsNotSent,
+    Planned,
+    Tracker,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _TOKEN_RE = re.compile(r"token=[^&\s\"]*")
@@ -260,9 +267,16 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
     parts.append(_profile_section(app, base, person, many, stay))
 
     requests = [r for r in tracker.store.all() if person is None or r.person_id == person]
-    parts.append(f"<h2>Requests ({len(requests)})</h2>")
+    hidden = tracker.hidden_statuses()
+    shown = [r for r in requests if r.status not in hidden]
+    count = f"{len(shown)} of {len(requests)}" if len(shown) < len(requests) else len(requests)
+    parts.append(f"<h2>Requests ({count})</h2>")
     if requests:
-        parts.append(_request_table(requests, base, many, app.insights))
+        parts.append(_status_filter(app, base, requests, hidden, stay))
+    if shown:
+        parts.append(_request_table(shown, base, many, app.insights))
+    elif requests:
+        parts.append("<p class=muted>All requests are hidden: tick a status above.</p>")
     else:
         parts.append("<p class=muted>No request sent yet.</p>")
 
@@ -275,6 +289,7 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
                 f"{_e(letters.power_of_attorney(someone))}</pre></details></div>"
             )
 
+    parts.append(_deleted_section(app, base, person, stay))
     parts.append(_company_section(app, base, person))
 
     parts.append(_post_section(app, base, person, many))
@@ -586,6 +601,85 @@ def _due_list(tracker: Tracker, due: list[Planned], many: bool = False) -> str:
     return "".join(out)
 
 
+def _delete_form(app: App, base: str, request: Request) -> str:
+    """The button that removes a request for good, after a question."""
+    if request.pending:
+        return ""
+    question = (
+        f"This request ({request.kind}, {request.reference}, to {request.broker_name}) and "
+        "all its mails go for good; this cannot be undone, and the app will not send this "
+        "request again. Go on?"
+    )
+    return (
+        "<p class=muted>Not a data broker, or sent by mistake? Remove the request and its "
+        f"mails for good. The app then sends this request to {_e(request.broker_name)} for "
+        f"{_e(request.person_id)} no more, until you allow it again on the overview.</p>"
+        + _action_form(
+            app, base, "delete_request", "Delete request", confirm=question, ref=request.reference
+        )
+    )
+
+
+def _deleted_section(app: App, base: str, person: str | None, stay: dict[str, str]) -> str:
+    """Requests you deleted: the app does not send them again until you allow it."""
+    rows = []
+    for key, entry in sorted(app.tracker.deleted().items()):
+        who, slug, kind = [*key.split("/"), "", ""][:3]
+        if person is not None and who != person:
+            continue
+        company = entry.get("company") or slug
+        rows.append(
+            f"<tr><td>{_e(who)}</td><td>{_e(company)}</td>"
+            f"<td>{_e(KIND_LABELS.get(kind, kind))}</td><td>{_e(_day(entry.get('on', '')))}</td>"
+            "<td>"
+            + _action_form(
+                app,
+                base,
+                "allow_again",
+                "Allow again",
+                confirm=f"Let the app send this request to {company} again when it is due?",
+                key=key,
+                **stay,
+            )
+            + "</td></tr>"
+        )
+    if not rows:
+        return ""
+    return (
+        f"<h2>Deleted requests ({len(rows)})</h2><div class=card><p class=muted>You deleted "
+        "these; the app does not send them again.</p><table><tr><th>Person</th>"
+        "<th>Company</th><th>Request</th><th>Deleted</th><th></th></tr>"
+        + "".join(rows)
+        + "</table></div>"
+    )
+
+
+def _day(iso: str) -> str:
+    try:
+        return f"{date.fromisoformat(iso):%d.%m.%Y}"
+    except ValueError:
+        return iso
+
+
+def _status_filter(
+    app: App, base: str, requests: list[Request], hidden: frozenset[str], stay: dict[str, str]
+) -> str:
+    """Tick the statuses to show; the choice is kept (also after a restart)."""
+    counts = {s: sum(r.status == s for r in requests) for s in STATUSES}
+    boxes = "".join(
+        f'<label><input type=checkbox name="show_{_e(s)}" value=1'
+        f"{'' if s in hidden else ' checked'}> {_e(STATUS_LABELS[s])} ({counts[s]})</label> "
+        for s in STATUSES
+    )
+    keep = "".join(f'<input type=hidden name="{_e(k)}" value="{_e(v)}">' for k, v in stay.items())
+    return (
+        f'<form class=filter method=post action="{_e(base)}/action">'
+        f'<input type=hidden name=token value="{_e(app.token)}">'
+        f"<input type=hidden name=action value=status_filter>{keep}"
+        f"<span class=muted>Show:</span> {boxes}<button>Show</button></form>"
+    )
+
+
 def _request_table(
     requests: list[Request],
     base: str,
@@ -664,12 +758,6 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
     "submitted" as proof. Or why the mailed request stands, if its form does not take
     this kind."""
     tracker = app.tracker
-    if tracker.form_by_app(request) is not None:
-        return (
-            "<h2>Web form</h2><div class=card><p>The app sends this form itself "
-            "(submit_web_forms) in its next run, once. If it cannot, the link and the values "
-            "show here.</p></div>"
-        )
     form = tracker.form_offered(request)
     if form is None:
         reason = webforms.by_mail(request)
@@ -701,13 +789,8 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
         f'<p><a class=button href="{_e(form.url)}" target=_blank rel="noopener noreferrer">'
         f"Open the form</a> <span class=muted>{_e(form.url)}</span></p>",
         f"<table class=form>{''.join(rows)}</table>",
-        "<p class=muted>"
-        + (
-            "The app sends this form itself only with submit_web_forms, once. "
-            if form.auto is not None
-            else "The app never fills in or sends the form: it has a human check. "
-        )
-        + f"Checked {_e(form.checked)}.</p>",
+        "<p class=muted>The app never fills in or sends the form: it has a human check. "
+        f"Checked {_e(form.checked)}.</p>",
     ]
     if paused:
         parts.append("<p class=muted>Paused: resume the company to mark it as submitted.</p>")
@@ -735,6 +818,32 @@ def _form_card(app: App, base: str, request: Request, *, paused: bool) -> str:
         )
     parts.append("</div>")
     return "".join(parts)
+
+
+def _answered_card(app: App, base: str, request: Request) -> str:
+    """You answered the company from your mail program, and the app did not see it."""
+    tracker = app.tracker
+    if not tracker.answer_offered(request):
+        return ""
+    today = tracker.today()
+    earliest = min(tracker.answer_earliest(request), today)
+    ask = json.dumps(
+        "Mark that you answered the company on that day? The request then waits for the "
+        "company again."
+    )
+    return (
+        "<div class=card><p class=muted>Answered the company from your mail program, and "
+        "the app did not see it (no sent folder set, or your mail is not in its thread)? "
+        "Mark it here: the request waits for the company again, and the deadline rests "
+        "from the company's mail to your answer.</p>"
+        f'<form method=post action="{_e(base)}/action" onsubmit="return confirm({_e(ask)})">'
+        f'<input type=hidden name=token value="{_e(app.token)}">'
+        "<input type=hidden name=action value=answered>"
+        f'<input type=hidden name=ref value="{_e(request.reference)}">'
+        f'<p>answered on <input type=date name=day value="{today.isoformat()}" '
+        f'min="{earliest.isoformat()}" max="{today.isoformat()}" required> '
+        "<button>I answered</button></p></form></div>"
+    )
 
 
 def _post_card(app: App, base: str, request: Request, *, paused: bool) -> str:
@@ -830,7 +939,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         f'<input type=hidden name=ref value="{_e(request.reference)}">'
         f"Set status <select name=status>{options}</select> "
         '<input type=text name=note size=40 placeholder="Note (optional)"> '
-        "<button>Save</button></form></div>"
+        "<button>Save</button></form>" + _delete_form(app, base, request) + "</div>"
     )
 
     if app.insights is not None:
@@ -851,6 +960,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         )
     if not removed:
         parts.append(_details_card(app, base, request))
+        parts.append(_answered_card(app, base, request))
         parts.append(_form_card(app, base, request, paused=paused))
     if not removed and tracker.post_offered(request):
         parts.append(_post_card(app, base, request, paused=paused))
@@ -933,8 +1043,12 @@ def render_request(app: App, base: str, reference: str) -> str | None:
     parts.append("<h2>Messages</h2>")
     read = app.insights.insights_of(request) if app.insights is not None else {}
     for mail in tracker.store.messages(request.id):
-        who = "Sent" if mail.direction == "out" else f"From {mail.sender or '?'}"
-        reading = insights.reading_of(read.get(mail.id))
+        if mail.classification == OWN_ANSWER:
+            who = "Your answer (from your mail program)"
+        else:
+            who = "Sent" if mail.direction == "out" else f"From {mail.sender or '?'}"
+        # a summary only of the company's mails (not of yours read as one before 0.13.0)
+        reading = insights.reading_of(read.get(mail.id)) if mail.direction == "in" else None
         line = f"<br><span class=muted>{_e(reading.line())}</span>" if reading else ""
         parts.append(
             f"<div class=card><details><summary><b>{_e(who)}</b> · {_e(_local(mail.at))} · "
@@ -1110,6 +1224,23 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         tracker.set_status(reference, status, note)
         app.add_flash(f"Status set to {STATUS_LABELS.get(status, status)}.")
         return reference
+    if action == "delete_request":
+        gone = tracker.delete_request(reference)
+        app.drop_details_draft(reference)
+        app.add_flash(
+            f"Deleted the request {gone.reference} to {gone.broker_name}. It is not sent "
+            "again; allow it again under Deleted requests."
+        )
+        return ""
+    if action == "allow_again":
+        company = tracker.allow_again(form.get("key", ""))
+        app.add_flash(f"{company} may get this request again; it goes out when it is due.")
+        return ""
+    if action == "status_filter":
+        hidden = tracker.set_hidden_statuses(s for s in STATUSES if not form.get(f"show_{s}"))
+        labels = ", ".join(STATUS_LABELS[s] for s in STATUSES if s in hidden)
+        app.add_flash(f"Hidden in the overview: {labels}." if hidden else "All requests shown.")
+        return ""
     if action == "details_preview":
         chosen = frozenset(d for d in DETAIL_NAMES if form.get(f"give_{d}"))
         text = form.get("details_text", "")
@@ -1212,6 +1343,22 @@ def handle_action(app: App, form: dict[str, str]) -> str:
         day = _posted_day(form)
         request = tracker.mark_request_posted(reference, day)
         app.add_flash(_posted_flash(day, request.deadline_date))
+        return reference
+    if action == "answered":
+        try:
+            day = date.fromisoformat(form.get("day", ""))
+        except ValueError:
+            raise ValueError("enter the day you answered") from None
+        request = tracker.mark_answered(reference, day)
+        app.add_flash(
+            f"Marked as answered on {day:%d.%m.%Y}; "
+            + (
+                f"the deadline passed on {request.deadline_date:%d.%m.%Y}, the admonition "
+                "draft is ready."
+                if request.status == "overdue"
+                else f"the answer is due by {request.deadline_date:%d.%m.%Y}."
+            )
+        )
         return reference
     if action == "form_submitted":
         try:

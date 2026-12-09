@@ -83,6 +83,11 @@ REMOVED: Mapping[str, str] = {
         "blueleads GmbH cannot be reached: the domain blueleads-service.com does not exist "
         "and datenschutz@blueleads.online is unknown, both addresses bounce (2026-12-08)"
     ),
+    "growbots": "Growbots Inc. only keeps business contact data (2026-12-09)",
+    "rocketreach": (
+        "RocketReach is off the list (2026-12-09); its EU representative VeraSafe, the "
+        "address of its Datenanfragen.de record, is no data broker"
+    ),
 }
 # The start of the note on a request the app closed for that reason.
 REMOVED_NOTE = "Closed: company removed from the list."
