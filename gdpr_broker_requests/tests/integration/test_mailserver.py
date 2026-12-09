@@ -20,11 +20,12 @@ import logging
 import os
 import smtplib
 import ssl
+import time
 import urllib.request
 from dataclasses import replace
 from datetime import UTC, datetime
 from email.message import EmailMessage
-from email.utils import make_msgid
+from email.utils import format_datetime, make_msgid
 from pathlib import Path
 from typing import cast
 
@@ -361,3 +362,56 @@ def test_bounce_broken_and_large_mail(mailserver: None, caplog: pytest.LogCaptur
     assert sent.status(objection.reference) == "action_needed"
     assert sent.status(erasure.reference) == "done"
     assert sent.replies(erasure.reference) == 1
+
+
+def test_your_answers_in_the_sent_folder(mailserver: None) -> None:
+    """Your answer from your mail program lands in the sent folder: read from there,
+    while other mails there are read as headers only and the app's copies are skipped."""
+    cfg = config.from_mapping(_options())
+    assert cfg.imap is not None
+    sent = Sent(cfg)
+    erasure = sent.erasure
+    _reply(_at_broker(erasure.reference), "Bitte teilen Sie uns Ihr Geburtsdatum mit.")
+    assert sent.tracker.check_inbox(sent.reader) == 1  # the app's two copies in Sent: none
+    assert sent.status(erasure.reference) == "action_needed"
+    question = next(m for m in _messages(ME) if "Geburtsdatum" in m.get_content())
+
+    answer = EmailMessage()
+    answer["From"] = f"Max Mustermann <{ME}>"
+    answer["To"] = BROKER
+    answer["Subject"] = "Re: Ihre Anfrage"  # no reference: the thread tells
+    answer["Message-ID"] = make_msgid(domain="example.org")
+    answer["In-Reply-To"] = question["Message-ID"]
+    answer["Date"] = format_datetime(datetime.now(UTC))
+    answer.set_content("Guten Tag, mein Geburtsdatum steht im Anhang.")
+    private = EmailMessage()
+    private["From"] = ME
+    private["To"] = "freund@example.org"
+    private["Subject"] = "Grillen am Samstag"
+    private["Message-ID"] = make_msgid(domain="example.org")
+    private["Date"] = format_datetime(datetime.now(UTC))
+    private.set_content("Bringst du Salat mit?")
+    client = _imap(ME)
+    try:
+        for message in (private, answer):
+            client.append(
+                "Sent", "(\\Seen)", imaplib.Time2Internaldate(time.time()), bytes(message)
+            )
+    finally:
+        client.logout()
+
+    assert sent.tracker.check_inbox(sent.reader) == 1
+    assert sent.status(erasure.reference) == "sent"
+    request = sent.store.by_reference(erasure.reference)
+    assert request is not None
+    kept = sent.store.messages(request.id)[-1]
+    assert (kept.direction, kept.classification) == ("out", "own answer")
+    assert all(
+        "Salat" not in (m.body or "") for r in sent.store.all() for m in sent.store.messages(r.id)
+    )
+    assert sent.tracker.check_inbox(sent.reader) == 0  # read once
+
+    # The provider filed a mail in Sent itself: the app adds no second copy.
+    before = len(_messages(ME, "Sent"))
+    sent.reader.append_sent(answer)
+    assert len(_messages(ME, "Sent")) == before

@@ -234,7 +234,7 @@ def test_more_address_brokers_only_for_who_wants_them(snapshot: Snapshot, clock:
     due = rig.tracker.due()
     more = [p for p in due if PACK_MORE_ADDRESS_BROKERS in p.broker.packs]
     assert {p.person.key for p in more} == {"kind1"}
-    assert len(more) == 2 * 27  # ContactOut waits for its profile check
+    assert len(more) == 2 * 25  # ContactOut waits for its profile check
     waiting = rig.tracker.profile_waiting()
     assert {(p.person.key, p.broker.slug) for p in waiting} == {("kind1", "contactout")}
     assert len([p for p in due if p.person.key == "max"]) == 27
@@ -247,9 +247,9 @@ def test_switching_the_pack_on_holds_its_companies(snapshot: Snapshot, clock: Cl
     on = config.from_mapping(options(persons=[{**ME, "more_address_brokers": True}]))
     rig.tracker.cfg = on  # the option is switched on and the app restarts
     held = rig.tracker.set_brokers(build_brokers(snapshot, on), hold_new=True)
-    assert len(held) == 28
+    assert len(held) == 26
     assert rig.tracker.due() == []
-    assert len(rig.tracker.held_due()) == 2 * 28
+    assert len(rig.tracker.held_due()) == 2 * 26
     assert directory.PACK_MORE_ADDRESS_BROKERS in on.packs
 
 

@@ -304,12 +304,6 @@
    ],
    "source": "https://www.performancelead.de/datenschutz"
   },
-  "rocketreach": {
-   "checked": "2026-12-08",
-   "email": "privacy@rocketreach.co",
-   "note": "RocketReach's privacy policy names privacy@rocketreach.co for privacy requests and as its data protection officer; VeraSafe (article27@verasafe.com) is only its EU representative",
-   "source": "https://rocketreach.co/privacy"
-  },
   "supreme-me": {
    "checked": "2026-12-07",
    "required-elements": [
@@ -958,14 +952,6 @@
    "slug": "greenheads-onlineperformance",
    "web": "https://greenheads-onlineperformance.de/"
   },
-  "growbots": {
-   "address": "1015 Fillmore St\nPMB 18339\nSan Francisco, CA 94115\nUnited States of America",
-   "email": "privacy@growbots.com",
-   "name": "Growbots Inc.",
-   "quality": "verified",
-   "slug": "growbots",
-   "web": "https://www.growbots.com/"
-  },
   "hcc-gmbh": {
    "address": "Airport Center (Haus C)\nFlughafenstraße 52a\n22335 Hamburg\nDeutschland",
    "email": "info-hcc@email.de",
@@ -1277,15 +1263,6 @@
    "suggested-transport-medium": "email",
    "web": "https://www.regis24.de"
   },
-  "rocketreach": {
-   "address": "144 N 7th St\nPO #421\nBrooklyn, NY 11211\nUnited States of America",
-   "email": "article27@verasafe.com",
-   "name": "RocketReach",
-   "quality": "verified",
-   "slug": "rocketreach",
-   "suggested-transport-medium": "email",
-   "web": "https://rocketreach.co"
-  },
   "sales-rocks-bv": {
    "address": "Halfrond 41\n3071 PP Rotterdam, Zuid-Holland\nThe Netherlands",
    "email": "datasubjectrequest@sales.rocks",
@@ -1532,14 +1509,12 @@
    "firmenliste",
    "geno-media-circle",
    "global-group-de",
-   "growbots",
    "kaspr",
    "meapp",
    "mediainformationsystems",
    "nexiga",
    "panadress",
    "rb-information-services",
-   "rocketreach",
    "sales-rocks-bv",
    "saz",
    "useartemis",

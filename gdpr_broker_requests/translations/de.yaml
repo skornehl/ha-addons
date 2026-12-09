@@ -29,7 +29,7 @@ configuration:
       optional eigene Antwortadresse (liest die App nicht). representation: self, guardian
       (Elternteil für ein minderjähriges Kind) oder attorney (mit Vollmacht).
       address_brokers und credit_agencies: welche Pakete gelten (Standard: beide).
-      more_address_brokers: 28 weitere Adress- und Kontaktdatenhändler (Standard: aus).
+      more_address_brokers: 26 weitere Adress- und Kontaktdatenhändler (Standard: aus).
       more_credit_agencies: 4 weitere Auskunfteien und Forderungsdatenbanken, nur Auskunft (Standard: aus).
       marketing_traders: 21 Werbe- und Leadhändler, Löschung und Widerspruch (Standard: aus).
   exclude_brokers:
@@ -80,7 +80,7 @@ configuration:
     description: Ordner, in dem Antworten ankommen. Nur lesend; nichts wird markiert oder verschoben.
   imap_sent_folder:
     name: Gesendet-Ordner
-    description: Optional. Die App legt dort eine Kopie jeder gesendeten Mail ab (z. B. Sent).
+    description: Optional, z. B. Sent. Die App legt dort Kopien ihrer Mails ab und liest daraus deine eigenen Antworten an die Firmen.
   resend_months:
     name: Erneut senden nach (Monate)
     description: >-
@@ -101,19 +101,6 @@ configuration:
   todo_entity:
     name: To-do-Liste
     description: Optional, z. B. todo.gdpr_requests. Offene Schritte kommen auf diese Liste und werden abgehakt, wenn sie erledigt sind.
-  submit_web_forms:
-    name: Web-Formulare senden
-    description: >-
-      Standard aus. Verweist eine Firma auf ihr Web-Formular und hat es keine
-      Menschen-Prüfung (heute nur das Widerspruchsformular von Growbots), schickt die App
-      es selbst ab und speichert die Antwortseite als Nachweis. Nur im Modus send.
-  open_confirmation_links:
-    name: Bestätigungslinks öffnen
-    description: >-
-      Standard aus. Nach einem Formular, das die App selbst geschickt hat, öffnet sie den
-      Bestätigungslink in der Mail der Firma einmal (https, eigene Domain der Firma,
-      innerhalb von 14 Tagen) und speichert die Seite als Nachweis. Alles andere bleibt
-      bei dir.
   brave_search_api_key:
     name: Brave-Search-API-Key
     description: >-

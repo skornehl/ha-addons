@@ -162,8 +162,7 @@ class Loop:
             self.last_check = now
             matched = self._step("Mailbox check", tracker.check_inbox, self.reader)
             _LOGGER.debug("Mailbox checked, %s replies matched", matched)
-        if not cfg.dry_run:  # the forms companies asked for, links of their replies
-            self._step("Web forms", tracker.web_forms)
+        if not cfg.dry_run:
             # before sending: a company may only get a request once it has a profile
             self._step("Profile checks", tracker.check_profiles)
         self._step("Deadline check", tracker.check_deadlines)

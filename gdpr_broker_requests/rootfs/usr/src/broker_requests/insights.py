@@ -814,6 +814,8 @@ def _send(
     request = store.get(message.request_id) if message is not None else None
     if request is None or request.status != "action_needed":
         return  # dealt with meanwhile
+    if notice.get("key") != f"request_{request.reference}":
+        return  # its request was deleted, and the row number belongs to another mail now
     text = str(notice.get("message") or "")
     if reading is not None:
         text += f"\n\nSummary ({model}): {reading.line()}"

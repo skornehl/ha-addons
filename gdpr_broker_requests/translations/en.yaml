@@ -28,7 +28,7 @@ configuration:
       optional own address for replies (not read by the app). representation: self,
       guardian (a parent for a minor) or attorney (with a power of attorney).
       address_brokers and credit_agencies: which packs apply (default both).
-      more_address_brokers: 28 more address and contact data traders (default off).
+      more_address_brokers: 26 more address and contact data traders (default off).
       more_credit_agencies: 4 more credit agencies and receivables databases, access requests only (default off).
       marketing_traders: 21 lead and marketing data traders, erasure and objection (default off).
   exclude_brokers:
@@ -79,7 +79,7 @@ configuration:
     description: Folder the replies arrive in. Read only; nothing is marked or moved.
   imap_sent_folder:
     name: Sent folder
-    description: Optional. The app puts a copy of each sent mail there (e.g. Sent).
+    description: Optional, e.g. Sent. The app puts a copy of each sent mail there and reads your own answers to the companies from it.
   resend_months:
     name: Re-send after (months)
     description: >-
@@ -100,18 +100,6 @@ configuration:
   todo_entity:
     name: To-do list
     description: Optional, e.g. todo.gdpr_requests. Steps you have to take go on this list and are ticked off when done.
-  submit_web_forms:
-    name: Send web forms
-    description: >-
-      Off by default. When a company asks for its web form and the form has no human
-      check (today only Growbots' objection form), the app sends it itself and keeps the
-      answer page as proof. Mode send only.
-  open_confirmation_links:
-    name: Open confirmation links
-    description: >-
-      Off by default. After a form the app sent itself, it opens the confirmation link in
-      the company's mail once (https, the company's own domain, within 14 days) and keeps
-      the page as proof. Anything else stays for you.
   brave_search_api_key:
     name: Brave Search API key
     description: >-

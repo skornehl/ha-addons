@@ -223,9 +223,8 @@ def tracker_steps(tracker: Tracker) -> list[Step]:
     """Everything the requests need from you now.
 
     Nothing for a paused company (its items are ticked off and come back when
-    you resume it), nothing for a person no longer in the options, nothing
-    for a form the app sends itself (submit_web_forms) until it could not, and
-    only the profile check for a request that waits for it (profile_first).
+    you resume it), nothing for a person no longer in the options, and only
+    the profile check for a request that waits for it (profile_first).
     """
     # No tracker.lock: the store reads are atomic, and a send holds the lock for a
     # while, which would hold up the events behind this run.
@@ -236,7 +235,6 @@ def tracker_steps(tracker: Tracker) -> list[Step]:
         for r in tracker.store.open()
         if cfg.person(r.person_id) is not None
         and not tracker.request_paused(r)
-        and tracker.form_by_app(r) is None
         and tracker.profile_first(r) is None  # its only item: the profile check
     ]
     due_by_post = tracker.post_due()  # without paused companies

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.13.0
+
+- Growbots Inc. (it only keeps business contact data) and RocketReach (its Datenanfragen.de record named its EU representative VeraSafe, no data broker) are off the list for good: 26 more address brokers instead of 28. Their open requests close themselves with the note "Closed: company removed from the list." (no admonition, no re-send), and no list update brings them back. RocketReach's web form is gone too.
+- With it go the options `submit_web_forms` and `open_confirmation_links`, which were only for Growbots' form. A value left in the options does nothing: Home Assistant notes the unknown option in the Supervisor log, and the app's log says you can remove it.
+- Your own answers from your mail program count: with `imap_sent_folder` set the app also reads that folder (read only; of mails that belong to no request only the headers), and a copy to yourself in the inbox counts too. A mail in a request's thread or with its reference in the subject is kept as your answer, never as the company's reply, even when it quotes the question. A "Needs ID/action" request is "Sent" again and the deadline rests from the company's question to your answer, as with Send details; its to-do item and "needs you" notification go away. A "Reply received" request is "Sent" again, its deadline stays. The first read of the sent folder goes back to the oldest open request, once. Forwards, away notices and read receipts are no answers; a thread that covers several persons needs the reference in the subject.
+- The copy of each mail the app sends goes into `imap_sent_folder` only if your provider did not file one there itself (same Message-ID).
+- New **I answered** on a request's page, for an answer the app did not see: the same effect, with the day you answered.
+- Mails from your addresses kept as the company's reply before (not forwards) become your answers at the next check, with the same effect if the latest came after the company's mail; a request that only your own mail set to "Needs ID/action" is "Sent" again.
+- New **Delete request** on a request's page, after one more question: the request and its mails go for good, and the app does not send this request to that company for that person again (also under a new name with the same address) until you press **Allow again** under **Deleted requests** on the overview. A later mail about it is matched to no other request. New event `gdpr_broker_requests_deleted`.
+- The overview shows only the statuses you tick under **Show**; the choice is kept.
+
 ## 0.12.0
 
 - New, optional: a local language model reads the companies' mails. With `ollama_url` set to an Ollama server (e.g. the Ollama app, `http://76e18fb5-ollama:11434`) and `ollama_model` (default `qwen2.5:7b`), each mail gets a one-sentence summary, what the company asks for, what it offers, the next step and a category, in `summary_language` (`de` or `en`).

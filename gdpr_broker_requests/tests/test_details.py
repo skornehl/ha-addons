@@ -15,7 +15,7 @@ from broker_requests.directory import PACK_ADDRESS_BROKERS, Snapshot
 from broker_requests.mailbox import IncomingMail
 from broker_requests.store import Request
 from broker_requests.web import App
-from conftest import BIRTH, CHILD, CHILD_BIRTH, ME, Clock, Rig, broker, options
+from conftest import BIRTH, CHILD, CHILD_BIRTH, EMAIL, ME, Clock, Rig, broker, options
 
 PHONE = "+49 30 1234567"
 OTHER = "max.alt@example.org"
@@ -512,7 +512,6 @@ def test_it_is_stored_before_it_goes_out(snapshot: Snapshot, clock: Clock) -> No
         "no_reply@acme.example",
         "DoNotReply@acme.example",
         "",
-        "max.mustermann@example.org",
     ],
 )
 def test_who_the_answer_goes_to(snapshot: Snapshot, clock: Clock, sender: str) -> None:
@@ -700,3 +699,17 @@ def test_a_refused_preview_keeps_nothing(snapshot: Snapshot, clock: Clock) -> No
     with pytest.raises(ValueError, match="choose a detail"):
         web.handle_action(app, {"action": "details_preview", "ref": request.reference})
     assert app.details_draft(request.reference) is None
+
+
+def test_a_question_you_forwarded_is_still_the_companys(snapshot: Snapshot, clock: Clock) -> None:
+    """A company's reply you forwarded from another mailbox of yours (see reply_to) is
+    the company's, not your answer: it needs action, and details go to the company."""
+    rig = rig_for(snapshot, clock)
+    request = ask(
+        rig,
+        sender=f"Max Mustermann <{EMAIL}>",
+        subject="WG: AW: Antrag auf Löschung (Mein Zeichen: {reference})",
+    )
+    assert request.status == "action_needed"
+    letter = rig.tracker.details_letter(request.reference, {"phone"}, "")
+    assert letter.to == "datenschutz@acme.example"  # not back to yourself

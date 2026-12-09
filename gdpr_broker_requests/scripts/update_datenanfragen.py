@@ -167,16 +167,6 @@ CHECKED: dict[str, dict[str, Any]] = {
         "source": "https://www.leadfeeder.com/privacy/privacy-center/",
         "checked": "2026-12-08",
     },
-    "rocketreach": {
-        "email": "privacy@rocketreach.co",
-        "note": (
-            "RocketReach's privacy policy names privacy@rocketreach.co for privacy requests and "
-            "as its data protection officer; VeraSafe (article27@verasafe.com) is only its EU "
-            "representative"
-        ),
-        "source": "https://rocketreach.co/privacy",
-        "checked": "2026-12-08",
-    },
     # marketing-traders
     "arena-direkt": {
         "address": "Südwestpark 67\n90449 Nürnberg\nDeutschland",

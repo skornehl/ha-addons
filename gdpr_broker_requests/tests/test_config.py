@@ -201,3 +201,12 @@ def test_redact_and_repr_hide_other_emails() -> None:
     cfg = config.from_mapping(person_options(other_emails=[WORK]))
     assert WORK not in cfg.redact(f"550 <{WORK}> unknown")
     assert WORK not in repr(cfg)
+
+
+def test_options_of_the_growbots_form_are_gone() -> None:
+    """submit_web_forms and open_confirmation_links were only for Growbots' form: a
+    leftover setting does nothing and does not stop the app."""
+    cfg = config.from_mapping(options(submit_web_forms=True, open_confirmation_links=False))
+    assert not hasattr(cfg, "submit_web_forms")
+    assert any(w.startswith("submit_web_forms is gone") for w in cfg.warnings)
+    assert not any("open_confirmation_links" in w for w in cfg.warnings)  # off: nothing to say
