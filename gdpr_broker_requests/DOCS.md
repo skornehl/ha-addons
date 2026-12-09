@@ -520,6 +520,32 @@ mails is matched to no request. The overview lists such requests under
 cycles and of other persons stay. The event `gdpr_broker_requests_deleted`
 names the request.
 
+### PDF attachments
+
+A PDF that comes with a company's mail (an access answer, a form, a letter as a
+file) is kept with the request: on the request's page under **PDF attachments**
+with its size and the mail it came with, and the mail in the list is marked
+"PDF". **Download** gives the file as it came; **Delete** removes it from the
+app after one more question (the mail and its text stay; a Home Assistant
+backup made before still holds the file). Deleting a request deletes its PDFs
+too. They are kept only in the app's database in `/data`, never in the logs.
+
+The app keeps up to 10 PDFs per mail of up to 20 MB each, and reads mails that
+belong to a request up to 25 MB whole. A file only counts if it is a PDF (by
+its type or name, and its first bytes); a PDF in a forwarded mail counts too.
+The same file on several mails is kept once. All PDFs together take at most
+300 MB; after that new ones stay in the mailbox only, and the log says so once.
+One mailbox check reads at most about 100 MB of PDFs; the mails after that
+follow at the next check.
+
+Mails that came before 0.14.0 were kept as text only. The update queues them,
+and the app looks each of them up in the mailbox once (by its Message-ID, read
+only, 25 per mailbox check, only when the mailbox check itself worked) and
+keeps its PDFs while the mail is still there. A mail you deleted or moved out
+of `imap_folder` meanwhile keeps only its text; so does one the server does not
+hand out, one over 25 MB, and one whose lookup broke off three times. A PDF you
+delete is not looked up again.
+
 ### The overview
 
 Above the requests, **Show** lets you tick the statuses whose requests the

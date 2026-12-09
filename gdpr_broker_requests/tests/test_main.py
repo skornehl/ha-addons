@@ -47,8 +47,17 @@ def test_preview_respects_packs_and_custom(tmp_path: Path) -> None:
 
 
 class Recorder:
-    def __init__(self) -> None:
+    def __init__(self, *, backfill: bool = False) -> None:
         self.calls: list[str] = []
+        self.backfill = backfill
+
+    def pdf_backfill_pending(self) -> bool:
+        return self.backfill
+
+    def backfill_pdfs(self, _reader: object) -> int:
+        self.calls.append("pdfs")
+        self.backfill = False
+        return 0
 
     def check_deadlines(self) -> None:
         self.calls.append("deadlines")
@@ -109,3 +118,36 @@ def test_a_failing_mailbox_check_does_not_stop_the_other_steps() -> None:
     loop = Loop(config.from_mapping(options()), tracker, object(), list)  # type: ignore[arg-type]
     loop.tick(datetime(2026, 12, 7, 9, 0, tzinfo=UTC))
     assert tracker.calls == ["inbox", "profiles", "deadlines", "send"]
+
+
+def test_earlier_pdfs_are_looked_up_after_the_mailbox_check() -> None:
+    from datetime import UTC, datetime
+
+    from broker_requests import config
+    from broker_requests.__main__ import Loop
+    from conftest import options
+
+    tracker = Recorder(backfill=True)
+    loop = Loop(config.from_mapping(options()), tracker, object(), list)  # type: ignore[arg-type]
+    loop.tick(datetime(2026, 12, 7, 9, 0, tzinfo=UTC))
+    assert tracker.calls == ["inbox", "pdfs", "profiles", "deadlines", "send"]
+    loop.tick(datetime(2026, 12, 7, 10, 0, tzinfo=UTC))
+    assert tracker.calls[5:] == ["inbox", "profiles", "deadlines", "send"]  # once done
+
+
+def test_no_pdf_lookup_while_the_mailbox_fails() -> None:
+    from datetime import UTC, datetime
+
+    from broker_requests import config
+    from broker_requests.__main__ import Loop
+    from conftest import options
+
+    class Broken(Recorder):
+        def check_inbox(self, _reader: object) -> int:
+            self.calls.append("inbox")
+            raise OSError("IMAP server unreachable")
+
+    tracker = Broken(backfill=True)
+    loop = Loop(config.from_mapping(options()), tracker, object(), list)  # type: ignore[arg-type]
+    loop.tick(datetime(2026, 12, 7, 9, 0, tzinfo=UTC))
+    assert "pdfs" not in tracker.calls  # a failure there would count against a mail
