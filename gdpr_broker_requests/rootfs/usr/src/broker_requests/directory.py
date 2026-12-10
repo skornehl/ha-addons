@@ -189,6 +189,15 @@ def name_key(name: str) -> tuple[str, str]:
     return plain.casefold(), name
 
 
+def mail_domain(email: str | None) -> str | None:
+    """The mail domain of an address that replies are matched by; None for shared mail
+    providers (anyone may write from there)."""
+    if not email or "@" not in email:
+        return None
+    domain = email.rsplit("@", 1)[1].lower()
+    return None if domain in SHARED_MAIL_DOMAINS else domain
+
+
 @dataclass(frozen=True)
 class Broker:
     slug: str
@@ -208,10 +217,7 @@ class Broker:
     @property
     def domain(self) -> str | None:
         """The mail domain replies are matched by; None for shared mail providers."""
-        if not self.email or "@" not in self.email:
-            return None
-        domain = self.email.rsplit("@", 1)[1].lower()
-        return None if domain in SHARED_MAIL_DOMAINS else domain
+        return mail_domain(self.email)
 
     @property
     def by_email(self) -> bool:
