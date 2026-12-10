@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .letters import REFERENCE_RE
 from .mailbox import IncomingMail
@@ -407,6 +407,9 @@ class Verdict:
     status: str
     note: str
     by_post: bool = False  # the broker wants a letter by post (maybe next to other asks)
+    # The company keeps the data blocked instead of deleting it (a Sperrvermerk):
+    # "sure" when it says so plainly, "maybe" when the page should only ask you.
+    blocked: str | None = None
 
 
 def _compiled(patterns: list[str]) -> re.Pattern[str]:
@@ -552,6 +555,8 @@ def _confirmed(
     no_data = label == "no data stored"
     if label == "deleted":  # blanked to the same length, so a later "gelöscht" still counts
         sentences = [_OFF_A_LIST_RE.sub(lambda m: " " * len(m[0]), s) for s in sentences]
+        # "gesperrt statt gelöscht", "instead of deleting": no deletion
+        sentences = [_INSTEAD_OF_DELETION.sub(lambda m: " " * len(m[0]), s) for s in sentences]
     for sentence in sentences:
         for found in _matches(named, sentence):
             if _completed(sentence, found, no_data=no_data):
@@ -577,7 +582,95 @@ def _delivery_failed(mail: IncomingMail) -> bool:
     return not (_NOT_FAILED_TEXT.search(mail.text) or _RECEIPT_SUBJECT.match(mail.subject))
 
 
+# A Sperrvermerk: the company blocks the data instead of deleting it. Words that also
+# stand in plain deletion confirmations (Werbesperre, Robinsonliste, Sperrliste) do
+# not count; a hint needs the block of the data itself, "sure" also "instead of
+# deletion" in the same sentence, said as a fact (no negation, condition or offer).
+_BLOCK_TERM = re.compile(
+    r"\bsperrvermerk\w*"
+    r"|\beinschränkung\s+der\s+verarbeitung\b"
+    r"|\bverarbeitung\b(?:\s+\S+){0,6}?\s+eingeschränkt\b"
+    r"|\bsperrung\s+(?:ihrer|der)\s+(?:personenbezogenen\s+)?daten\b"
+    r"|\bdaten\b(?:\s+\S+){0,6}?\s+gesperrt\b"
+    r"|\brestrict(?:ion\s+of|ed)\s+(?:the\s+)?processing\b"
+    r"|\bdata\b(?:\s+\S+){0,5}?\s+(?:blocked|restricted)\b"
+    r"|\b(?:blocked|restricted)\s+(?:\S+\s+){0,3}?data\b",
+    re.IGNORECASE,
+)
+_INSTEAD_OF_DELETION = re.compile(
+    r"\b(?:statt|anstatt|anstelle|an\s+stelle)\s+(?:einer\s+|der\s+)?(?:\S+\s+)?löschung\b"
+    r"|\b(?:statt|anstatt|anstelle)\s+(?:\S+\s+)?gelöscht\b"
+    r"|\b(?:statt|anstatt)\b(?:\s+\S+){0,4}?\s+zu\s+löschen\b"
+    r"|\bnicht\b(?!\s+(?:nur|bloß|lediglich|allein)\b)(?:\s+\S+){0,5}?\s+gelöscht\w*"
+    r"\s*,?\s*sondern\b"
+    r"|\bkeine\s+(?:\S+\s+)?löschung\b(?:\s+\S+){0,6}?\s*,?\s*sondern\b"
+    r"|\bund\s+nicht\s+gelöscht\b"
+    r"|\b(?:instead\s+of|rather\s+than)\s+(?:being\s+)?"
+    r"(?:delet(?:ing|ion|ed)|eras(?:ing|ure|ed))\b",
+    re.IGNORECASE,
+)
+_BLOCK_VETO = re.compile(
+    r"\bkeine?[nr]?\s+(?:einschränkung|sperr)"
+    r"|\bno\s+(?:restriction|block)"
+    r"|\b(?:einschränkung|sperr\w*|restriction)\b[^.]{0,60}?\b(?:nicht|not)\s+"
+    r"(?:in\s+betracht|möglich|erforderlich|notwendig|vorgesehen|possible|necessary|required)\b",
+    re.IGNORECASE,
+)
+# Not a fact about this person's data: negated, a condition, an offer, the future.
+_NOT_A_FACT = re.compile(
+    r"\b(?:nicht|nie|niemals|kein\w*|not|never|cannot"
+    r"|wird|werden|würde\w*|kann|können|könnte\w*|soll\w*|müsste\w*|dürfen"
+    r"|sofern|soweit|falls|wenn|ob|auf\s+wunsch|verlangen"
+    r"|will|would|can|could|may|might|shall|should|if|unless|whether|upon\s+request)\b"
+    r"|n't\b",
+    re.IGNORECASE,
+)
+# "damit Ihre Adresse nicht erneut angekauft wird": a purpose, no negation of the block.
+_PURPOSE = re.compile(r"\b(?:damit|so\s+that|in\s+order\s+to)\b[^,;]*", re.IGNORECASE)
+_ADVERTISING = re.compile(r"\bwerb\w*|\badvertis\w*|\bmarketing\b|\brobinson\w*", re.IGNORECASE)
+# The list of rights in many replies ("Recht auf ... Einschränkung der Verarbeitung").
+_RIGHTS = re.compile(
+    r"\brecht(?:e|s)?\s+(?:auf|zur|zum)\b|\bihre\s+rechte\b|\brights?\s+to\b"
+    r"|\bberichtigung|\bdatenübertragbarkeit|\brectification|\bportability"
+    r"|\b(?:löschung|erasure|deletion)\s*(?:,|oder|bzw\.?|or)\s*(?:die\s+|der\s+|the\s+)?"
+    r"(?:einschränkung|sperrung|restriction)\b",
+    re.IGNORECASE,
+)
+
+
+def blocked_instead(mail: IncomingMail) -> str | None:
+    """Does the company keep the data blocked instead of deleting it? "sure", "maybe"
+    (worth a look) or None. Only the company's own text counts, not a quoted letter."""
+    sentences = _sentences(mail.subject, own_text(mail.text))
+    sure = hint = False
+    for sentence in sentences:
+        core = _PURPOSE.sub(" ", sentence)  # without "damit Sie keine Werbung mehr erhalten"
+        if not _BLOCK_TERM.search(core) or _ADVERTISING.search(core) or _RIGHTS.search(core):
+            continue
+        instead = _INSTEAD_OF_DELETION.search(core)
+        if instead is None and _ADVERTISING.search(sentence):
+            continue  # a block for the advertising it names
+        hint = True
+        if instead is None or _BLOCK_VETO.search(core):
+            continue
+        if not _NOT_A_FACT.search(_INSTEAD_OF_DELETION.sub(" ", core)):
+            sure = True
+    if sure and not any(label in ERASED for label in _done(sentences)):
+        return "sure"  # (a deletion or "no data" in the same mail: you decide)
+    return "maybe" if hint else None
+
+
 def classify(mail: IncomingMail, kind: str) -> Verdict:
+    verdict = _classify(mail, kind)
+    if mail.bounce:
+        return verdict
+    blocked = blocked_instead(mail)
+    if blocked == "sure" and verdict.status == ACTION:
+        blocked = "maybe"  # it asks for something: you decide
+    return replace(verdict, blocked=blocked) if blocked else verdict
+
+
+def _classify(mail: IncomingMail, kind: str) -> Verdict:
     if mail.bounce:
         return (
             Verdict(ACTION, BOUNCE_NOTE) if _delivery_failed(mail) else Verdict(REPLY, NOTICE_NOTE)

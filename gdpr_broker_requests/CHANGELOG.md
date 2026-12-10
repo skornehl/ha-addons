@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.0
+
+- New **Sperrvermerk** per person and company, for a company that blocks the data instead of deleting it. The app then sends it no erasure request any more: not in a new cycle, not after a list update or **Allow again**, and **Send again now** refuses it. An open one is closed with a note. Objection and access requests go on. Set it on a request's page (with a note), remove it there or on the overview; the event `gdpr_broker_requests_blocked` fires when it is set.
+- A reply that says plainly, as a fact, that the data is blocked instead of deleted sets it and closes the erasure request. A reply that only mentions a Sperrvermerk or a restriction of processing, says it with a condition or an offer, or also confirms a deletion, gets a note to check it. An advertising block (Werbesperre, Robinson list) or the usual list of your rights is no Sperrvermerk.
+
 ## 0.15.0
 
 - Rohner Direktpartner (Küsnacht, Switzerland) is a new marketing trader: GEMINI DIRECT names it as the source of the address data it keeps. Datenanfragen.de has no record of it, so the app brings its own (address from the Swiss commercial register, `office@rohner.biz` from GEMINI DIRECT's answer); a list update keeps it. It gets erasure and objection with name, e-mail and address, like the other traders. Switched on marketing traders hold it until you release it.

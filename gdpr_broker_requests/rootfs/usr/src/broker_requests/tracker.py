@@ -80,6 +80,18 @@ DETAIL_NAMES = {  # for notes and the log; the mail uses letters.DETAIL_LABELS
 # Requests you deleted on the page: {"<person>/<slug>/<kind>": {"on": day, "company":
 # name}}. The app does not send that request again until you allow it again.
 META_DELETED = "deleted_requests"
+# Sperrvermerke: companies that keep a person's data blocked instead of deleting it.
+# "<person>/<slug>" -> {"on", "company", "to", "by" (hand or reply), "ref", "note"}.
+META_BLOCKED = "blocked_instead_of_deleted"
+BLOCKED_PREFIX = "Sperrvermerk: "
+BLOCKED_NOTE = (
+    BLOCKED_PREFIX + "{company} keeps the data blocked instead of deleting it. The app sends "
+    "it no erasure request any more, as one would lift the block."
+)
+BLOCK_HINT = (
+    "Check: it may say the data is blocked instead of deleted; if so, set the "
+    "Sperrvermerk on the page."
+)
 # The references and Message-IDs of deleted requests and their mails: a mail that
 # names one is not matched to another request of the company by its domain.
 META_DELETED_MAILS = "deleted_mail_ids"
@@ -473,6 +485,7 @@ class Tracker:
         ``delete_request``)."""
         today = self._today()
         deleted = self.deleted()
+        blocks = self.blocked()
         # A company deleted under the slug it had before a list update: by its address.
         deleted_to = set()
         for key, entry in deleted.items():
@@ -487,6 +500,10 @@ class Tracker:
                         broker.email and (person.key, broker.email.lower(), kind) in deleted_to
                     ):
                         continue
+                    if kind == "erasure" and self.is_blocked(
+                        person.key, broker.slug, broker.email, blocks
+                    ):
+                        continue  # a Sperrvermerk: an erasure would lift the block
                     latest = self.store.latest(broker.slug, kind, person.key)
                     if latest is None and broker.email:
                         earlier = self.store.latest_to(broker.email, kind, person.key)
@@ -613,11 +630,16 @@ class Tracker:
 
     def _withheld(self, planned: Planned) -> bool:
         """Whether a request of the running batch was paused or held since it started,
-        or its company's profile check found no profile meanwhile."""
+        its company's profile check found no profile meanwhile, or an erasure's company
+        got a Sperrvermerk."""
         return (
             planned.hold_key in self.held()
             or self.is_paused(planned.person.key, planned.broker.slug)
             or self._waits_for_profile(planned)
+            or (
+                planned.kind == "erasure"
+                and self.is_blocked(planned.person.key, planned.broker.slug, planned.broker.email)
+            )
         )
 
     def _send_order(self, due: list[Planned]) -> list[Planned]:
@@ -2050,6 +2072,10 @@ class Tracker:
     def _closed_note(self, request: Request) -> str | None:
         """The note to close an open request with, or None to keep it."""
         slug = request.broker_slug
+        if request.kind == "erasure" and self.is_blocked(
+            request.person_id, slug, request.recipient
+        ):
+            return BLOCKED_NOTE.format(company=request.broker_name)
         broker = self.brokers.get(slug)
         if broker is not None and broker.source == "custom":
             return None  # a broker of yours under that slug: your own kinds
@@ -2325,10 +2351,20 @@ class Tracker:
 
     def _closed_by_app(self, slugs: set[str]) -> bool:
         """Whether the app closed a request to one of these companies itself."""
-        return bool(slugs) and any(
-            r.broker_slug in slugs and (r.status_note or "").startswith(CLOSED_PREFIX)
-            for r in self.store.all()
-        )
+        for r in self.store.all() if slugs else []:
+            note = r.status_note or ""
+            if r.broker_slug not in slugs:
+                continue
+            if note.startswith(CLOSED_PREFIX):
+                return True
+            # an erasure closed for a Sperrvermerk set by hand, not one the company answered
+            if (
+                note.startswith(BLOCKED_PREFIX)
+                and self.is_blocked(r.person_id, r.broker_slug, r.recipient)
+                and not any(m.direction == "in" for m in self.store.messages(r.id))
+            ):
+                return True
+        return False
 
     def _named_person(self, requests: list[Request], mail: IncomingMail) -> list[Request]:
         """Of requests for several persons, those of the one person the mail names.
@@ -2364,10 +2400,26 @@ class Tracker:
                 verdict = replace(verdict, note=form_note)
         note = verdict.note
         if guessed and verdict.status == replies.DONE:
-            verdict = replies.Verdict(replies.REPLY, GUESSED_NOTE)
+            verdict = replies.Verdict(replies.REPLY, GUESSED_NOTE, blocked=verdict.blocked)
             note = GUESSED_NOTE
-        with self.store.transaction():  # the reply and the status together, or neither
+        blocked = verdict.blocked
+        if blocked == "sure" and guessed:
+            blocked = "maybe"  # matched by its domain only: which person is not sure
+        if blocked == "sure" and request.kind == "erasure":
+            note = BLOCKED_NOTE.format(company=request.broker_name)
+            verdict = replace(verdict, status=replies.DONE, note=note)
+        elif blocked == "maybe" and verdict.status != replies.ACTION:
+            # not on an ask: the page and the to-do list read those notes word for word
+            note = f"{note} {BLOCK_HINT}"
+            verdict = replace(verdict, note=note)
+        sets_block = blocked == "sure" and not self.is_blocked(
+            request.person_id, request.broker_slug, request.recipient
+        )
+        with self.store.transaction():  # the reply, the status and the block, or neither
             row = self._store_reply(request, mail, verdict, now)
+            if sets_block:
+                day = (mail.date or now).astimezone().date()  # the local day
+                self._store_block(request, "From the company's reply.", "reply", day)
         status = self._reply_status(request, verdict)
         _LOGGER.info(
             "Reply from %s to %s (%s): %s",
@@ -2390,6 +2442,8 @@ class Tracker:
                 self._reporter.notify(key, title, message)
         elif status == "done" and request.status != "done":
             self._reporter.event("done", data)
+        if sets_block:
+            self._after_block(request, "reply")
 
     @staticmethod
     def _reply_status(request: Request, verdict: replies.Verdict) -> str:
@@ -2734,6 +2788,116 @@ class Tracker:
         self._reporter.changed()
         return entry.get("company") or key
 
+    # Sperrvermerk (the company blocks instead of deleting) ------------------------------
+
+    def blocked(self) -> dict[str, dict[str, str]]:
+        """Sperrvermerke: "<person>/<slug>" -> {"on", "company", "to", "by", "ref", "note"}.
+        Nothing stored (an app from before 0.16.0) is no Sperrvermerk."""
+        try:
+            raw = json.loads(self.store.get_meta(META_BLOCKED) or "{}")
+        except ValueError:
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(key): {str(k): str(v) for k, v in value.items()}
+            for key, value in raw.items()
+            if isinstance(value, dict)
+        }
+
+    def blocked_key(
+        self,
+        person: str,
+        slug: str,
+        email: str | None,
+        blocks: dict[str, dict[str, str]] | None = None,
+    ) -> str | None:
+        """The Sperrvermerk of this person's data at this company, also one set before
+        the company got another slug in a list update (found by its address)."""
+        blocks = self.blocked() if blocks is None else blocks
+        if f"{person}/{slug}" in blocks:
+            return f"{person}/{slug}"
+        if not email:
+            return None
+        for key, entry in sorted(blocks.items()):
+            who, old_slug = [*key.split("/", 1), ""][:2]
+            if (
+                who == person
+                and old_slug not in self.brokers
+                and entry.get("to", "").lower() == email.lower()
+            ):
+                return key
+        return None
+
+    def is_blocked(
+        self,
+        person: str,
+        slug: str,
+        email: str | None,
+        blocks: dict[str, dict[str, str]] | None = None,
+    ) -> bool:
+        """Whether this person's data at this company has a Sperrvermerk."""
+        return self.blocked_key(person, slug, email, blocks) is not None
+
+    def block(
+        self,
+        reference: str,
+        note: str | None = None,
+        *,
+        by: str = "hand",
+        on: date | None = None,
+    ) -> Request:
+        """Set a Sperrvermerk for the person and company of this request: no erasure
+        request goes there any more (an open one is closed), objections go on."""
+        with self.lock:
+            request = self.store.by_reference(reference)
+            if request is None:
+                raise KeyError(reference)
+            self._store_block(request, note, by, on or self._today())
+        self._after_block(request, by)
+        return request
+
+    def _store_block(self, request: Request, note: str | None, by: str, on: date) -> None:
+        """Write the Sperrvermerk of the request's person and company (under the lock)."""
+        blocks = self.blocked()
+        blocks[f"{request.person_id}/{request.broker_slug}"] = {
+            "on": on.isoformat(),
+            "company": request.broker_name,
+            "to": request.recipient or "",
+            "by": by,
+            "ref": request.reference,
+            "note": (note or "").strip()[:500],
+        }
+        self.store.set_meta(META_BLOCKED, json.dumps(blocks, sort_keys=True))
+
+    def _after_block(self, request: Request, by: str) -> None:
+        """After a Sperrvermerk was stored: log, event, close the open erasure."""
+        _LOGGER.info(
+            "Sperrvermerk set for %s (%s, %s, %s): no more erasure requests there",
+            request.broker_name,
+            request.person_id,
+            request.reference,
+            "from its reply" if by == "reply" else "on your word",
+        )
+        self._reporter.event("blocked", {**self._event_data(request), "by": by})
+        self.close_removed()  # the open erasure request
+        self._reporter.changed()
+
+    def unblock(self, key: str) -> str:
+        """Remove a Sperrvermerk: the erasure request goes out again when it is due.
+        Returns the company's name."""
+        with self.lock:
+            blocks = self.blocked()
+            entry = blocks.pop(key, None)
+            if entry is None:
+                raise ValueError("this company has no Sperrvermerk")
+            self.store.set_meta(
+                META_BLOCKED, json.dumps(blocks, sort_keys=True) if blocks else None
+            )
+        _LOGGER.info("Sperrvermerk removed for %s on your word", entry.get("company") or key)
+        self._reporter.changed()
+        return entry.get("company") or key
+
     def resend_blocker(self, request: Request) -> str | None:
         """Why the request cannot be sent again now, or None if it can."""
         if self.cfg.dry_run or self._sender is None or self.cfg.smtp is None:
@@ -2750,6 +2914,11 @@ class Tracker:
             return f"{request.broker_name} is no longer on the broker list"
         if request.kind not in letters.plan(broker, person.packs):
             return f"{request.broker_name} no longer gets this request"
+        if request.kind == "erasure" and self.is_blocked(person.key, broker.slug, broker.email):
+            return (
+                f"{request.broker_name} has a Sperrvermerk: an erasure would lift the block "
+                "(remove the Sperrvermerk first)"
+            )
         check = self.profile_check(broker.slug)
         if check is not None:
             result = self.profile_result(person.key, broker.slug)

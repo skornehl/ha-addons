@@ -23,9 +23,11 @@ from typing import Any
 from . import __version__, insights, letters, profiles, replies, webforms
 from .config import Config, Identity
 from .directory import CLOSED_PREFIX, Broker, Snapshot, name_key
+from .mailbox import IncomingMail
 from .store import OPEN_STATUSES, STATUSES, Attachment, Request
 from .tracker import (
     ADMONITION_DAYS,
+    BLOCKED_PREFIX,
     DETAIL_NAMES,
     OWN_ANSWER,
     DetailsNotSent,
@@ -153,8 +155,11 @@ def _status_badge(request: Request) -> str:
     if request.status == "done":
         # closed by the app (company taken out for good, or a kind it no longer gets):
         # nothing confirmed
-        removed = (request.status_note or "").startswith(CLOSED_PREFIX)
+        note = request.status_note or ""
+        removed = note.startswith(CLOSED_PREFIX)
         label = "Closed" if removed else DONE_LABELS.get(request.kind, "Answered")
+        if note.startswith(BLOCKED_PREFIX):
+            label = "Sperrvermerk"
     return f'<span class="badge s-{_e(request.status)}">{_e(label)}</span>'
 
 
@@ -290,6 +295,7 @@ def render_index(app: App, base: str, person: str | None = None) -> str:
             )
 
     parts.append(_deleted_section(app, base, person, stay))
+    parts.append(_blocked_section(app, base, person, stay))
     parts.append(_company_section(app, base, person))
 
     parts.append(_post_section(app, base, person, many))
@@ -617,6 +623,109 @@ def _delete_form(app: App, base: str, request: Request) -> str:
         + _action_form(
             app, base, "delete_request", "Delete request", confirm=question, ref=request.reference
         )
+    )
+
+
+BLOCK_EFFECT = (
+    "The company keeps the data blocked instead of deleting it. The app sends it no erasure "
+    "request for this person any more, not in a new cycle either, as an erasure would lift "
+    "the block and the address could be bought again. Objection and access requests go on "
+    "as usual."
+)
+
+
+def _block_card(app: App, base: str, request: Request) -> str:
+    """Set or remove the Sperrvermerk of this request's person and company."""
+    blocks = app.tracker.blocked()
+    key = app.tracker.blocked_key(request.person_id, request.broker_slug, request.recipient, blocks)
+    company = request.broker_name
+    entry = blocks.get(key) if key is not None else None
+    if key is not None and entry is not None:
+        how = "from the company's reply" if entry.get("by") == "reply" else "by hand"
+        note = f" {entry['note']}" if entry.get("note") else ""
+        return (
+            f"<div class=card><p><b>Sperrvermerk</b> since {_e(_day(entry.get('on', '')))} "
+            f"({_e(how)}).{_e(note)} {_e(BLOCK_EFFECT)}</p>"
+            + _action_form(
+                app,
+                base,
+                "unblock",
+                "Remove Sperrvermerk",
+                confirm=f"Remove the Sperrvermerk for {company}? The erasure request goes "
+                "out again when it is due.",
+                key=key,
+                ref=request.reference,
+            )
+            + "</div>"
+        )
+    ask = json.dumps(
+        f"Set a Sperrvermerk for {company}? The app then sends it no erasure request "
+        "for this person any more; an open one is closed."
+    )
+    said = (
+        "<p><b>Check:</b> a mail of the company may say the data is blocked instead of "
+        "deleted. If so, set the Sperrvermerk.</p>"
+        if _says_blocked(app, request)
+        else ""
+    )
+    return (
+        f"<div class=card>{said}"
+        f'<form method=post action="{_e(base)}/action"'
+        f' onsubmit="return confirm({_e(ask)})">'
+        f'<input type=hidden name=token value="{_e(app.token)}">'
+        "<input type=hidden name=action value=block>"
+        f'<input type=hidden name=ref value="{_e(request.reference)}">'
+        "Blocked instead of deleted? "
+        '<input type=text name=note size=40 placeholder="Note (optional)"> '
+        "<button>Set Sperrvermerk</button></form>"
+        f"<p class=muted>{_e(BLOCK_EFFECT)}</p></div>"
+    )
+
+
+def _says_blocked(app: App, request: Request) -> bool:
+    """Whether one of the company's mails to this request may speak of a Sperrvermerk."""
+    return any(
+        replies.blocked_instead(
+            IncomingMail(uid=0, subject=m.subject or "", sender=m.sender or "", text=m.body or "")
+        )
+        is not None
+        for m in app.tracker.store.messages(request.id)
+        if m.direction == "in"
+    )
+
+
+def _blocked_section(app: App, base: str, person: str | None, stay: dict[str, str]) -> str:
+    """Companies with a Sperrvermerk: no erasure request goes there."""
+    rows = []
+    for key, entry in sorted(app.tracker.blocked().items()):
+        who, slug = [*key.split("/", 1), ""][:2]
+        if person is not None and who != person:
+            continue
+        company = entry.get("company") or slug
+        how = "reply" if entry.get("by") == "reply" else "by hand"
+        rows.append(
+            f"<tr><td>{_e(who)}</td><td>{_e(company)}</td>"
+            f"<td>{_e(_day(entry.get('on', '')))} ({_e(how)})</td>"
+            f"<td>{_e(entry.get('note', ''))}</td>"
+            "<td>"
+            + _action_form(
+                app,
+                base,
+                "unblock",
+                "Remove",
+                confirm=f"Remove the Sperrvermerk for {company}? The erasure request goes "
+                "out again when it is due.",
+                key=key,
+                **stay,
+            )
+            + "</td></tr>"
+        )
+    if not rows:
+        return ""
+    return (
+        f"<h2>Sperrvermerk ({len(rows)})</h2><div class=card><p class=muted>"
+        f"{_e(BLOCK_EFFECT)}</p><table><tr><th>Person</th><th>Company</th><th>Since</th>"
+        "<th>Note</th><th></th></tr>" + "".join(rows) + "</table></div>"
     )
 
 
@@ -981,6 +1090,7 @@ def render_request(app: App, base: str, reference: str) -> str | None:
         '<input type=text name=note size=40 placeholder="Note (optional)"> '
         "<button>Save</button></form>" + _delete_form(app, base, request) + "</div>"
     )
+    parts.append(_block_card(app, base, request))
 
     if app.insights is not None:
         parts.append(_insight_card(app, base, request))
@@ -1280,6 +1390,18 @@ def handle_action(app: App, form: dict[str, str]) -> str:
             "again; allow it again under Deleted requests."
         )
         return ""
+    if action == "block":
+        request = tracker.block(reference, form.get("note", "").strip() or None)
+        app.add_flash(
+            f"Sperrvermerk set for {request.broker_name}: no more erasure requests there."
+        )
+        return reference
+    if action == "unblock":
+        company = tracker.unblock(form.get("key", ""))
+        app.add_flash(
+            f"Sperrvermerk removed for {company}; the erasure request goes out when it is due."
+        )
+        return reference
     if action == "allow_again":
         company = tracker.allow_again(form.get("key", ""))
         app.add_flash(f"{company} may get this request again; it goes out when it is due.")

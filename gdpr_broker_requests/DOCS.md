@@ -526,6 +526,38 @@ mails is matched to no request. The overview lists such requests under
 cycles and of other persons stay. The event `gdpr_broker_requests_deleted`
 names the request.
 
+### Sperrvermerk (blocked instead of deleted)
+
+Some companies do not delete the data but block it (a Sperrvermerk, or a
+restriction of processing). Then a later erasure request would lift the block,
+and the address could be bought again. A **Sperrvermerk** is kept per person
+and company, not per request:
+
+- The app sends that company no erasure request for that person any more: not
+  in a new cycle after `resend_months`, not after a list update (not even under
+  a new name with the same address), not after **Allow again**. **Send again
+  now** refuses it. An open erasure request is closed with a note.
+- Objection and access requests go on as usual.
+
+**Set Sperrvermerk** on any request's page of that person and company sets it,
+after one more question and with a note if you like. The overview lists all of
+them under **Sperrvermerk**; **Remove** there or on the request's page lifts it,
+and the erasure request goes out again when it is due. The event
+`gdpr_broker_requests_blocked` names the request it was set on.
+
+The app sets it by itself only when a company's reply says it plainly: in one
+sentence, as a fact about your data (not negated, no condition, no offer), that
+the data is blocked (Sperrvermerk, restriction of processing) instead of
+deleted, and the reply asks for nothing and confirms no deletion. The erasure
+request is then done. A reply that only mentions a Sperrvermerk or a
+restriction of processing, says it with a condition or an offer, also confirms
+a deletion, or is matched to a company only by its domain gets a note to check
+it, nothing more (a reply that asks you for something keeps its own note; the
+request's page shows the check either way). An
+advertising block (Werbesperre, Robinson list, blocklist) and the usual list of
+your rights are no Sperrvermerk. The summaries of a language model never set
+it.
+
 ### PDF attachments
 
 A PDF that comes with a company's mail (an access answer, a form, a letter as a
@@ -760,7 +792,8 @@ better, press **Profile found**. In `dry_run` nothing is searched.
 
 Address traders buy data again. A request that is done goes out again after
 `resend_months` (default 6, 0 turns it off) with a new reference. Requests
-that are still open are never re-sent.
+that are still open are never re-sent, and an erasure request never to a
+company with a [Sperrvermerk](#sperrvermerk-blocked-instead-of-deleted).
 
 ## In Home Assistant
 
@@ -789,7 +822,8 @@ the page lists the mails by company and then by person.
 Events: `gdpr_broker_requests_sent`, `_reply`, `_action_needed`, `_done`,
 `_deadline` (deadline day), `_overdue`, `_admonition_sent`,
 `_admonition_expired`, `_details_sent` (with `details`, the names of the
-details sent) and `_deleted` (a request you deleted), each with `person` (the id), `broker`, `broker_slug`,
+details sent), `_deleted` (a request you deleted) and `_blocked` (a
+Sperrvermerk set, with `by`: `hand` or `reply`), each with `person` (the id), `broker`, `broker_slug`,
 `kind`, `reference`, `deadline` and `status` (an `_action_needed` for a
 letter-only company has `person`, `broker`, `broker_slug` and `reason`; a
 letter marked as posted fires `_sent` or `_admonition_sent` with `by_post:
