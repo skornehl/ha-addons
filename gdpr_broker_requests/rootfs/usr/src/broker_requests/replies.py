@@ -638,9 +638,76 @@ _RIGHTS = re.compile(
 )
 
 
-def blocked_instead(mail: IncomingMail) -> str | None:
+# An answer to an erasure request that keeps name and address for good on the company's
+# blocklist (Art. 21(3) GDPR) and speaks of no deletion: the block, kept instead of the
+# deletion. "dauerhaft" and stored or blocked in one sentence, the blocklist in it or in
+# the sentence before. To an objection or an access request this is the usual
+# confirmation, so it counts only for an erasure, and only when the mail confirms no
+# objection and says nothing of a deletion (any word for it, not only a confirmation).
+_LIST_KEPT = re.compile(r"\b(?:werbe-?)?sperr(?:liste|datei)\w*", re.IGNORECASE)
+_FOR_GOOD = re.compile(r"\bdauerhaft\w*", re.IGNORECASE)
+_STORED = re.compile(
+    r"\b(?:ge)?speicher(?:n|t|te|ten)\b|\b(?:ge)?sperr(?:en|t|te|ten)\b", re.IGNORECASE
+)
+_ANY_DELETION = re.compile(
+    r"lösch\w*|gelöscht|\bentfern\w*|\banonymisier\w*|\bvernicht\w*|\b(?:ge)?tilg\w*"
+    r"|\b(?:nachgekommen|entsprochen|umgesetzt|ausgeführt|erledigt|durchgeführt|vollzogen"
+    r"|bearbeitet|veranlasst)\b|\bnicht\s+mehr\s+(?:\S+\s+){0,4}?"
+    r"(?:gespeichert|vorhanden|vor)\b|\baus\s+(?:\S+\s+){0,2}?(?:bestand|datenbank)\w*",
+    re.IGNORECASE,
+)
+# Naming the request is no deletion ("Ihr Antrag auf Löschung vom ...", "Ihre
+# Löschanfrage"); what it says was done with it still counts (umgesetzt, bearbeitet).
+_DELETION_REQUEST = re.compile(
+    r"\b(?:antrag|anfrage|ersuchen|schreiben|anliegen|e-?mail|nachricht|wunsch|begehren)\w*"
+    r"\s+(?:auf|zur|nach|um|bezüglich|betreffend|wegen)\s+(?:\S+\s+){0,2}?löschung\w*"
+    r"|\blösch(?:ungs)?(?:antrag|anfrage|ersuchen|begehren|wunsch|auftrag)\w*",
+    re.IGNORECASE,
+)
+# A negation, a condition, an offer, a rule in general, a question (not the future:
+# "werden ... gespeichert" is the usual way to say it).
+_NOT_SAID = re.compile(
+    r"\b(?:nicht|nie|niemals|kein\w*|sofern|soweit|falls|wenn|ob|auf\s+wunsch"
+    r"|kann|können|könnte\w*|würde\w*|möchte\w*|verlangen|wünschen"
+    r"|bei\s+(?:einem|einer)|im\s+falle?|für\s+den\s+fall|nach\s+(?:einem|einer)"
+    r"|einwilligung|zustimmung|vorausgesetzt|es\s+sei\s+denn|bieten|anbieten|empfehl\w*"
+    r"|soll\w*|alternativ|grundsätzlich|generell|in\s+der\s+regel|gerne?|üblicherweise)\b"
+    r"|\?",
+    re.IGNORECASE,
+)
+# "damit Sie keine Werbung mehr erhalten", "sodass ...": the reason, not the statement
+_REASON = re.compile(r"\b(?:damit|sodass|so\s+dass)\b[^,;?]*", re.IGNORECASE)
+
+
+def _kept_on_the_list(mail: IncomingMail) -> bool:
+    """Name and address kept for good on the blocklist, said as a fact (see above)."""
+    if mail.auto_submitted:
+        return False
+    text = own_text(mail.text)
+    sentences = _sentences(mail.subject, text)
+    if "objection noted" in _done(sentences):
+        return False  # the mail answers the objection too
+    # (not the subject: a reply carries ours, "Antrag auf Löschung")
+    if _ANY_DELETION.search(_DELETION_REQUEST.sub(" ", _INSTEAD_OF_DELETION.sub(" ", text))):
+        return False
+    for paragraph in re.split(r"\n\s*\n", text):
+        said = _sentences(paragraph)
+        for i, sentence in enumerate(said):
+            core = _REASON.sub(" ", sentence)
+            if not (_FOR_GOOD.search(core) and _STORED.search(_LIST_KEPT.sub(" ", core))):
+                continue
+            named = [core] if _LIST_KEPT.search(core) else []
+            if not named and i > 0 and _LIST_KEPT.search(_REASON.sub(" ", said[i - 1])):
+                named = [_REASON.sub(" ", said[i - 1]), core]
+            if named and not any(_NOT_SAID.search(c) for c in named):
+                return True
+    return False
+
+
+def blocked_instead(mail: IncomingMail, kind: str | None = None) -> str | None:
     """Does the company keep the data blocked instead of deleting it? "sure", "maybe"
-    (worth a look) or None. Only the company's own text counts, not a quoted letter."""
+    (worth a look) or None. Only the company's own text counts, not a quoted letter.
+    ``kind``: the request the mail answers (a blocklist entry counts for an erasure)."""
     sentences = _sentences(mail.subject, own_text(mail.text))
     sure = hint = False
     for sentence in sentences:
@@ -655,6 +722,8 @@ def blocked_instead(mail: IncomingMail) -> str | None:
             continue
         if not _NOT_A_FACT.search(_INSTEAD_OF_DELETION.sub(" ", core)):
             sure = True
+    if not sure and kind == "erasure" and _kept_on_the_list(mail):
+        sure = True
     if sure and not any(label in ERASED for label in _done(sentences)):
         return "sure"  # (a deletion or "no data" in the same mail: you decide)
     return "maybe" if hint else None
@@ -664,9 +733,9 @@ def classify(mail: IncomingMail, kind: str) -> Verdict:
     verdict = _classify(mail, kind)
     if mail.bounce:
         return verdict
-    blocked = blocked_instead(mail)
-    if blocked == "sure" and verdict.status == ACTION:
-        blocked = "maybe"  # it asks for something: you decide
+    blocked = blocked_instead(mail, kind)
+    if blocked == "sure" and (verdict.status == ACTION or verdict.note == ACK_NOTE):
+        blocked = "maybe"  # it asks for something, or only confirms receipt: you decide
     return replace(verdict, blocked=blocked) if blocked else verdict
 
 

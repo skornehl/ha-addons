@@ -443,3 +443,146 @@ def test_after_a_block_from_a_reply_replies_by_domain_still_count(
         )
     )
     assert latest(rig, "objection").status == "done"
+
+
+# kept on the blocklist for good, in answer to an erasure request (0.16.1) ----------------
+
+KEPT = [
+    "Sehr geehrte Damen und Herren,\n\nnach Art. 21 Abs. 3 DSGVO müssen wir Ihren Namen und "
+    "Ihre\nAnschrift in unsere interne Werbesperrliste übernehmen. Diese Angaben\nspeichern "
+    "wir dauerhaft und nur für diesen Zweck.\n\nMit freundlichen Grüßen\nIhr Datenschutzteam",
+    "Ihr Name und Ihre Anschrift werden dauerhaft in unserer Sperrdatei gespeichert, damit "
+    "Sie keine Werbung mehr erhalten.",
+    "Wir sind verpflichtet, Name und Anschrift in die Werbesperrliste aufzunehmen und "
+    "dauerhaft zu sperren.",
+    # naming the request is no deletion
+    "Bezüglich Ihrer Löschanfrage vom 01.12. teilen wir mit: Nach Art. 21 Abs. 3 DSGVO "
+    "nehmen wir Ihren Namen und Ihre Anschrift in unsere Werbesperrliste auf und speichern "
+    "sie dort dauerhaft.",
+]
+KEEP = (
+    " Name und Anschrift werden dauerhaft in unserer Werbesperrliste gespeichert, damit "
+    "Sie keine Werbung mehr erhalten."
+)
+NOT_KEPT = [
+    # a deletion in the same mail, said in any way
+    "Ihre Daten wurden gelöscht; Name und Anschrift bleiben dauerhaft auf unserer "
+    "Werbesperrliste gespeichert.",
+    "Ihre Daten werden umgehend gelöscht." + KEEP,
+    "Ihrem Löschungsersuchen sind wir nachgekommen." + KEEP,
+    "Ihr Löschantrag wurde umgesetzt." + KEEP,
+    "Wir haben Ihre Daten, soweit keine gesetzlichen Pflichten bestehen, gelöscht." + KEEP,
+    "Ihre Daten sind bei uns nicht mehr gespeichert." + KEEP,
+    "Wir haben Ihre Daten aus unserem Bestand genommen." + KEEP,
+    # the objection confirmed in the same mail
+    "Ihren Widerspruch haben wir vermerkt." + KEEP,
+    # "dauerhaft" from another sentence
+    "Wir haben Ihre Anschrift in unsere Werbesperrliste aufgenommen und gespeichert. Ihre "
+    "übrigen Daten werden dauerhaft gelöscht.",
+    # a rule in general, a condition, an offer, a question
+    "Bei einem Widerspruch speichern wir Name und Anschrift dauerhaft in unserer Werbesperrliste.",
+    "Grundsätzlich werden Name und Anschrift dauerhaft in unserer Werbesperrliste gespeichert.",
+    "Mit Ihrer Einwilligung speichern wir Ihre Anschrift dauerhaft in unserer Werbesperrliste.",
+    "Wir bieten Ihnen an, Ihre Anschrift dauerhaft in unserer Werbesperrliste zu speichern.",
+    "Sollen wir Ihre Anschrift dauerhaft in unserer Werbesperrliste speichern?",
+    # a part missing
+    "Wir haben Ihre Anschrift in unsere Werbesperrliste aufgenommen und gespeichert.",
+    "Ihre Anschrift steht dauerhaft auf unserer Werbesperrliste.",
+    "Ihre Anschrift wird dauerhaft auf der Robinsonliste gespeichert.",
+    # negated, a condition, an offer
+    "Ihre Anschrift wird nicht dauerhaft in der Sperrliste gespeichert.",
+    "Sofern Sie es wünschen, speichern wir Ihre Anschrift dauerhaft in unserer Werbesperrliste.",
+    "Auf Wunsch können wir Ihre Anschrift dauerhaft in unserer Sperrliste speichern.",
+    # in two paragraphs
+    "Wir führen eine Werbesperrliste.\n\nUnterlagen speichern wir dauerhaft im Archiv.",
+]
+
+
+@pytest.mark.parametrize("text", KEPT)
+def test_kept_on_the_blocklist_answers_an_erasure(text: str) -> None:
+    assert replies.classify(mail(text), "erasure").blocked == "sure"
+    ours = IncomingMail(
+        uid=1, subject="AW: Antrag auf Löschung personenbezogener Daten", sender=COMPANY, text=text
+    )
+    assert replies.classify(ours, "erasure").blocked == "sure"  # our subject is no deletion
+    auto = IncomingMail(uid=1, subject="", sender=COMPANY, text=text, auto_submitted=True)
+    assert replies.classify(auto, "erasure").blocked != "sure"
+    # to an objection or an access request it is the usual confirmation
+    assert replies.classify(mail(text), "objection").blocked is None
+    assert replies.classify(mail(text), "access").blocked is None
+
+
+@pytest.mark.parametrize("text", NOT_KEPT)
+def test_not_kept_on_the_blocklist(text: str) -> None:
+    assert replies.classify(mail(text), "erasure").blocked != "sure"
+
+
+def test_the_erasure_answer_sets_it(snapshot: Snapshot, clock: Clock) -> None:
+    rig = rig_for(snapshot, clock)
+    erasure = answer(rig, latest(rig, "erasure"), KEPT[0])
+    assert erasure.status == "done" and (erasure.status_note or "").startswith(BLOCKED_PREFIX)
+    assert rig.tracker.blocked()["max/acme"]["by"] == "reply"
+    assert latest(rig, "objection").status == "sent"
+
+
+def test_the_objection_answer_sets_nothing(snapshot: Snapshot, clock: Clock) -> None:
+    rig = rig_for(snapshot, clock)
+    objection = answer(rig, latest(rig, "objection"), KEPT[0])
+    assert rig.tracker.blocked() == {}
+    assert not (objection.status_note or "").startswith(BLOCKED_PREFIX)
+    assert latest(rig, "erasure").status == "sent"
+    page = web.render_request(app_for(rig, snapshot), "", objection.reference)
+    assert page is not None and "may say the data is blocked" not in page
+
+
+def test_kept_on_the_blocklist_by_domain_only_sets_nothing(
+    snapshot: Snapshot, clock: Clock
+) -> None:
+    rig = rig_for(snapshot, clock, persons=[ME, CHILD])
+    rig.tracker.apply_mail(
+        IncomingMail(
+            uid=1,
+            subject="Ihre Anfrage",
+            sender=COMPANY,
+            message_id="<a1@acme.example>",
+            date=rig.clock.now,
+            text=KEPT[1],
+        )
+    )
+    assert rig.tracker.blocked() == {}
+
+
+def test_kept_on_the_blocklist_without_a_reference_sets_nothing(
+    snapshot: Snapshot, clock: Clock
+) -> None:
+    rig = rig_for(snapshot, clock)
+    rig.tracker.set_status(latest(rig, "objection").reference, "done")
+    rig.tracker.apply_mail(  # only the erasure is open: matched by its domain, no reference
+        IncomingMail(
+            uid=1,
+            subject="Ihr Werbewiderspruch",
+            sender=COMPANY,
+            message_id="<a1@acme.example>",
+            date=rig.clock.now,
+            text=KEPT[1],
+        )
+    )
+    assert rig.tracker.blocked() == {}
+
+
+def test_kept_on_the_blocklist_for_both_requests_sets_nothing(
+    snapshot: Snapshot, clock: Clock
+) -> None:
+    rig = rig_for(snapshot, clock)
+    erasure, objection = latest(rig, "erasure"), latest(rig, "objection")
+    rig.tracker.apply_mail(
+        IncomingMail(
+            uid=1,
+            subject=f"AW: {erasure.reference} und {objection.reference}",
+            sender=COMPANY,
+            message_id="<a1@acme.example>",
+            date=rig.clock.now,
+            text="Ihren Widerspruch haben wir vermerkt." + KEEP,
+        )
+    )
+    assert rig.tracker.blocked() == {}
