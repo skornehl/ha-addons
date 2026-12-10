@@ -686,7 +686,8 @@ def _says_blocked(app: App, request: Request) -> bool:
     """Whether one of the company's mails to this request may speak of a Sperrvermerk."""
     return any(
         replies.blocked_instead(
-            IncomingMail(uid=0, subject=m.subject or "", sender=m.sender or "", text=m.body or "")
+            IncomingMail(uid=0, subject=m.subject or "", sender=m.sender or "", text=m.body or ""),
+            request.kind,
         )
         is not None
         for m in app.tracker.store.messages(request.id)

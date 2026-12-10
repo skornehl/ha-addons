@@ -548,8 +548,15 @@ and the erasure request goes out again when it is due. The event
 The app sets it by itself only when a company's reply says it plainly: in one
 sentence, as a fact about your data (not negated, no condition, no offer), that
 the data is blocked (Sperrvermerk, restriction of processing) instead of
-deleted, and the reply asks for nothing and confirms no deletion. The erasure
-request is then done. A reply that only mentions a Sperrvermerk or a
+deleted, and the reply asks for nothing and confirms no deletion. The same goes
+for an answer to the erasure request (only that one) that keeps name and
+address for good on the company's blocklist: "dauerhaft" and stored or blocked
+(speichern, sperren) in one sentence, Werbesperrliste, Sperrliste or Sperrdatei
+in it or in the sentence before. Such a mail must speak of no deletion in any
+way (naming your request is fine), confirm no objection, and name the request
+(its reference, or a reply to its mail): to an objection the same text is the
+usual confirmation.
+The erasure request is then done. A reply that only mentions a Sperrvermerk or a
 restriction of processing, says it with a condition or an offer, also confirms
 a deletion, or is matched to a company only by its domain gets a note to check
 it, nothing more (a reply that asks you for something keeps its own note; the

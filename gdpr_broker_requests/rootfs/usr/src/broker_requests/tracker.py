@@ -2345,7 +2345,7 @@ class Tracker:
                     or mail.message_id == request.message_id  # the app's own mail
                 ):
                     continue
-                self._apply_reply(request, mail, guessed=guessed)
+                self._apply_reply(request, mail, guessed=guessed, threaded=threaded)
                 count += 1
         return count
 
@@ -2390,7 +2390,14 @@ class Tracker:
             self.store.by_reference(ref) is not None for ref in replies.references_in(mail)
         ) or bool(self.store.by_message_ids(mail.in_reply_to))
 
-    def _apply_reply(self, request: Request, mail: IncomingMail, *, guessed: bool = False) -> None:
+    def _apply_reply(
+        self,
+        request: Request,
+        mail: IncomingMail,
+        *,
+        guessed: bool = False,
+        threaded: bool = True,
+    ) -> None:
         now = self._clock()
         verdict = replies.classify(mail, request.kind)
         if verdict.note == replies.FORM_NOTE:
@@ -2403,8 +2410,8 @@ class Tracker:
             verdict = replies.Verdict(replies.REPLY, GUESSED_NOTE, blocked=verdict.blocked)
             note = GUESSED_NOTE
         blocked = verdict.blocked
-        if blocked == "sure" and guessed:
-            blocked = "maybe"  # matched by its domain only: which person is not sure
+        if blocked == "sure" and (guessed or not threaded):
+            blocked = "maybe"  # matched by its domain only: which request it answers is a guess
         if blocked == "sure" and request.kind == "erasure":
             note = BLOCKED_NOTE.format(company=request.broker_name)
             verdict = replace(verdict, status=replies.DONE, note=note)

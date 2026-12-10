@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.1
+
+- An answer to an erasure request that keeps name and address for good on the company's blocklist ("dauerhaft" and speichern or sperren in one sentence, Werbesperrliste, Sperrliste or Sperrdatei in it or in the sentence before) now sets the Sperrvermerk too. Only for the erasure request: to an objection or an access request the same text is the usual confirmation. It sets nothing when the mail speaks of a deletion in any way, confirms the objection, says it as a rule, a condition, an offer or a question, is an auto-reply, or does not name the request.
+- A reply that does not name its request (no reference, no reply to its mail) never sets a Sperrvermerk by itself, also with only one open request; it gets the note to check.
+
 ## 0.16.0
 
 - New **Sperrvermerk** per person and company, for a company that blocks the data instead of deleting it. The app then sends it no erasure request any more: not in a new cycle, not after a list update or **Allow again**, and **Send again now** refuses it. An open one is closed with a note. Objection and access requests go on. Set it on a request's page (with a note), remove it there or on the overview; the event `gdpr_broker_requests_blocked` fires when it is set.
