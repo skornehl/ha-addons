@@ -381,8 +381,10 @@ to a request by:
 
 1. the reference in subject or text,
 2. the `In-Reply-To`/`References` headers,
-3. the sender's domain (all open requests to that company). If it matches
-   several requests, a reply that looks done closes none of them: it is
+3. the sender's domain (all open requests to that company, also those sent
+   under an entry that is gone since: your own entry the list took over or
+   that you removed; then the company with the same address counts, or else
+   the address the request went to). If it matches several requests, a reply that looks done closes none of them: it is
    added to each, and you set the status. Addresses at mail providers anybody
    can use (such as `gmail.com`, `web.de` or `email.de`) are never matched by
    their domain.

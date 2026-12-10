@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.2
+
+- A reply that names no request is matched by its sender's domain again for requests sent under an entry that is gone: your own entry the list took over (as with Rohner Direktpartner in 0.15.0) or one you removed from `custom_brokers`. The company on the list with the same address counts, or else the address the request went to. Several requests or a company the app closed a request of stay a guess as before (also when that request has the company's other slug).
+- **Send again now** works for such a request too: it goes to the list's entry with the same address.
+
 ## 0.16.1
 
 - An answer to an erasure request that keeps name and address for good on the company's blocklist ("dauerhaft" and speichern or sperren in one sentence, Werbesperrliste, Sperrliste or Sperrdatei in it or in the sentence before) now sets the Sperrvermerk too. Only for the erasure request: to an objection or an access request the same text is the usual confirmation. It sets nothing when the mail speaks of a deletion in any way, confirms the objection, says it as a rule, a condition, an offer or a question, is an auto-reply, or does not name the request.

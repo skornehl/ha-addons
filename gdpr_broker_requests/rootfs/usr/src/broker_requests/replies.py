@@ -801,7 +801,7 @@ def match(
     by_reference: Callable[[str], Request | None],
     by_message_ids: Callable[[Iterable[str]], list[Request]],
     open_requests: Iterable[Request],
-    broker_domain: Callable[[str], str | None],
+    request_domain: Callable[[Request], str | None],
 ) -> list[Request]:
     """Requests this mail answers (empty if it is unrelated)."""
     found = [r for r in (by_reference(ref) for ref in references_in(mail)) if r is not None]
@@ -811,7 +811,7 @@ def match(
     if found:
         return _unique(found)
     return _unique(
-        r for r in open_requests if domain_matches(mail.sender_domain, broker_domain(r.broker_slug))
+        r for r in open_requests if domain_matches(mail.sender_domain, request_domain(r))
     )
 
 

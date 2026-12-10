@@ -25,7 +25,16 @@ from typing import Any, Protocol
 
 from . import letters, pdf, profiles, replies, webforms
 from .config import Config, Identity
-from .directory import ACCESS_ONLY, CLOSED_PREFIX, REMOVED, REMOVED_NOTE, Broker, Element, name_key
+from .directory import (
+    ACCESS_ONLY,
+    CLOSED_PREFIX,
+    REMOVED,
+    REMOVED_NOTE,
+    Broker,
+    Element,
+    mail_domain,
+    name_key,
+)
 from .mailbox import IncomingMail, MaybeSent, NotSent, Pdf, Sender, Unreadable
 from .store import (
     OPEN_STATUSES,
@@ -392,6 +401,24 @@ class Tracker:
     def is_paused(self, person: str, slug: str, paused: set[str] | None = None) -> bool:
         keys = self.paused() if paused is None else paused
         return slug in keys or f"{person}/{slug}" in keys
+
+    def request_broker(self, request: Request) -> Broker | None:
+        """The company of a request on the list: under its slug, or, when that slug is
+        gone (a list update, your own entry the list replaced), the one with its address."""
+        broker = self.brokers.get(request.broker_slug)
+        if broker is not None:
+            return broker
+        address = (request.recipient or "").lower()
+        if not address:
+            return None
+        same = [b for b in self.brokers.values() if (b.email or "").lower() == address]
+        return min(same, key=lambda b: b.slug) if same else None
+
+    def request_domain(self, request: Request) -> str | None:
+        """The mail domain a reply to this request may come from (matched by it when it
+        names no request): its company's, else that of the address it went to."""
+        broker = self.request_broker(request)
+        return broker.domain if broker is not None else mail_domain(request.recipient)
 
     def request_paused(self, request: Request) -> bool:
         """Whether the company of a sent request is paused, also under a slug it got since."""
@@ -2207,6 +2234,8 @@ class Tracker:
             }
         else:
             domains = {b.domain for b in self.brokers.values() if b.domain}
+            # also those of open requests under an entry that is gone since
+            domains |= {d for r in self.store.open() if (d := self.request_domain(r))}
 
             def wanted(mail: IncomingMail) -> bool:
                 return (
@@ -2318,9 +2347,7 @@ class Tracker:
                 by_reference=self.store.by_reference,
                 by_message_ids=self.store.by_message_ids,
                 open_requests=self.store.open(),
-                broker_domain=lambda slug: (
-                    self.brokers[slug].domain if slug in self.brokers else None
-                ),
+                request_domain=self.request_domain,
             )
             threaded = self._threaded(mail)
             if not threaded and self._names_deleted(mail):
@@ -2334,9 +2361,7 @@ class Tracker:
             # (it may answer one of those): which one it answers is a guess, so it
             # closes none of them.
             guessed = not threaded and (
-                len(requests) > 1
-                or len(self.cfg.persons) > 1
-                or self._closed_by_app({r.broker_slug for r in requests})
+                len(requests) > 1 or len(self.cfg.persons) > 1 or self._closed_by_app(requests)
             )
             count = 0
             for request in requests:
@@ -2349,11 +2374,14 @@ class Tracker:
                 count += 1
         return count
 
-    def _closed_by_app(self, slugs: set[str]) -> bool:
-        """Whether the app closed a request to one of these companies itself."""
-        for r in self.store.all() if slugs else []:
+    def _closed_by_app(self, matched: list[Request]) -> bool:
+        """Whether the app closed a request to one of these companies itself (also one
+        under another slug of the company: by its address)."""
+        slugs = {r.broker_slug for r in matched}
+        addresses = {(r.recipient or "").lower() for r in matched} - {""}
+        for r in self.store.all() if matched else []:
             note = r.status_note or ""
-            if r.broker_slug not in slugs:
+            if r.broker_slug not in slugs and (r.recipient or "").lower() not in addresses:
                 continue
             if note.startswith(CLOSED_PREFIX):
                 return True
@@ -2916,7 +2944,7 @@ class Tracker:
         person = self.cfg.person(request.person_id)
         if person is None:
             return f"person {request.person_id} is no longer in the options"
-        broker = self.brokers.get(request.broker_slug)
+        broker = self.request_broker(request)  # also under the slug it got since
         if broker is None or not broker.email:
             return f"{request.broker_name} is no longer on the broker list"
         if request.kind not in letters.plan(broker, person.packs):
@@ -2938,6 +2966,10 @@ class Tracker:
         latest = self.store.latest(request.broker_slug, request.kind, request.person_id)
         if latest is not None and latest.id != request.id:
             return f"a newer request ({latest.reference}) replaced this one"
+        if broker.slug != request.broker_slug:  # a newer one under the slug it got since
+            latest = self.store.latest(broker.slug, request.kind, request.person_id)
+            if latest is not None:
+                return f"a newer request ({latest.reference}) replaced this one"
         return None
 
     def resend(self, reference: str) -> Request:
@@ -2956,7 +2988,9 @@ class Tracker:
             person = self.cfg.person(request.person_id)
             if person is None:  # checked by resend_blocker
                 raise ValueError(f"person {request.person_id} is no longer in the options")
-            broker = self.brokers[request.broker_slug]
+            broker = self.request_broker(request)
+            if broker is None:  # checked by resend_blocker
+                raise ValueError(f"{request.broker_name} is no longer on the broker list")
             planned = Planned(broker, request.kind, request.cycle + 1, person)
             try:
                 new = self._send(planned)

@@ -192,7 +192,7 @@ def test_match_order() -> None:
                 by_reference=lambda ref: by_ref if ref == REF else None,
                 by_message_ids=lambda ids: [by_header] if "<h@x>" in ids else [],
                 open_requests=open_requests,
-                broker_domain=lambda slug: f"{slug}.com",
+                request_domain=lambda r: f"{r.broker_slug}.com",
             )
         ]
 
