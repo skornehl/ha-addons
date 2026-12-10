@@ -89,6 +89,22 @@ REMOVED: Mapping[str, str] = {
         "address of its Datenanfragen.de record, is no data broker"
     ),
 }
+# Companies of the app's own packs that Datenanfragen.de has no record of. Their
+# record comes from the image only: a list update does not look them up, and
+# the snapshot carries a checked source for each (scripts/update_datenanfragen.py).
+OWN_RECORDS: Mapping[str, Mapping[str, Any]] = {
+    # Named by GEMINI DIRECT (answer of 2026-12-09) as the source of the address
+    # data it keeps; a Swiss sole trader (UID CHE-104.377.467) renting out addresses.
+    "rohner-direktpartner": {
+        "slug": "rohner-direktpartner",
+        "name": "Rohner Direktpartner (Hans Rohner)",
+        "email": "office@rohner.biz",
+        "address": "In der Hinterzelg 2\n8700 Küsnacht ZH\nSchweiz",
+        "web": "https://www.rohner.biz",
+        "quality": "verified",
+        "suggested-transport-medium": "email",
+    },
+}
 # The start of the note on a request the app closed for that reason.
 REMOVED_NOTE = "Closed: company removed from the list."
 # Companies that get the access request (Art. 15) only, for good, whatever pack
@@ -377,6 +393,8 @@ def fetch(
                 continue
             members = []
             for slug in derived[name]:
+                if slug in OWN_RECORDS:
+                    continue  # no record upstream: ``load`` keeps the one from the image
                 if slug not in companies:
                     url = RAW_URL.format(ref=sha, path=f"companies/{slug}.json")
                     try:
@@ -472,7 +490,12 @@ def brokers(
             )
         )
     taken = {b.slug for b in out}
+    on_list = {b.email.lower() for b in out if b.email}
     for broker in custom:
+        # A company of your own that is on the list now: the list's entry takes
+        # over, and its requests carry on under the new slug (same address).
+        if broker.email and broker.email.lower() in on_list:
+            continue
         if broker.slug not in excluded and broker.slug not in taken:
             out.append(broker)
     return sorted(out, key=lambda b: name_key(b.name))

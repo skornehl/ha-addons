@@ -510,6 +510,7 @@ POSTAL_TRADERS = {
     "inside-lead",
     "liveramp-de",
     "performance-profis-de",
+    "rohner-direktpartner",
     "supreme-me",
     "zarenga",
 }
@@ -517,7 +518,7 @@ POSTAL_TRADERS = {
 
 def test_letters_for_every_marketing_trader(snapshot: Snapshot) -> None:
     traders = directory.brokers(snapshot, packs=[PACK_MARKETING_TRADERS])
-    assert len(traders) == 21
+    assert len(traders) == 22
     for target in traders:
         assert letters.plan(target, MORE.packs) == ("erasure", "objection"), target.slug
         assert letters.plan(target, IDENTITY.packs) == (), target.slug  # off by default

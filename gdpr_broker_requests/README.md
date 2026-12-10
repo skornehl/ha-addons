@@ -5,7 +5,7 @@ for you and for people you write for (children as their guardian, adults with
 a power of attorney), and keeps track of them until they are answered: erasure (Art. 17) and an
 objection to direct marketing (Art. 21(2)) to address traders, an access
 request (Art. 15) to credit agencies. Optional lists add 26 more address
-and contact data traders, 4 more credit agencies and 21 lead and marketing
+and contact data traders, 4 more credit agencies and 22 lead and marketing
 data traders. Replies are matched over IMAP by the
 reference in the subject; deadlines, reminders, admonition drafts and a
 re-send cycle are handled for you. Companies that want a letter get a PDF to

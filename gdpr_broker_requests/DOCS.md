@@ -24,7 +24,7 @@ own:
 | Credit agencies (`credit-agencies`) | Besurance HIS, CRIF, EURO-PRO, IHD, infoscore, Regis24, SCHUFA | Access (Art. 15) only: valid credit entries cannot be erased |
 | More address brokers (`more-address-brokers`, off by default) | 28 companies, see [below](#more-address-brokers) | Erasure and objection to direct marketing, like the address traders |
 | More credit agencies (`more-credit-agencies`, off by default) | BFS finance, BFS health finance, DEMDA, Intrum Information Services, see [below](#more-credit-agencies) | Access (Art. 15) only, like the credit agencies |
-| Marketing traders (`marketing-traders`, off by default) | 21 lead and marketing data traders, see [below](#marketing-traders) | Erasure and objection to direct marketing, like the address traders |
+| Marketing traders (`marketing-traders`, off by default) | 22 lead and marketing data traders, see [below](#marketing-traders) | Erasure and objection to direct marketing, like the address traders |
 
 A company in both packs (CRIF, EURO-PRO) gets the access request and the
 objection to direct marketing, but no erasure request. Regis24 is in both
@@ -36,7 +36,7 @@ Finance has no e-mail address in the database: the page has its letters to
 print and post (see [Letters by post](#letters-by-post)). With both packs on (the default), the
 first send is 27 mails to 16 companies per person; `more_address_brokers`
 adds 52 mails to 26 more companies, `more_credit_agencies` 4 mails to 4 more,
-`marketing_traders` 42 mails to 21 more.
+`marketing_traders` 44 mails to 22 more.
 
 ### More address brokers
 
@@ -97,7 +97,9 @@ advertising: lead pools from sweepstakes, co-registration ("I agree to
 receive offers from these sponsors") and sponsor newsletters, own mailing
 lists, and two that build consumer databases or identity graphs. Each of
 them was checked on its own website and privacy policy; the snapshot names
-that page for every company.
+that page for every company. Rohner Direktpartner has no Datenanfragen.de
+record: the app keeps its own (address from the Swiss commercial register,
+e-mail from GEMINI DIRECT's answer).
 
 | Company | What it does | Gets |
 | --- | --- | --- |
@@ -117,6 +119,7 @@ that page for every company.
 | MyGimi | E-mail contact programme fed by partner sites | name, e-mail |
 | Performance Lead | Sells double opt-in leads | name, e-mail |
 | Performance Profis | Sponsor newsletters, sweepstakes | name, e-mail, address |
+| Rohner Direktpartner (Switzerland) | Rents out addresses; GEMINI DIRECT names it as the source of its data | name, e-mail, address |
 | Supreme Media | Leads, direct mail to German households | name, e-mail, address |
 | Traffego | Own sweepstakes, leads for clients | name, e-mail |
 | Trusted Traffic | Own pool of interested people | name, e-mail |
@@ -235,6 +238,9 @@ person only, pause it instead: see [Pausing a company](#pausing-a-company).
 Add companies with `custom_brokers`, each with `name`, `email` and optionally
 `requests` (e.g. `erasure,objection` or `access`) and `address`, the postal
 address for a letter (one line with commas, e.g. `Postfach 1, 10115 Berlin`).
+When a company of yours comes onto the list with the same e-mail address, the
+list's entry takes over: its requests carry on (no second request, not held),
+and the log says you can remove your entry.
 
 ### Pausing a company
 
@@ -915,4 +921,5 @@ selection from that data, not Datenanfragen.de packs. Where a company's own priv
 privacy address, the app uses that one; the snapshot records the page and the
 day it was read. MyGimi is an exception: its privacy address did not work
 (see [Marketing traders](#marketing-traders)). blueleads, Growbots and
-RocketReach are out of every list for good.
+RocketReach are out of every list for good. Rohner Direktpartner is not in
+the Datenanfragen.de data; its record is the app's own.

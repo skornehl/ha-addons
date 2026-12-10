@@ -31,7 +31,7 @@ def test_blueleads_is_in_no_pack(snapshot: Snapshot) -> None:
     assert BLUELEADS in directory.REMOVED
     assert all(BLUELEADS not in members for members in snapshot.packs.values())
     assert BLUELEADS not in snapshot.checked
-    assert len(snapshot.packs[PACK_MARKETING_TRADERS]) == 21
+    assert len(snapshot.packs[PACK_MARKETING_TRADERS]) == 22
 
 
 def test_a_list_update_does_not_bring_it_back(snapshot: Snapshot) -> None:
@@ -84,6 +84,15 @@ def test_exclude_brokers_may_name_a_removed_slug(snapshot: Snapshot) -> None:
     cfg = config.from_mapping(options(exclude_brokers=[BLUELEADS, "nope"]))
     warnings = app_main.option_warnings(snapshot, cfg)
     assert warnings and "nope" in warnings[0] and BLUELEADS not in warnings[0]
+
+
+def test_a_custom_broker_on_the_list_gets_a_hint(snapshot: Snapshot) -> None:
+    own = {"name": "Rohner", "email": "office@rohner.biz", "requests": "erasure"}
+    cfg = config.from_mapping(options(custom_brokers=[own]))
+    warnings = app_main.option_warnings(snapshot, cfg)
+    assert len(warnings) == 1
+    assert "Rohner Direktpartner (Hans Rohner)" in warnings[0]
+    assert "you can remove yours" in warnings[0]
 
 
 def test_only_requests_the_app_closed_show_as_closed(

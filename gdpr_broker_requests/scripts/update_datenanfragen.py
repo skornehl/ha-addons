@@ -20,6 +20,9 @@ app's own packs:
   still take requests by e-mail (or have a checked address) and are in no
   other pack.
 
+Companies Datenanfragen.de has no record of are in ``directory.OWN_RECORDS``;
+they can be picked like the others and need a CHECKED source.
+
 CHECKED holds corrections from the companies' own privacy policies; they go
 into the snapshot next to the records and win over them in the app.
 Companies in ``directory.REMOVED`` (unreachable for good) are in no pack.
@@ -103,6 +106,7 @@ MARKETING_TRADERS = {
     "digital-dialog-lab": "Digital Dialog Lab: sweepstakes, passes data to sponsors",
     "einsaperformance": "einsAperformance: lead generation, co-registration",
     "geminidirect": "GEMINI DIRECT: consumer database for direct marketing",
+    "rohner-direktpartner": "Rohner Direktpartner: address rental, source of GEMINI DIRECT's data",
     "greenheads-onlineperformance": "Green Heads: own recipient database",
     "hcc-gmbh": "HCC: prize draws by post and phone, mailings for partners",
     "inside-lead": "Inside Lead: co-sponsoring, sponsors advertise by post and e-mail",
@@ -214,6 +218,16 @@ CHECKED: dict[str, dict[str, Any]] = {
         "required-elements": NAME_EMAIL_ADDRESS,
         "source": "https://geminidirect.de/datenschutz",
         "checked": "2026-12-07",
+    },
+    "rohner-direktpartner": {
+        # no record at Datenanfragen.de: directory.OWN_RECORDS
+        "required-elements": NAME_EMAIL_ADDRESS,
+        "note": (
+            "named by GEMINI DIRECT (2026-12-09) as the source of its address data; "
+            "e-mail address from that answer, its web page is being rebuilt"
+        ),
+        "source": "https://onlineinfo.ch/firma/rohner-direktpartner---che-104-377-467",
+        "checked": "2026-12-09",
     },
     "greenheads-onlineperformance": {
         "required-elements": NAME_EMAIL,
@@ -433,7 +447,8 @@ def build(
     """The snapshot to bundle: both packs, templates, the app's own packs and
     the checked corrections of their members."""
     base = directory.fetch(ref, with_templates=True, derived={}, get=get)
-    records = all_records(base.ref)
+    # The app's own records (no record at Datenanfragen.de) can be picked too.
+    records = [*all_records(base.ref), *(dict(r) for r in directory.OWN_RECORDS.values())]
     # Companies removed for good are never picked, whatever their record says.
     taken = {slug for members in base.packs.values() for slug in members} | set(directory.REMOVED)
     more = pick_more_address_brokers(records, taken, misfits)

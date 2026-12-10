@@ -57,12 +57,25 @@ def option_warnings(snapshot: Snapshot, cfg: Config) -> list[str]:
     """Option problems that need the broker list to see: unknown slugs in exclude_brokers."""
     known = set(snapshot.companies) | {b.slug for b in cfg.custom_brokers} | set(directory.REMOVED)
     unknown = sorted(cfg.exclude_brokers - known)
-    if not unknown:
-        return []
-    return [
-        f"exclude_brokers: no company with the slug {', '.join(unknown)}. The page lists "
-        "the slugs under Companies."
-    ]
+    out = []
+    if unknown:
+        out.append(
+            f"exclude_brokers: no company with the slug {', '.join(unknown)}. The page lists "
+            "the slugs under Companies."
+        )
+    listed = {
+        b.email.lower(): b.name
+        for b in directory.brokers(snapshot, packs=directory.PACKS)
+        if b.email
+    }
+    for own in cfg.custom_brokers:
+        name = listed.get((own.email or "").lower())
+        if name:
+            out.append(
+                f"custom_brokers: {own.name} ({own.email}) is on the broker list now as "
+                f"{name}; the list's entry takes over, you can remove yours."
+            )
+    return out
 
 
 def _held_names(held: list[tuple[str, Broker]], cfg: Config) -> str:
