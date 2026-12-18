@@ -7,6 +7,7 @@
 [![GDPR Requests](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fskornehl%2Fha-addons%2Fmain%2Fgdpr_broker_requests%2Fconfig.yaml&query=%24.version&label=GDPR%20Requests&prefix=v&style=for-the-badge&color=6366F1)](gdpr_broker_requests/CHANGELOG.md)
 [![Checks](https://img.shields.io/github/actions/workflow/status/skornehl/ha-addons/validate.yml?branch=main&style=for-the-badge&label=checks)](https://github.com/skornehl/ha-addons/actions/workflows/validate.yml)
 [![License](https://img.shields.io/github/license/skornehl/ha-addons?style=for-the-badge&color=9333EA)](LICENSE)
+![AI assisted](https://img.shields.io/badge/AI-assisted-8B5CF6?style=for-the-badge)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-yellow?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/skornehl)
 
 Add-on repository for my own Home Assistant add-ons. Most of them back one
