@@ -21,7 +21,7 @@ from .spools import LibraryError
 
 _LOGGER = logging.getLogger(__name__)
 
-PORT = 8099
+PORT = 8099  # the Supervisor's default ingress port
 INGRESS_PROXY = frozenset({"172.30.32.2", "127.0.0.1"})
 MAX_BODY = 20_000
 ANSWER_SECONDS = 10.0
