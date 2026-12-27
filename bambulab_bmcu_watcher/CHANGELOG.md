@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+- Filament library: the app now has its own page (Open web UI) with your spools and an estimate of what is left on each. Put a spool into a slot and every print takes its weight off it, also a stopped print and a print that changes to another spool in the middle.
+- The weight of a print comes from the sensor of the Bambu Lab integration (ha-bambulab), so the app loads nothing from the printer. Without that sensor the library works, but nothing is taken off.
+- When a slot runs out, its spool is set to empty and the page shows how far off the estimate was. A slot that still reports a spool (a jam) changes nothing.
+- Putting a spool into a slot writes its filament and colour to the printer. While printing only slots the print does not use are written.
+- New entities: filament left and a spool select per slot. The attributes say what the running print still needs, whether the spool lasts and which slot takes over.
+- New event `bambulab_bmcu_watcher_filament_short` when a spool will probably not last for the running print.
+
 ## 0.8.0
 
 - The app now waits 90 s after a BMCU start error before it sends the job again, instead of 3 s after the printer is ready. Field data from a P1S (2026-11-30 to 12-02): of 11 resends 5–7 s after a `0500_409D`, 1 printed, 3 got the error again and 7 made the printer restart its network module. Of 8 starts 75–262 s after the error, 4 printed and none restarted anything.

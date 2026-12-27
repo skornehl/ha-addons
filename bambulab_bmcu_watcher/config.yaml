@@ -1,8 +1,8 @@
 # https://developers.home-assistant.io/docs/apps/configuration
 name: "Bambu Lab BMCU Helper"
-version: "0.8.0"
+version: "0.9.0"
 slug: bambulab_bmcu_watcher
-description: "Watches a Bambu Lab printer with BMCU for the 050X_409D start error and can resend the job."
+description: "Watches a Bambu Lab printer with BMCU for the 050X_409D start error, can resend the job, and estimates the filament left."
 url: "https://github.com/skornehl/ha-addons/tree/main/bambulab_bmcu_watcher"
 arch:
   - aarch64
@@ -10,6 +10,9 @@ arch:
 init: false
 stage: experimental
 homeassistant_api: true
+ingress: true
+panel_icon: mdi:printer-3d-nozzle
+panel_title: BMCU Helper
 services:
   - mqtt:want
 map:
