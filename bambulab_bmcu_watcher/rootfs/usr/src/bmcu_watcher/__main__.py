@@ -8,18 +8,22 @@ import shutil
 import signal
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import __version__, config
+from . import __version__, config, web
 from .cloud_service import CloudPresets, CloudResult, CloudWorker
 from .controls import Controls
 from .diagnostics import Diagnostics
 from .events import EntityCommand, ModeCommand, TeeReporter
+from .filament import Filament
 from .ha_bridge import MODES, HaBridge, HaMqtt
 from .load_retry import LoadRetry
 from .preset_ui import PresetUi
+from .presets import Catalog
+from .print_weights import PrintWeights, WeightsResult
 from .printer_mqtt import Message, PrinterClient
 from .redact import RedactingFormatter, Redactor, mask_serial
 from .request_probe import RequestTopicProbe
@@ -154,7 +158,6 @@ def main() -> int:  # noqa: PLR0915 - wiring
     )
     watcher = Watcher(cfg, client, diagnostics, RequestTopicProbe(store), retry=retry)
     stats = SlotStats(bridge.base, store, watcher)
-    watcher.set_reporter(TeeReporter(bridge, stats))
 
     def command_blocker() -> str | None:
         if not watcher.connected:
@@ -164,6 +167,28 @@ def main() -> int:  # noqa: PLR0915 - wiring
         if retry.phase is not Phase.IDLE:
             return "a retry is in progress"
         return None
+
+    cloud_worker: CloudWorker | None = None
+    cloud: CloudPresets | None = None
+    request_weights: Callable[[], None] | None = None
+    if caller is not None:
+        print_weights, weights_caller = PrintWeights(api, cfg.printer_serial), caller
+
+        def request_weights() -> None:
+            weights_caller.submit("print weights", lambda: events.put(print_weights.read()))
+
+    filament = Filament(
+        bridge.base,
+        store,
+        watcher,
+        client,
+        catalog=lambda: cloud.catalog if cloud is not None else Catalog(),
+        write_blocker=command_blocker,
+        on_sent=retry.command_sent,
+        request_weights=request_weights,
+        reporter=bridge,
+    )
+    watcher.set_reporter(TeeReporter(bridge, stats, filament))
 
     load_retry = LoadRetry(
         client,
@@ -203,8 +228,6 @@ def main() -> int:  # noqa: PLR0915 - wiring
             return f"the printer is {snap.gcode_state or 'busy'}"
         return None
 
-    cloud_worker: CloudWorker | None = None
-    cloud: CloudPresets | None = None
     ui: PresetUi | None = None
     controls: Controls | None = None
     if ha_mqtt is not None:
@@ -224,6 +247,8 @@ def main() -> int:  # noqa: PLR0915 - wiring
         bridge.add_provider(controls)
         bridge.add_provider(stats)
         stats.publish = bridge.refresh
+        bridge.add_provider(filament)
+        filament.publish = bridge.refresh
         cloud_worker = CloudWorker(events)
         cloud = CloudPresets(
             cfg.bambu_email,
@@ -254,6 +279,7 @@ def main() -> int:  # noqa: PLR0915 - wiring
     if mode == "retry":
         _log_retry_on(retry.max_retries)
 
+    page = web.start(events) if api.available else None
     client.start()
     try:
         while not stop.is_set():
@@ -265,12 +291,18 @@ def main() -> int:  # noqa: PLR0915 - wiring
                 if isinstance(event, ModeCommand):
                     apply_mode(event.mode)
                 elif isinstance(event, EntityCommand):
-                    handled = controls is not None and controls.handle(event.key, event.value)
+                    handled = filament.handle(event.key, event.value) or (
+                        controls is not None and controls.handle(event.key, event.value)
+                    )
                     if not handled and (ui is None or not ui.handle(event.key, event.value)):
                         _LOGGER.debug("Ignoring a command for %s", event.key)
                 elif isinstance(event, CloudResult):
                     if cloud is not None:
                         cloud.on_result(event)
+                elif isinstance(event, WeightsResult):
+                    filament.on_weights(event)
+                elif isinstance(event, web.WebCall):
+                    event.run(filament)
                 elif event is not None:
                     watcher.handle(event)
                     if ui is not None and isinstance(event, Message):
@@ -280,6 +312,7 @@ def main() -> int:  # noqa: PLR0915 - wiring
                 watcher.tick()
                 load_retry.tick(watcher.last_snapshot)
                 stats.tick()
+                filament.tick()
                 if controls is not None:
                     controls.refresh()
                 if cloud is not None:
@@ -288,6 +321,8 @@ def main() -> int:  # noqa: PLR0915 - wiring
                 _LOGGER.exception("Unexpected error while handling %s", type(event).__name__)
     finally:
         client.stop()
+        if page is not None:
+            page.stop()
         if ha_mqtt is not None:
             ha_mqtt.stop()
         if caller is not None:

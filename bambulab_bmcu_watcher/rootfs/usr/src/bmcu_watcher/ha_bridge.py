@@ -40,6 +40,7 @@ FIRED_EVENTS = frozenset(
         "cloud_login",
         "feed_warning",
         "runout",
+        "filament_short",
         "load_retry",
         "load_retry_exhausted",
     }

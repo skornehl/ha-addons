@@ -15,6 +15,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,7 +66,20 @@ class SupervisorApi:
     def call_service(self, domain: str, service: str, data: Mapping[str, Any]) -> None:
         self._request("POST", f"/core/api/services/{domain}/{service}", dict(data))
 
+    def get_state(self, entity_id: str) -> Mapping[str, Any]:
+        state = self._request("GET", f"/core/api/states/{quote(entity_id, safe='')}")
+        return state if isinstance(state, Mapping) else {}
+
+    def render_template(self, template: str, variables: Mapping[str, Any]) -> str:
+        """The rendered text; Core answers with plain text, not JSON."""
+        payload = {"template": template, "variables": dict(variables)}
+        return self._send("POST", "/core/api/template", payload).decode()
+
     def _request(self, method: str, path: str, payload: Any = None) -> Any:
+        raw = self._send(method, path, payload)
+        return json.loads(raw) if raw else None
+
+    def _send(self, method: str, path: str, payload: Any = None) -> bytes:
         body = None if payload is None else json.dumps(payload).encode()
         request = urllib.request.Request(  # noqa: S310 - fixed http://supervisor URL
             self._base + path,
@@ -77,8 +91,7 @@ class SupervisorApi:
             },
         )
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
-            raw = response.read()
-        return json.loads(raw) if raw else None
+            return bytes(response.read())
 
 
 class BackgroundCaller:

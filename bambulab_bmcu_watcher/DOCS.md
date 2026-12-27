@@ -80,8 +80,8 @@ topics keep that name, so existing automations keep working.
 The app also fires these events: `bambulab_bmcu_watcher_error`,
 `bambulab_bmcu_watcher_retry`, `bambulab_bmcu_watcher_success`,
 `bambulab_bmcu_watcher_exhausted` and `bambulab_bmcu_watcher_aborted`, plus
-`bambulab_bmcu_watcher_feed_warning` and `bambulab_bmcu_watcher_runout` (next
-section). When a
+`bambulab_bmcu_watcher_feed_warning` and `bambulab_bmcu_watcher_runout` (see
+"Jams at the BMCU"). When a
 retry gives up or developer mode is missing, it creates a notification in Home
 Assistant and, if `notify_service` is set, sends it there too.
 
@@ -138,10 +138,77 @@ reports back. Everything here needs developer mode.
 **Not offered on purpose**: the BMCU reports a fixed temperature of 22 °C and
 20 % humidity (it has no sensor), cannot dry filament and has no RFID reader,
 and reports no remaining filament. Loading and unloading a slot, re-reading
-RFID and the AMS sensors are already part of the Bambu Lab integration.
+RFID and the AMS sensors are already part of the Bambu Lab integration. The
+filament left on a spool is an estimate of this app, see the next section.
 
 The app also logs the printer's own log lines about the AMS (`Printer log:
 [AMS] …`), when the printer sends them, at most 20 a minute.
+
+## Filament library
+
+**Open web UI** shows the spools you own and an estimate of the filament left
+on each. The page is only reachable through Home Assistant.
+
+1. Add the spools that are in the slots. "Take over from slot" fills in name,
+   material, colour and preset. A new spool usually holds 1000 g. For an opened
+   one use **Weigh**: the weight on the scale minus the empty spool.
+2. Put each spool into its slot, on the page or with the select in Home
+   Assistant. Do the same whenever you change a spool.
+
+From then on every print takes its weight off the spools it used:
+
+- The weight per slot comes from the weight sensor of the Bambu Lab
+  integration ([ha-bambulab](https://github.com/greghesp/ha-bambulab)), which
+  reads it from the print file. The app finds the sensor by the printer's
+  serial number and loads nothing from the printer itself. Without the sensor
+  nothing is taken off, and the page says so.
+- While a print runs, its weight is split by the printer's progress in percent.
+  That follows the print time, so the number is rough until the print ends. A
+  finished print counts with its full weight, a stopped one up to its progress.
+- Purging at the start is not in the slicer's weight. The app adds 1 g per print
+  and spool; the page has a setting for it.
+- When a slot runs out during a print, its spool is set to empty and the slot
+  the printer changes to goes on. The page shows what the estimate still said at
+  that moment, which tells you how good it is. If the slot still reports a spool,
+  it is more likely a jam and nothing changes.
+- When a slot was empty while the printer was idle, the page asks whether it is
+  still the same spool.
+
+Putting a spool into a slot also writes its filament and colour to the printer
+with `ams_filament_setting`. That needs developer mode. During a print it only
+works for slots the print does not use.
+
+The printer only changes to another slot on its own when **AMS filament backup**
+is on and both slots have the same filament **and the same colour**: `#161616`
+and `#000000` count as different. `backup_slots` shows what the printer would
+do.
+
+| Entity | Meaning |
+| --- | --- |
+| `sensor.bmcu_watcher_slot_1_remaining` … `_slot_4_` | Estimated grams on the spool in the slot, `unknown` without a spool. Attributes: `spool`, `type`, `color`, `percent`, `print_needs` (grams the running print still needs from this slot), `lasts`, `backup_slots` and `confirm_spool`. |
+| `select.bmcu_watcher_slot_1_spool` … `_slot_4_` | The spool in the slot. Choosing one also writes it to the printer. |
+
+A few minutes after the start of a print, or later when it becomes clear, the
+app fires `bambulab_bmcu_watcher_filament_short` once per slot if the spool will
+probably not last. Data: `slot`, `spool`, `left_g`, `needed_g`, `backup_slot`
+(empty when no slot takes over) and `job`.
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: bambulab_bmcu_watcher_filament_short
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      title: P1S
+      message: >-
+        Slot {{ trigger.event.data.slot }}: about {{ trigger.event.data.left_g }} g left,
+        the print needs {{ trigger.event.data.needed_g }} g.
+        {{ 'Slot %s takes over.' % trigger.event.data.backup_slot
+           if trigger.event.data.backup_slot else 'No slot takes over.' }}
+```
+
+The library is kept in the app's private storage and is part of its backup.
 
 ## Jams at the BMCU
 
