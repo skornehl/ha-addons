@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from typing import Any, Protocol
 
+from .cloud_service import CloudPresets
 from .events import NullReporter, Reporter
 from .presets import Catalog
 from .print_weights import WeightsResult
@@ -38,6 +39,8 @@ WEIGHTS_SECONDS = 60.0
 WEIGHTS_SETTLE_SECONDS = 150.0
 # A slot that was empty this long while nothing printed may hold another spool now.
 EMPTY_SECONDS = 20.0
+# The button on the page must not be a way to flood the Bambu Cloud.
+PROFILES_SECONDS = 60.0
 
 Entity = tuple[str, str, dict[str, Any]]
 
@@ -58,6 +61,7 @@ class Filament:
         link: Link,
         *,
         catalog: Callable[[], Catalog] = Catalog,
+        cloud: Callable[[], CloudPresets | None] = lambda: None,
         write_blocker: Callable[[], str | None] = lambda: None,
         on_sent: Callable[[], None] = lambda: None,
         request_weights: Callable[[], None] | None = None,
@@ -70,6 +74,7 @@ class Filament:
         self._printer = printer
         self._link = link
         self._catalog = catalog
+        self._cloud = cloud
         self._write_blocker = write_blocker
         self._on_sent = on_sent
         self._request_weights = request_weights
@@ -108,6 +113,10 @@ class Filament:
         self._empty_since: dict[int, float] = {}
         self._view: tuple[Any, ...] = ()
         self._labels: tuple[str, ...] = ()
+        self._profiles_asked: float | None = None
+        self._old_catalog: Catalog | None = None  # set while an update from the page runs
+        self._renewed: list[str] = []  # spools the last update changed
+        self._renewed_from: Catalog | None = None  # the presets that update brought
 
     # Reporter: a slot ran out ----------------------------------------------------------
 
@@ -170,6 +179,7 @@ class Filament:
             ):
                 self._weights_due = now + WEIGHTS_SECONDS
                 self._request_weights()
+        self._follow_profiles()
         self.refresh()
 
     def _follow_job(self, snap: Snapshot, data: Mapping[str, Any], now: float) -> None:
@@ -371,7 +381,7 @@ class Filament:
             spool.filament_id,
             color,
             spool.type,
-        ):
+        ) and _same_temperatures(spool, tray):
             return "already set at the printer"
         reason = self._write_blocker() or self._slot_in_use(index, data)
         if reason is not None:
@@ -440,6 +450,92 @@ class Filament:
     def set_purge(self, value: Any) -> None:
         self.purge = min(50.0, clean_grams(value, "purge"))
         self._save()
+
+    # filament profiles -----------------------------------------------------------------------
+
+    def update_profiles(self) -> None:
+        """Read the account's presets again; tick() then updates the spools."""
+        cloud = self._cloud()
+        if cloud is None:
+            raise LibraryError("the filament profiles need the MQTT broker of Home Assistant")
+        if not cloud.configured:
+            raise LibraryError("there is no Bambu account in the app options")
+        if cloud.status == "code_required":
+            # Another login would only send another e-mail.
+            raise LibraryError("enter the login code from the e-mail in Home Assistant first")
+        if self._old_catalog is not None:
+            return
+        now = self._clock()
+        if self._profiles_asked is not None and now - self._profiles_asked < PROFILES_SECONDS:
+            raise LibraryError("the profiles were just requested, try again in a minute")
+        self._profiles_asked = now
+        self._old_catalog = cloud.catalog
+        _LOGGER.info("Updating the filament profiles for the library")
+        cloud.reload()  # does nothing when a request is already on its way
+
+    def _follow_profiles(self) -> None:
+        cloud = self._cloud()
+        if self._old_catalog is None or cloud is None or cloud.busy:
+            return
+        if cloud.status == "code_required":
+            return  # goes on once the code was entered
+        old, self._old_catalog = self._old_catalog, None
+        if cloud.catalog is old:
+            _LOGGER.warning("The filament profiles were not updated: %s", cloud.message)
+            return
+        self._renewed = self._renew_spools(cloud.catalog)
+        self._renewed_from = cloud.catalog
+        _LOGGER.info("Filament profiles updated, %d spool(s) changed", len(self._renewed))
+
+    def _renew_spools(self, catalog: Catalog) -> list[str]:
+        """Give spools the nozzle temperatures their preset has now.
+
+        Name, material and colour can be changed on the page, so they stay.
+        """
+        temperatures: dict[str, set[tuple[int | None, int | None]]] = {}
+        for preset in catalog.presets:
+            if preset.fits:
+                found = temperatures.setdefault(preset.filament_id, set())
+                found.add((preset.temp_min, preset.temp_max))
+        renewed = []
+        for spool in self.library.all():
+            found = temperatures.get(spool.filament_id, set())
+            if len(found) != 1:
+                continue  # not one of the presets, or they disagree
+            low, high = next(iter(found))
+            if low is None or high is None or low >= high:
+                continue
+            if (low, high) == (spool.temp_min, spool.temp_max):
+                continue
+            try:
+                self.library.update(spool.id, {"temp_min": low, "temp_max": high})
+            except LibraryError as err:
+                _LOGGER.warning("Spool %s keeps its temperatures: %s", spool.label, err)
+                continue
+            _LOGGER.info(
+                "Spool %s: nozzle %d-%d °C from its preset (was %s-%s)",
+                spool.label,
+                low,
+                high,
+                spool.temp_min,
+                spool.temp_max,
+            )
+            renewed.append(spool.label)
+        return renewed
+
+    def _profiles_view(self, catalog: Catalog) -> dict[str, Any]:
+        cloud = self._cloud()
+        return {
+            "status": "unavailable" if cloud is None else cloud.status,
+            "message": "" if cloud is None else cloud.message,
+            "count": catalog.fitting,
+            "read": catalog.fetched_at,
+            "updating": self._old_catalog is not None
+            and cloud is not None
+            and cloud.status != "code_required",
+            # Only next to the presets it belongs to, not after the next daily read.
+            "renewed": self._renewed if catalog is self._renewed_from else None,
+        }
 
     # storage -------------------------------------------------------------------------------
 
@@ -604,6 +700,7 @@ class Filament:
                 for p in sorted(catalog.presets, key=lambda p: p.name.lower())
                 if p.fits
             ],
+            "profiles": self._profiles_view(catalog),
             "history": self.history,
         }
 
@@ -625,6 +722,14 @@ class Filament:
 
 def _same_filament(a: Tray, b: Tray) -> bool:
     return (a.filament_id, a.color.upper(), a.type) == (b.filament_id, b.color.upper(), b.type)
+
+
+def _same_temperatures(spool: Spool, tray: Tray) -> bool:
+    """Whether the slot has the spool's temperatures, as far as both are known."""
+    return all(
+        ours is None or theirs is None or ours == theirs
+        for ours, theirs in ((spool.temp_min, tray.temp_min), (spool.temp_max, tray.temp_max))
+    )
 
 
 def _percent(data: Mapping[str, Any]) -> float | None:

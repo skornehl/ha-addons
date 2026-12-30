@@ -102,6 +102,7 @@ def test_add_assign_change_and_remove(rig, page):
         ("/api/spool/add", {"values": {"name": ""}}),
         ("/api/slot", {"slot": "1"}),
         ("/api/slot", {"slot": 9}),
+        ("/api/profiles/update", {}),  # no cloud
         ("/api/nothing", {}),
     ],
 )

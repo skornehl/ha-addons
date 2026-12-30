@@ -333,6 +333,14 @@ def test_assigning_writes_the_filament_to_the_slot(rig):
     assert len(rig.link.published) == 1
 
 
+def test_other_nozzle_temperatures_are_written_too(rig):
+    spool = rig.spool(filament_id="Pabc1234", color="#112233", temp_min=205, temp_max=230)
+    assert rig.app.assign(1, spool) == "written to the printer"
+    assert rig.link.published[-1]["print"]["nozzle_temp_min"] == 205
+    rig.trays[1]["nozzle_temp_min"] = "0"  # the printer does not say
+    assert rig.app.assign(1, spool) == "already set at the printer"
+
+
 def test_not_written_while_the_print_uses_the_slot(rig):
     spool = rig.spool(filament_id="Pabc1234", color="#445566", temp_min=200, temp_max=230)
     rig.printer("PREPARE", percent=0)

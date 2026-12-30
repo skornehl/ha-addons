@@ -174,6 +174,16 @@ From then on every print takes its weight off the spools it used:
 - When a slot was empty while the printer was idle, the page asks whether it is
   still the same spool.
 
+**Update profiles** reads your own filament presets from the Bambu Cloud again,
+for example after you added presets in Bambu Studio and it synced them. "Take
+over from" then offers them. Spools made from a preset also get the nozzle
+temperatures the preset has now; name, material, colour and weight stay. The
+printer gets new temperatures only when you put the spool into its slot again.
+The button works once a minute and only reads from the cloud. It needs the
+Bambu account in the app options, see "Filament presets from the Bambu Cloud".
+Without the button the preset list is read once a day; the spools only change
+with the button.
+
 Putting a spool into a slot also writes its filament and colour to the printer
 with `ams_filament_setting`. That needs developer mode. During a print it only
 works for slots the print does not use.
@@ -271,8 +281,9 @@ LAN and ha-bambulab can stay in LAN mode.
    sensor shows `expired`; the app logs in again and asks for a new code if
    Bambu wants one.
 
-The presets are read at start, once a day and with
-`button.bmcu_watcher_reload_presets`. The last list is kept, so the names stay
+The presets are read at start, once a day, with
+`button.bmcu_watcher_reload_presets` and with **Update profiles** on the page of
+the filament library. The last list is kept, so the names stay
 when the cloud cannot be reached.
 
 | Entity | Meaning |

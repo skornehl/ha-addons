@@ -193,6 +193,45 @@ def test_network_error_keeps_the_presets_and_retries_later(rig):
     assert rig.service.status == "ok"
 
 
+def test_a_rejected_login_waits_an_hour(rig):
+    rig.fake.settings_error = CloudError(cloud.AUTH, "rejected")
+    rig.service.start()
+    rig.service.tick()
+    assert rig.fake.calls.count("login") == 1
+    assert rig.service.status == "error"
+    rig.fake.settings_error = None
+    rig.clock.now += 3601
+    rig.service.tick()
+    assert rig.service.status == "ok"
+
+
+@pytest.mark.parametrize("answer", [{}, {"filament": None}, {"filament": {"private": "x"}}])
+def test_an_answer_without_a_list_keeps_the_presets(rig, answer):
+    rig.service.start()
+    rig.fake.settings = answer
+    rig.service.reload()
+    assert rig.service.status == "error"
+    assert len(rig.store.get(CATALOG_KEY)["presets"]) == 2
+
+
+@pytest.mark.parametrize("private", [[], None])
+def test_an_account_without_presets(rig, private):
+    rig.fake.settings = {"filament": {"private": private}}
+    rig.service.start()
+    assert (rig.service.status, len(rig.service.catalog)) == ("ok", 0)
+
+
+def test_a_preset_stays_when_its_details_cannot_be_read(rig, monkeypatch):
+    rig.service.start()
+
+    def fail(_token, _setting_id):
+        raise CloudError(cloud.NETWORK, "cannot reach")
+
+    monkeypatch.setattr(rig.fake, "setting", fail)
+    rig.service.reload()
+    assert rig.service.catalog.fitting == 2
+
+
 def test_wrong_password_stops_until_restart(rig):
     rig.fake.login_result = CloudError(cloud.WRONG_PASSWORD, "rejected the password")
     rig.service.start()

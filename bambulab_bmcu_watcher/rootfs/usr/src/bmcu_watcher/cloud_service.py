@@ -12,7 +12,7 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -116,6 +116,11 @@ class CloudPresets:
     def configured(self) -> bool:
         return self._client is not None
 
+    @property
+    def busy(self) -> bool:
+        """A login or a request is on its way."""
+        return self._busy
+
     # main loop --------------------------------------------------------------------
 
     def start(self) -> None:
@@ -158,13 +163,14 @@ class CloudPresets:
             return
         self._busy = True
         self._set_status("logging_in", "logging in")
+        known = self._known_fitting()
 
         def job() -> CloudResult:
             try:
                 token = client.login()
             except CloudError as err:
                 return CloudResult("login", error=err)
-            return self._fetch("login", client, token)
+            return self._fetch("login", client, token, known)
 
         self._submit(job)
 
@@ -178,13 +184,14 @@ class CloudPresets:
             return
         self._busy = True
         self._set_status("logging_in", "checking the code")
+        known = self._known_fitting()
 
         def job() -> CloudResult:
             try:
                 token = client.login_with_code(code)
             except CloudError as err:
                 return CloudResult("code", error=err)
-            return self._fetch("code", client, token)
+            return self._fetch("code", client, token, known)
 
         self._submit(job)
 
@@ -202,7 +209,8 @@ class CloudPresets:
         if client is None or token is None or self._busy:
             return
         self._busy = True
-        self._submit(lambda: self._fetch("refresh", client, token, new_token=False))
+        known = self._known_fitting()
+        self._submit(lambda: self._fetch("refresh", client, token, known, new_token=False))
 
     def on_result(self, result: CloudResult) -> None:
         self._busy = False
@@ -218,7 +226,7 @@ class CloudPresets:
                 },
             )
         if result.error is not None:
-            self._on_error(result.error)
+            self._on_error(result.error, result.job)
         elif result.presets is not None:
             self._on_presets(result.presets)
 
@@ -226,13 +234,18 @@ class CloudPresets:
 
     @staticmethod
     def _fetch(
-        job: str, client: CloudClient, token: Token, *, new_token: bool = True
+        job: str,
+        client: CloudClient,
+        token: Token,
+        known_fitting: frozenset[str],
+        *,
+        new_token: bool = True,
     ) -> CloudResult:
         kept = token if new_token else None
         try:
             settings = client.slicer_settings(token.value)
             fitting: list[str] = []
-            private = (settings.get("filament") or {}).get("private") or []
+            private = _private_presets(settings)
             todo = [item for item in private if isinstance(item, dict) and needs_details(item)]
             for item in todo[:MAX_DETAILS]:
                 setting_id = str(item.get("setting_id") or "")
@@ -245,6 +258,8 @@ class CloudPresets:
                     if err.kind == cloud.AUTH:
                         raise
                     _LOGGER.debug("Bambu Cloud: no details for one preset (%s)", err)
+                    if setting_id in known_fitting:
+                        fitting.append(setting_id)
             return CloudResult(job, token=kept, presets=tuple(parse(settings, fitting)))
         except CloudError as err:
             return CloudResult(job, token=kept, error=err)
@@ -264,7 +279,7 @@ class CloudPresets:
         self._set_status("ok", f"{self.catalog.fitting} presets for the P1S 0.4 mm")
         self.on_change()
 
-    def _on_error(self, err: CloudError) -> None:
+    def _on_error(self, err: CloudError, job: str) -> None:
         kind = err.kind
         if kind in (cloud.CODE_REQUIRED, cloud.CODE_EXPIRED, cloud.CODE_INCORRECT):
             self._set_status(
@@ -273,8 +288,12 @@ class CloudPresets:
         elif kind == cloud.AUTH:
             self._token = None
             self._store.set(TOKEN_KEY, None)
-            self._set_status("expired", "the Bambu login expired")
-            self.login()
+            if job == "refresh":
+                self._set_status("expired", "the Bambu login expired")
+                self.login()
+            else:  # rejected right after a login: another one now would only loop
+                self._retry_at = self._clock() + ERROR_RETRY_SECONDS
+                self._set_status("error", f"{err}; trying again in an hour")
         elif kind in (cloud.WRONG_PASSWORD, cloud.TFA):
             self._set_status("error", f"{err}; fix the app options and restart the app")
         else:
@@ -282,6 +301,10 @@ class CloudPresets:
             self._set_status("error", f"{err}; trying again in an hour")
 
     # helpers ----------------------------------------------------------------------
+
+    def _known_fitting(self) -> frozenset[str]:
+        """Presets whose details said they fit, for when the details cannot be read."""
+        return frozenset(p.setting_id for p in self.catalog.presets if p.fits and not p.printer)
 
     def _saved_token(self) -> Token | None:
         saved = self._store.get(TOKEN_KEY)
@@ -309,3 +332,15 @@ class CloudPresets:
         if changed:
             self._reporter.emit("cloud_login", {"status": status, "message": message})
         self.on_change()
+
+
+def _private_presets(settings: Mapping[str, Any]) -> list[Any]:
+    """The account's own presets. An answer without that list must not clear the saved one."""
+    filament = settings.get("filament")
+    if isinstance(filament, Mapping) and "private" in filament:
+        private = filament["private"]
+        if private is None:
+            return []
+        if isinstance(private, list):
+            return private
+    raise CloudError(cloud.RESPONSE, "the Bambu Cloud answered without a preset list")
