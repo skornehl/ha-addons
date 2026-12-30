@@ -50,6 +50,13 @@ configuration:
     description: >-
       Optional. Leave empty for accounts without a password (Google, Apple); then a
       login code is always sent by e-mail. Never logged.
+  update_spools_on_refresh:
+    name: Update the spools with every read
+    description: >-
+      Whenever the app reads your filament presets (at start, once a day, on reload), spools
+      made from a preset get the nozzle temperatures it has now, as with "Update profiles" on
+      the library page. Needs the Bambu account and the entities in Home Assistant. Nothing
+      is sent to the printer. Off by default.
   log_level:
     name: Log level
     description: How much the app writes to its log.

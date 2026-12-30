@@ -135,3 +135,11 @@ def test_bambu_account_options():
     assert (plain.bambu_email, plain.bambu_password) == (None, None)
     with pytest.raises(config.ConfigError, match="bambu_email"):
         config.from_mapping({**VALID, "bambu_email": "not-an-address"})
+
+
+def test_update_spools_on_refresh_is_off_by_default():
+    assert config.from_mapping(VALID).update_spools_on_refresh is False
+    options = {**VALID, "update_spools_on_refresh": True}
+    assert config.from_mapping(options).update_spools_on_refresh is True
+    with pytest.raises(config.ConfigError, match="update_spools_on_refresh"):
+        config.from_mapping({**VALID, "update_spools_on_refresh": "yes"})

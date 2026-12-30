@@ -1,3 +1,9 @@
+import signal
+from pathlib import Path
+
+import pytest
+
+from bmcu_watcher import __main__ as app
 from bmcu_watcher import config
 from bmcu_watcher.__main__ import diagnostics_directory, resolve_mode
 from bmcu_watcher.store import Store
@@ -35,3 +41,31 @@ def test_option_change_clears_the_select_choice(tmp_path):
     store.set("mode", {"value": "retry", "option": "observe"})
     assert resolve_mode(config.from_mapping({**VALID, "mode": "retry"}), store) == "retry"
     assert resolve_mode(config.from_mapping({**VALID, "mode": "observe"}), store) == "observe"
+
+
+@pytest.mark.parametrize("options", [{}, {"update_spools_on_refresh": True}])
+def test_the_option_reaches_the_library(tmp_path, monkeypatch, options):
+    """Off without the option, also in an installation from before it existed."""
+
+    class Wired(Exception):
+        pass
+
+    def library(*_args, **kwargs):
+        raise Wired(kwargs["update_on_read"])
+
+    monkeypatch.setattr(app, "setup_logging", lambda *_args: None)
+    monkeypatch.setattr(app, "Store", lambda: Store(tmp_path / "state.json"))
+    monkeypatch.setattr(app, "diagnostics_directory", lambda: tmp_path)
+    monkeypatch.setattr(config, "load", lambda: config.from_mapping({**VALID, **options}))
+    monkeypatch.setattr(signal, "signal", lambda *_args: None)
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    monkeypatch.setattr(app, "Filament", library)
+    with pytest.raises(Wired) as wired:
+        app.main()
+    assert wired.value.args == (bool(options),)
+
+
+def test_the_new_option_ships_off():
+    text = (Path(__file__).parents[1] / "config.yaml").read_text(encoding="utf-8")
+    assert "\n  update_spools_on_refresh: false\n" in text.split("\nschema:\n")[0]
+    assert "\n  update_spools_on_refresh: bool\n" in text.split("\nschema:\n")[1]

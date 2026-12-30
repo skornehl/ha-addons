@@ -181,8 +181,13 @@ temperatures the preset has now; name, material, colour and weight stay. The
 printer gets new temperatures only when you put the spool into its slot again.
 The button works once a minute and only reads from the cloud. It needs the
 Bambu account in the app options, see "Filament presets from the Bambu Cloud".
-Without the button the preset list is read once a day; the spools only change
-with the button.
+Without the button the preset list is read at start and once a day, and the
+spools stay as they are. With the option `update_spools_on_refresh` each of
+these reads also updates the spools, in the same way as the button. That may
+happen during a print: it only changes the library and sends nothing to the
+printer. A failed read changes no spool. The page shows the result of the last
+read only; the log names every spool that changed. Choose a changed spool in its
+slot again to write the new temperatures to the printer.
 
 Putting a spool into a slot also writes its filament and colour to the printer
 with `ams_filament_setting`. That needs developer mode. During a print it only
@@ -284,7 +289,8 @@ LAN and ha-bambulab can stay in LAN mode.
 The presets are read at start, once a day, with
 `button.bmcu_watcher_reload_presets` and with **Update profiles** on the page of
 the filament library. The last list is kept, so the names stay
-when the cloud cannot be reached.
+when the cloud cannot be reached. `update_spools_on_refresh` also updates the
+spools of the library with every read.
 
 | Entity | Meaning |
 | --- | --- |
@@ -357,6 +363,7 @@ If the printer reports a different code than `050X_409D`, the line starts with
 | `ha_mqtt_discovery` | Create the device and entities through the MQTT broker (default on). |
 | `notify_service` | Optional, e.g. `notify.mobile_app_phone`: also send the "gave up" and "developer mode" notifications there. |
 | `bambu_email`, `bambu_password` | Optional Bambu account for reading your filament presets from the cloud (see above). Never logged. |
+| `update_spools_on_refresh` | Give the spools of the filament library the nozzle temperatures of their preset with every read of the presets, not only with **Update profiles** (default off). Needs the Bambu account and `ha_mqtt_discovery`. |
 | `log_level` | `debug`, `info`, `warning` or `error`. |
 
 ## Diagnostic files

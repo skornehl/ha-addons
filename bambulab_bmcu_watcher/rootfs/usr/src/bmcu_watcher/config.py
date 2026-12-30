@@ -68,6 +68,7 @@ class Config:
     notify_service: str | None = None
     bambu_email: str | None = field(default=None, repr=False)
     bambu_password: str | None = field(default=None, repr=False)
+    update_spools_on_refresh: bool = False
 
     @property
     def report_topic(self) -> str:
@@ -157,6 +158,10 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
     if bambu_email is not None and not _EMAIL_RE.match(bambu_email):
         problems.append("bambu_email must be the e-mail address of the Bambu account")
     bambu_password = str(options.get("bambu_password") or "") or None
+    update_spools = options.get("update_spools_on_refresh", False)
+    if not isinstance(update_spools, bool):
+        problems.append("update_spools_on_refresh must be true or false")
+        update_spools = False
 
     if problems:
         raise ConfigError("; ".join(problems))
@@ -176,6 +181,7 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         notify_service=notify_service,
         bambu_email=bambu_email,
         bambu_password=bambu_password,
+        update_spools_on_refresh=update_spools,
     )
 
 
