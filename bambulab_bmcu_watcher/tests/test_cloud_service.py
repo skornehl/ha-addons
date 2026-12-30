@@ -1,5 +1,6 @@
 """Login state machine, token handling and preset refresh (fake cloud, no network)."""
 
+import copy
 import logging
 import queue
 
@@ -221,7 +222,7 @@ def test_an_account_without_presets(rig, private):
     assert (rig.service.status, len(rig.service.catalog)) == ("ok", 0)
 
 
-def test_a_preset_stays_when_its_details_cannot_be_read(rig, monkeypatch):
+def test_a_preset_stays_when_its_details_cannot_be_read(rig, monkeypatch, caplog):
     rig.service.start()
 
     def fail(_token, _setting_id):
@@ -230,6 +231,11 @@ def test_a_preset_stays_when_its_details_cannot_be_read(rig, monkeypatch):
     monkeypatch.setattr(rig.fake, "setting", fail)
     rig.service.reload()
     assert rig.service.catalog.fitting == 2
+    assert "left out" not in caplog.text
+    rig.fake.settings = copy.deepcopy(SETTINGS)
+    rig.fake.settings["filament"]["private"][1]["setting_id"] = "PFUS3"
+    rig.service.reload()
+    assert "1 preset(s) left out" in caplog.text
 
 
 def test_wrong_password_stops_until_restart(rig):

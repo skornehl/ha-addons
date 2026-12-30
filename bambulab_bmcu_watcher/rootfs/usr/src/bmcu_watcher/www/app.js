@@ -235,6 +235,7 @@ function spoolDialog(spool) {
     temp_min: spool?.temp_min ?? null,
     temp_max: spool?.temp_max ?? null,
   };
+  let taken = !spool; // whether the preset in "picked" goes with the name and material
   const fields = [
     choice("source_label", sources, ""),
     field("name", { required: true, maxLength: 60, value: spool?.name ?? "" }),
@@ -259,7 +260,7 @@ function spoolDialog(spool) {
   }
   openDialog(spool ? `${t("edit")}: ${spool.name}` : t("add"), fields, (data) => {
     // Without a new source the preset stays as it is; it may have been updated meanwhile.
-    const values = !spool || data.get("source_label") ? { ...picked } : {};
+    const values = taken ? { ...picked } : {};
     for (const key of ["name", "type", "color", "full", "tare", "note"]) values[key] = data.get(key);
     // An untouched estimate must not be saved as a weighed value.
     if (!spool || Number(data.get("remaining")) !== spool.remaining) values.remaining = data.get("remaining");
@@ -273,6 +274,7 @@ function spoolDialog(spool) {
     if (!kind) return;
     const from = kind === "slot" ? state.slots[Number(key) - 1].tray : presets[Number(key)];
     Object.assign(picked, { filament_id: from.filament_id, temp_min: from.temp_min, temp_max: from.temp_max });
+    taken = true;
     inputs.name.value = from.name;
     inputs.type.value = from.type;
     if (kind === "slot") {

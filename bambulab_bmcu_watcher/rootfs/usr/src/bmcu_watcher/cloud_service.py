@@ -245,6 +245,7 @@ class CloudPresets:
         try:
             settings = client.slicer_settings(token.value)
             fitting: list[str] = []
+            unread = 0
             private = _private_presets(settings)
             todo = [item for item in private if isinstance(item, dict) and needs_details(item)]
             for item in todo[:MAX_DETAILS]:
@@ -260,6 +261,12 @@ class CloudPresets:
                     _LOGGER.debug("Bambu Cloud: no details for one preset (%s)", err)
                     if setting_id in known_fitting:
                         fitting.append(setting_id)
+                    else:
+                        unread += 1
+            if unread:
+                _LOGGER.warning(
+                    "Bambu Cloud: %d preset(s) left out, their details could not be read", unread
+                )
             return CloudResult(job, token=kept, presets=tuple(parse(settings, fitting)))
         except CloudError as err:
             return CloudResult(job, token=kept, error=err)
