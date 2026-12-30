@@ -107,6 +107,7 @@ class CloudPresets:
         self.status = "not_configured"
         self.message = "no Bambu account in the app options"
         self.catalog = Catalog.from_json(store.get(CATALOG_KEY))
+        self.reads = 0  # successful reads since the start; the saved list is none
         self._token = self._saved_token()
         self._busy = False
         self._next_refresh = 0.0
@@ -276,6 +277,7 @@ class CloudPresets:
     def _on_presets(self, presets: tuple[Preset, ...]) -> None:
         now = self._clock()
         self.catalog = Catalog(presets, now)
+        self.reads += 1
         self._store.set(CATALOG_KEY, self.catalog.to_json())
         self._next_refresh = now + REFRESH_SECONDS
         _LOGGER.info(

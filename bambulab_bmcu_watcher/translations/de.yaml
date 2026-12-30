@@ -50,6 +50,13 @@ configuration:
     description: >-
       Optional. Bei Konten ohne Passwort (Google, Apple) leer lassen; dann kommt immer ein
       Code per E-Mail. Wird nie geloggt.
+  update_spools_on_refresh:
+    name: Rollen bei jedem Lesen aktualisieren
+    description: >-
+      Immer wenn die App deine Filament-Presets liest (beim Start, einmal am Tag, beim Neuladen),
+      bekommen Rollen mit passendem Preset dessen aktuelle Düsentemperaturen, wie mit
+      „Profile aktualisieren“ auf der Bibliotheksseite. Braucht das Bambu-Konto und die
+      Entitäten in Home Assistant. An den Drucker wird nichts gesendet. Standard: aus.
   log_level:
     name: Log-Level
     description: Wie viel die App ins Log schreibt.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0
+
+- New option `update_spools_on_refresh` (off by default): the spools in the filament library get the nozzle temperatures of their preset every time the presets are read, at start, once a day and on "Reload presets", and not only with **Update profiles**. Name, material, colour and weight stay, the log names every changed spool with the old temperatures, and nothing is sent to the printer. The app does not ask the Bambu Cloud more often than before.
+
 ## 0.10.0
 
 - Filament library: the page shows when your filament presets were last read from the Bambu Cloud and has a button **Update profiles** to read them now, for example after you added presets in Bambu Studio. Until now the page did not say why "Take over from" had no presets.

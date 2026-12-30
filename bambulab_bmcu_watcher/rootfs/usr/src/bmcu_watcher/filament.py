@@ -66,6 +66,7 @@ class Filament:
         on_sent: Callable[[], None] = lambda: None,
         request_weights: Callable[[], None] | None = None,
         reporter: Reporter | None = None,
+        update_on_read: bool = False,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
@@ -113,6 +114,8 @@ class Filament:
         self._empty_since: dict[int, float] = {}
         self._view: tuple[Any, ...] = ()
         self._labels: tuple[str, ...] = ()
+        self._update_on_read = update_on_read  # every read updates the spools, not only the page
+        self._reads_seen = 0
         self._profiles_asked: float | None = None
         self._old_catalog: Catalog | None = None  # set while an update from the page runs
         self._renewed: list[str] = []  # spools the last update changed
@@ -475,11 +478,14 @@ class Filament:
 
     def _follow_profiles(self) -> None:
         cloud = self._cloud()
-        if self._old_catalog is None or cloud is None or cloud.busy:
+        if cloud is None or cloud.busy:
             return
-        if cloud.status == "code_required":
+        if self._old_catalog is not None and cloud.status == "code_required":
             return  # goes on once the code was entered
+        read, self._reads_seen = cloud.reads != self._reads_seen, cloud.reads
         old, self._old_catalog = self._old_catalog, None
+        if old is None and not (read and self._update_on_read):
+            return
         if cloud.catalog is old:
             _LOGGER.warning("The filament profiles were not updated: %s", cloud.message)
             return
@@ -490,7 +496,8 @@ class Filament:
     def _renew_spools(self, catalog: Catalog) -> list[str]:
         """Give spools the nozzle temperatures their preset has now.
 
-        Name, material and colour can be changed on the page, so they stay.
+        Name, material and colour can be changed on the page, so they stay. This only
+        changes the library: it also runs during a print and must not write to a slot.
         """
         temperatures: dict[str, set[tuple[int | None, int | None]]] = {}
         for preset in catalog.presets:

@@ -188,6 +188,7 @@ def main() -> int:  # noqa: PLR0915 - wiring
         on_sent=retry.command_sent,
         request_weights=request_weights,
         reporter=bridge,
+        update_on_read=cfg.update_spools_on_refresh,
     )
     watcher.set_reporter(TeeReporter(bridge, stats, filament))
 
