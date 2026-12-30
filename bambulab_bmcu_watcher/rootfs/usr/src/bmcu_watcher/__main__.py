@@ -183,6 +183,7 @@ def main() -> int:  # noqa: PLR0915 - wiring
         watcher,
         client,
         catalog=lambda: cloud.catalog if cloud is not None else Catalog(),
+        cloud=lambda: cloud,
         write_blocker=command_blocker,
         on_sent=retry.command_sent,
         request_weights=request_weights,

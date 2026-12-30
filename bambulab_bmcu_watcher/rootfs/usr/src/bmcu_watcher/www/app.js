@@ -1,9 +1,11 @@
 "use strict";
 
 const REFRESH_MS = 10000;
+const UPDATING_MS = 1500;
 let words = {};
 let state = null;
 let onSubmit = null;
+let soon = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -147,6 +149,32 @@ function historyLine(entry) {
   return el("li", {}, parts.filter(Boolean).join(" · "));
 }
 
+function renderProfiles() {
+  const { status, message, count, read, updating, renewed } = state.profiles;
+  const off = status === "unavailable" || status === "not_configured";
+  const line = [];
+  if (read) {
+    const time = new Date(read * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+    line.push(t("profiles_read", { count, time }));
+  } else if (!off) line.push(t("profiles_none"));
+  if (renewed) {
+    line.push(renewed.length ? t("profiles_renewed", { spools: renewed.join(", ") }) : t("profiles_same"));
+  }
+  $("profiles").textContent = line.join(" ");
+  let problem = "";
+  if (status === "unavailable") problem = t("profiles_unavailable");
+  else if (status === "not_configured") problem = t("profiles_not_configured");
+  else if (!updating && ["code_required", "expired", "error"].includes(status)) {
+    problem = t("error", { reason: message });
+  }
+  $("profiles-problem").textContent = problem;
+  $("profiles-problem").hidden = !problem;
+  $("update-profiles").textContent = updating ? t("profiles_updating") : t("profiles_update");
+  $("update-profiles").disabled = off || updating;
+  clearTimeout(soon);
+  if (updating) soon = setTimeout(refresh, UPDATING_MS);
+}
+
 function render() {
   const job = state.job;
   const line = job
@@ -164,6 +192,7 @@ function render() {
   );
   $("empty-spools").replaceChildren(...empty.map(spoolCard));
   $("empty-box").hidden = !empty.length;
+  renderProfiles();
   $("history").replaceChildren(
     ...(state.history.length ? state.history.map(historyLine) : [el("li", { class: "muted" }, t("no_history"))]),
   );
@@ -194,17 +223,19 @@ function openDialog(title, fields, submit) {
 const number = (step = "1") => ({ type: "number", min: 0, max: 20000, step });
 
 function spoolDialog(spool) {
+  const presets = state.presets; // the list may be updated while the dialog is open
   const usable = state.slots.filter((s) => s.tray && !s.tray.empty && s.tray.filament_id);
   const sources = [
     ["", t("source_none")],
     ...usable.map((s) => [`slot:${s.number}`, t("source_slot", { n: s.number, name: s.tray.name })]),
-    ...state.presets.map((p, i) => [`preset:${i}`, p.name]),
+    ...presets.map((p, i) => [`preset:${i}`, p.name]),
   ];
   const picked = {
     filament_id: spool?.filament_id ?? "",
     temp_min: spool?.temp_min ?? null,
     temp_max: spool?.temp_max ?? null,
   };
+  let taken = !spool; // whether the preset in "picked" goes with the name and material
   const fields = [
     choice("source_label", sources, ""),
     field("name", { required: true, maxLength: 60, value: spool?.name ?? "" }),
@@ -228,7 +259,8 @@ function spoolDialog(spool) {
     fields.push(choice("in_which_slot", [["", t("no_slot")], ...free], ""));
   }
   openDialog(spool ? `${t("edit")}: ${spool.name}` : t("add"), fields, (data) => {
-    const values = { ...picked };
+    // Without a new source the preset stays as it is; it may have been updated meanwhile.
+    const values = taken ? { ...picked } : {};
     for (const key of ["name", "type", "color", "full", "tare", "note"]) values[key] = data.get(key);
     // An untouched estimate must not be saved as a weighed value.
     if (!spool || Number(data.get("remaining")) !== spool.remaining) values.remaining = data.get("remaining");
@@ -240,8 +272,9 @@ function spoolDialog(spool) {
   inputs.source_label.addEventListener("change", () => {
     const [kind, key] = inputs.source_label.value.split(":");
     if (!kind) return;
-    const from = kind === "slot" ? state.slots[Number(key) - 1].tray : state.presets[Number(key)];
+    const from = kind === "slot" ? state.slots[Number(key) - 1].tray : presets[Number(key)];
     Object.assign(picked, { filament_id: from.filament_id, temp_min: from.temp_min, temp_max: from.temp_max });
+    taken = true;
     inputs.name.value = from.name;
     inputs.type.value = from.type;
     if (kind === "slot") {
@@ -308,6 +341,7 @@ async function start() {
   document.documentElement.lang = language;
   for (const node of document.querySelectorAll("[data-t]")) node.textContent = t(node.dataset.t);
   $("add").addEventListener("click", () => spoolDialog(null));
+  $("update-profiles").addEventListener("click", () => send("api/profiles/update", {}));
   $("cancel").addEventListener("click", () => $("dialog").close());
   $("form").addEventListener("submit", async (event) => {
     event.preventDefault();

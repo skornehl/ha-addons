@@ -44,7 +44,7 @@ configuration:
     name: E-Mail des Bambu-Kontos
     description: >-
       Optional. Nur zum Lesen deiner eigenen Filament-Presets aus der Bambu Cloud für die
-      Fach-Auswahl. Gedruckt wird weiter im LAN. Wird nie geloggt.
+      Fach-Auswahl und die Filament-Bibliothek. Gedruckt wird weiter im LAN. Wird nie geloggt.
   bambu_password:
     name: Passwort des Bambu-Kontos
     description: >-

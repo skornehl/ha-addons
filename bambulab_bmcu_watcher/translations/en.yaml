@@ -44,7 +44,7 @@ configuration:
     name: Bambu account e-mail
     description: >-
       Optional. Only used to read your own filament presets from the Bambu Cloud for
-      the tray selects. Printing stays on the LAN. Never logged.
+      the tray selects and the filament library. Printing stays on the LAN. Never logged.
   bambu_password:
     name: Bambu account password
     description: >-

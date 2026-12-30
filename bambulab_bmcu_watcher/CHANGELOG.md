@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+
+- Filament library: the page shows when your filament presets were last read from the Bambu Cloud and has a button **Update profiles** to read them now, for example after you added presets in Bambu Studio. Until now the page did not say why "Take over from" had no presets.
+- Updating also gives the spools the nozzle temperatures their preset has now. Name, material, colour and weight stay, and nothing is sent to the printer. The log names every changed spool with the old temperatures.
+- Putting a spool into its slot again also writes it to the printer when only the nozzle temperatures differ.
+- Bambu Cloud: when the cloud rejects a login that just succeeded, the app tries again after an hour instead of at once and without end. An answer without a preset list no longer clears the saved presets, and a preset whose details cannot be read stays in the list.
+
 ## 0.9.0
 
 - Filament library: the app now has its own page (Open web UI) with your spools and an estimate of what is left on each. Put a spool into a slot and every print takes its weight off it, also a stopped print and a print that changes to another spool in the middle.

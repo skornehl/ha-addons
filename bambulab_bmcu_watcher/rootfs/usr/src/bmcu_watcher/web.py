@@ -85,6 +85,8 @@ def handle(filament: Filament, path: str, body: Mapping[str, Any] | None) -> dic
             None if spool_id is None else str(spool_id),
             write=body.get("write") is not False,
         )
+    elif path == "/api/profiles/update":
+        filament.update_profiles()
     elif path == "/api/settings":
         filament.set_purge(body.get("purge"))
     else:
