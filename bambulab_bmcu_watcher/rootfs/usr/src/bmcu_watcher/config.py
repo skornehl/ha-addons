@@ -69,6 +69,7 @@ class Config:
     bambu_email: str | None = field(default=None, repr=False)
     bambu_password: str | None = field(default=None, repr=False)
     update_spools_on_refresh: bool = False
+    cold_pull_enabled: bool = False
 
     @property
     def report_topic(self) -> str:
@@ -163,6 +164,11 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         problems.append("update_spools_on_refresh must be true or false")
         update_spools = False
 
+    cold_pull = options.get("cold_pull_enabled", False)
+    if not isinstance(cold_pull, bool):
+        problems.append("cold_pull_enabled must be true or false")
+        cold_pull = False
+
     if problems:
         raise ConfigError("; ".join(problems))
 
@@ -182,6 +188,7 @@ def from_mapping(options: Mapping[str, Any]) -> Config:
         bambu_email=bambu_email,
         bambu_password=bambu_password,
         update_spools_on_refresh=update_spools,
+        cold_pull_enabled=cold_pull,
     )
 
 

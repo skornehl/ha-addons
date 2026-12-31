@@ -43,14 +43,50 @@ FIRED_EVENTS = frozenset(
         "filament_short",
         "load_retry",
         "load_retry_exhausted",
+        "cold_pull",
     }
 )
-NOTIFY_EVENTS = frozenset({"exhausted", "developer_mode_required"})
+NOTIFY_EVENTS = frozenset({"exhausted", "developer_mode_required", "cold_pull_alert"})
 STATUS_OPTIONS = ["disconnected", "watching", "retrying", "exhausted", "developer_mode_required"]
 MODES = ["observe", "retry"]
 DISCOVERY_PREFIX = "homeassistant"
 STATS_KEY = "stats"
 NOTIFICATION_ID = "bambulab_bmcu_watcher"
+COLD_PULL_NOTIFICATION_ID = "bambulab_bmcu_watcher_cold_pull"
+COLD_PULL_ALERTS = {
+    "connection_lost": (
+        "BMCU Helper: the nozzle may still be hot",
+        "The app has no contact with the printer since a cold pull. The nozzle may still be hot: "
+        "switch the heater off on the printer's display. The app switches it off itself once "
+        "the printer answers again.",
+    ),
+    "not_off": (
+        "BMCU Helper: heater not confirmed off",
+        "The printer has not confirmed that the nozzle heater is off after a cold pull. "
+        "Switch it off on the printer's display.",
+    ),
+    "print_started": (
+        "BMCU Helper: print started during a cold pull",
+        "A print was started before the cold pull was finished. The PTFE tube at the tool head "
+        "is probably still off and the nozzle may be hot: stop the print on the printer, unless "
+        "the tube is attached. The app sends nothing to this print and does not retry it.",
+    ),
+    "still_hot": (
+        "BMCU Helper: the nozzle is still heated",
+        "The nozzle still has the temperature of the cold pull, and the app must not switch it "
+        "off because the printer reports a print. Stop the print and switch the heater off on "
+        "the printer's display.",
+    ),
+    "off": (
+        "BMCU Helper: the heater is off",
+        "The printer confirms that the nozzle heater is off after the cold pull.",
+    ),
+    "restarted": (
+        "BMCU Helper: cold pull stopped",
+        "The app restarted during a cold pull and has switched the nozzle heater off. "
+        "Put the PTFE tube and the cover back on.",
+    ),
+}
 
 
 class Caller(Protocol):
@@ -99,6 +135,7 @@ class HaBridge:
         self._lock = threading.Lock()
         self._publisher: Publisher | None = None
         self._providers: list[EntityProvider] = []
+        self._retired: list[tuple[str, str]] = []
         stats = store.get(STATS_KEY) or {}
         self.state: dict[str, Any] = {
             "status": "disconnected",
@@ -123,6 +160,10 @@ class HaBridge:
 
     def add_provider(self, provider: EntityProvider) -> None:
         self._providers.append(provider)
+
+    def retire(self, component: str, key: str) -> None:
+        """Remove an entity that an earlier start announced."""
+        self._retired.append((component, key))
 
     def refresh(self, discovery: bool = False) -> None:
         """Publish again after a provider changed (discovery when select options changed)."""
@@ -244,7 +285,11 @@ class HaBridge:
         core, caller = self._core, self._caller
         if core is None or caller is None:
             return
-        if kind == "exhausted":
+        notification_id = NOTIFICATION_ID
+        if kind == "cold_pull_alert":
+            title, message = COLD_PULL_ALERTS[str(data["alert"])]
+            notification_id = COLD_PULL_NOTIFICATION_ID
+        elif kind == "exhausted":
             title = "BMCU Helper: retry gave up"
             message = (
                 f"The automatic retry for '{data.get('job', '?')}' gave up: "
@@ -257,7 +302,7 @@ class HaBridge:
                 "developer mode on the printer (Settings, LAN only, Developer Mode). "
                 "Restart the app after switching it on."
             )
-        notification = {"title": title, "message": message, "notification_id": NOTIFICATION_ID}
+        notification = {"title": title, "message": message, "notification_id": notification_id}
         caller.submit(
             "persistent_notification",
             lambda: core.call_service("persistent_notification", "create", notification),
@@ -271,8 +316,12 @@ class HaBridge:
 
     # MQTT discovery -------------------------------------------------------------
 
+    @property
+    def _uid(self) -> str:
+        return f"bambulab_bmcu_watcher_{self.serial}"
+
     def discovery_messages(self) -> list[tuple[str, dict[str, Any]]]:
-        uid = f"bambulab_bmcu_watcher_{self.serial}"
+        uid = self._uid
         device = {
             "identifiers": [uid],
             "name": f"BMCU Helper ({self.serial})",
@@ -414,6 +463,9 @@ class HaBridge:
             return
         for topic, payload in self.discovery_messages():
             publisher.publish(topic, json.dumps(payload), retain=True)
+        for component, key in self._retired:
+            topic = f"{DISCOVERY_PREFIX}/{component}/{self._uid}/{key}/config"
+            publisher.publish(topic, "", retain=True)
 
     def publish_states(self) -> None:
         publisher = self._publisher

@@ -70,6 +70,7 @@ class Controls:
         store: Store,
         options: dict[str, int] | None = None,
         publish: Callable[[bool], None],
+        hold: Callable[[], str | None] = lambda: None,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
     ) -> None:
@@ -87,6 +88,7 @@ class Controls:
             **(options or {}),
         }
         self._publish = publish
+        self._hold = hold
         self._clock = clock
         self._wall = wall_clock
         self._seq = itertools.cycle(SEQUENCE_IDS)
@@ -185,7 +187,7 @@ class Controls:
             return "the printer is not connected"
         if self._retry.developer_mode_required:
             return "developer mode is off on the printer"
-        return None
+        return self._hold()
 
     # entities -------------------------------------------------------------------------
 

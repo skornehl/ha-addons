@@ -7,9 +7,11 @@ in the main thread.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import queue
+import socket
 import ssl
 import threading
 import time
@@ -28,6 +30,9 @@ _LOGGER = logging.getLogger(__name__)
 KEEPALIVE_SECONDS = 60
 RECONNECT_MIN_SECONDS = 5
 RECONNECT_MAX_SECONDS = 300
+# While a cold pull runs the nozzle may be hot, so do not wait long.
+FAST_RECONNECT_MIN_SECONDS = 2
+FAST_RECONNECT_MAX_SECONDS = 10
 CLIENT_ID_PREFIX = "bmcu-watcher-"
 
 
@@ -75,6 +80,16 @@ class Link(Protocol):
     def subscribe(self, topic: str) -> bool: ...
 
     def publish(self, payload: dict[str, Any]) -> bool: ...
+
+
+class HeaterLink(Link, Protocol):
+    """What the cold pull needs on top."""
+
+    def publish_and_wait(self, payload: dict[str, Any], timeout: float) -> bool: ...
+
+    def set_fast_reconnect(self, fast: bool) -> None: ...
+
+    def reconnect(self) -> None: ...
 
 
 def insecure_tls_context() -> ssl.SSLContext:
@@ -140,14 +155,44 @@ class PrinterClient:
         return True
 
     def publish(self, payload: dict[str, Any]) -> bool:
+        return self._publish(payload) is not None
+
+    def publish_and_wait(self, payload: dict[str, Any], timeout: float) -> bool:
+        """Publish and wait until it left the app (used right before the app ends)."""
+        info = self._publish(payload)
+        if info is None:
+            return False
+        try:
+            info.wait_for_publish(timeout)
+            return info.is_published() and info.rc == mqtt.MQTT_ERR_SUCCESS
+        except (RuntimeError, ValueError) as err:
+            _LOGGER.warning("Publish failed: %s", err)
+            return False
+
+    def set_fast_reconnect(self, fast: bool) -> None:
+        if fast:
+            delays = FAST_RECONNECT_MIN_SECONDS, FAST_RECONNECT_MAX_SECONDS
+        else:
+            delays = RECONNECT_MIN_SECONDS, RECONNECT_MAX_SECONDS
+        self._client.reconnect_delay_set(*delays)
+
+    def reconnect(self) -> None:
+        """Drop a silent connection now; paho connects again on its own."""
+        sock = self._client.socket()
+        if isinstance(sock, socket.socket):
+            with contextlib.suppress(OSError):
+                # Not SSLSocket.shutdown: that changes the TLS state paho is using.
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+
+    def _publish(self, payload: dict[str, Any]) -> mqtt.MQTTMessageInfo | None:
         data = json.dumps(payload, separators=(",", ":")).encode()
         with self._lock:
             self._sent.append(data)
         info = self._client.publish(self._cfg.request_topic, data, qos=0)
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
             _LOGGER.warning("Publish failed: %s", mqtt.error_string(info.rc))
-            return False
-        return True
+            return None
+        return info
 
     # paho callbacks (network thread) -----------------------------------------
 

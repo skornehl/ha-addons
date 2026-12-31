@@ -57,6 +57,12 @@ configuration:
       made from a preset get the nozzle temperatures it has now, as with "Update profiles" on
       the library page. Needs the Bambu account and the entities in Home Assistant. Nothing
       is sent to the printer. Off by default.
+  cold_pull_enabled:
+    name: Cold pull assistant (experimental)
+    description: >-
+      Shows a guided cold pull for cleaning the nozzle on the app's page. The app then heats the
+      nozzle and moves the extruder. Use it at your own risk and only while you stand at the
+      printer, see the documentation. Needs developer mode. Off by default.
   log_level:
     name: Log level
     description: How much the app writes to its log.

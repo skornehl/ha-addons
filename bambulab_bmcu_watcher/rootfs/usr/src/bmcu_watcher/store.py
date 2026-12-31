@@ -29,7 +29,8 @@ class Store:
     def get(self, key: str, default: Any = None) -> Any:
         return self._data.get(key, default)
 
-    def set(self, key: str, value: Any) -> None:
+    def set(self, key: str, value: Any) -> bool:
+        """Keep the value; False when it could not be written to the disk."""
         self._data[key] = value
         tmp = self._path.with_suffix(".tmp")
         try:
@@ -38,3 +39,5 @@ class Store:
             os.replace(tmp, self._path)
         except OSError as err:
             _LOGGER.warning("Cannot save state to %s: %s", self._path, err)
+            return False
+        return True

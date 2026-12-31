@@ -38,6 +38,23 @@
         <p id="profiles-problem" class="hint" hidden></p>
         <p class="muted" data-t="profiles_help"></p>
       </section>
+      <section id="cold" hidden>
+        <h2 data-t="cp_title"></h2>
+        <p class="muted" data-t="cp_intro"></p>
+        <button id="cold-open" data-t="cp_open"></button>
+        <div id="cold-box" class="card" hidden>
+          <button id="cold-abort" class="danger" type="button" data-t="cp_abort" hidden></button>
+          <p id="cold-contact" class="notice warn" role="alert" data-t="cp_no_contact" hidden></p>
+          <div class="row">
+            <h3 id="cold-title" role="status"></h3>
+            <span id="cold-round" class="muted"></span>
+          </div>
+          <div id="cold-nozzle" class="big"></div>
+          <div id="cold-facts" class="muted"></div>
+          <div id="cold-step"></div>
+          <p id="cold-error" class="error" role="alert"></p>
+        </div>
+      </section>
       <section>
         <h2 data-t="history"></h2>
         <ul id="history"></ul>
@@ -62,6 +79,7 @@
         </div>
       </form>
     </dialog>
+    <script src="cold_pull.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

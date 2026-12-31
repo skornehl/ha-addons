@@ -12,7 +12,7 @@ import itertools
 import logging
 import time
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, Protocol
 
 from . import codes, request_probe
 from .config import Config
@@ -68,6 +68,23 @@ NOTABLE_COMMANDS = frozenset(
 )
 
 
+class Observer(Protocol):
+    """Sees everything the printer says as it arrives (the cold pull)."""
+
+    @property
+    def active(self) -> bool: ...
+
+    def on_connect(self) -> None: ...
+
+    def on_disconnect(self) -> None: ...
+
+    def on_report(self, section: Mapping[str, Any]) -> None: ...
+
+    def on_answer(self, body: Mapping[str, Any]) -> None: ...
+
+    def on_dispatch(self) -> None: ...
+
+
 class Watcher:
     def __init__(
         self,
@@ -96,6 +113,7 @@ class Watcher:
         self._baseline_logged = False
         self.bmcu_errors = 0
 
+        self.observer: Observer | None = None
         self.connected = False
         self._report_subscribed = False
         self._reading_confirmed = False
@@ -125,6 +143,11 @@ class Watcher:
     def printer_data(self) -> dict[str, Any]:
         """The merged print section of all reports so far."""
         return self.state.data
+
+    def request_full_report(self) -> None:
+        """Ask for a full status report at the next tick, whenever the last one was."""
+        self._pushall_due = True
+        self._last_pushall = None
 
     # events -------------------------------------------------------------------
 
@@ -175,6 +198,10 @@ class Watcher:
         self._link.subscribe(self._cfg.report_topic)
         if self._retry is not None:
             self._retry.on_connect()
+        if self.observer is not None:
+            self.observer.on_connect()
+            if self.observer.active:
+                return  # the printer may drop the connection over the request topic
         if self._probe.should_subscribe:
             if self._link.subscribe(self._cfg.request_topic):
                 self._probe.requested()
@@ -210,6 +237,8 @@ class Watcher:
             _LOGGER.warning("Disconnected from the printer (%s)", event.reason)
             self._diag.event("disconnected", reason=event.reason)
             self._reporter.emit("disconnected", {"reason": event.reason})
+        if self.observer is not None:
+            self.observer.on_disconnect()
         if self._probe.disconnected() == request_probe.REJECTED:
             self._log_request_topic_rejected()
         if self._retry is not None:
@@ -361,6 +390,8 @@ class Watcher:
             self._pushall_pending = False
             self._unanswered_pushalls = 0
         snap = self.state.merge(section)
+        if self.observer is not None:
+            self.observer.on_report(section)
         prev, self._prev = self._prev, snap
         if not self._baseline_logged:
             # P1 printers send only changed fields; wait for a report that
@@ -543,6 +574,8 @@ class Watcher:
         )
 
     def _on_response(self, command: str, body: Mapping[str, Any]) -> None:
+        if self.observer is not None and command == "gcode_line":
+            self.observer.on_answer(body)
         if command not in NOTABLE_COMMANDS:
             _LOGGER.debug("Printer answered %s", command)
             return
@@ -615,5 +648,7 @@ class Watcher:
             )
             self._diag.capture("print job sent")
             self._reporter.emit("dispatch", {"job": dispatch.name, "source": source})
+        if self.observer is not None:
+            self.observer.on_dispatch()
         if self._retry is not None:
             self._retry.on_dispatch(dispatch)

@@ -2,7 +2,8 @@
 
 Kinds: connected, disconnected, request_topic, dispatch, error, retry, resend,
 success, exhausted, aborted, developer_mode_required, mode, cloud_login, feed_reset,
-feed_warning, runout, filament_short, load_retry, load_retry_exhausted.
+feed_warning, runout, filament_short, load_retry, load_retry_exhausted, cold_pull,
+cold_pull_alert.
 """
 
 from __future__ import annotations

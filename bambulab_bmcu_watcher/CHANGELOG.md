@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+
+- New, **experimental and off by default**: a guided cold pull for cleaning the nozzle with a piece of PLA (option `cold_pull_enabled`). The page of the app leads through it step by step: the app heats, pushes filament through and cools, you pull. It needs developer mode. **It has not been tried on a real printer yet**; stay at the printer, above all the first time, and read "Cold pull" in the documentation first. Use it at your own risk.
+- The heater is switched off on every way out: stop button, time limit, error, lost connection (as soon as the printer answers again), end or restart of the app. While a cold pull runs the app sends nothing else: no retry, no "Send last job again", no load retry, no slot or AMS settings.
+- With the option on there are also a sensor and a stop button in Home Assistant and the event `bambulab_bmcu_watcher_cold_pull`. There is no start button in Home Assistant on purpose.
+- When the app is stopped it now has up to 10 instead of 3 seconds to finish. It only uses them during a cold pull.
+
 ## 0.11.0
 
 - New option `update_spools_on_refresh` (off by default): the spools in the filament library get the nozzle temperatures of their preset every time the presets are read, at start, once a day and on "Reload presets", and not only with **Update profiles**. Name, material, colour and weight stay, the log names every changed spool with the old temperatures, and nothing is sent to the printer. The app does not ask the Bambu Cloud more often than before.

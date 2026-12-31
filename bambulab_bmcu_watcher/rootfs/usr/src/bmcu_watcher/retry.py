@@ -113,6 +113,8 @@ class RetryEngine:
         self.attempts = 0
         self.dispatch: Dispatch | None = None
         self.developer_mode_required = False
+        # Why nothing may be sent at the moment (a cold pull is running), or None.
+        self.hold: Callable[[], str | None] = lambda: None
         self.totals = RetryTotals()
         self._consumed = True
         self._deadline = 0.0
@@ -160,6 +162,9 @@ class RetryEngine:
             return "developer mode is off on the printer"
         if self.phase in ACTIVE_PHASES:
             return "a retry is in progress"
+        held = self.hold()
+        if held is not None:
+            return held
         if dispatch is None:
             return "no print job was seen since the app started"
         if self._manual_block:
@@ -239,6 +244,7 @@ class RetryEngine:
         self._running_since = None
         self._seen_active = False
         self._last_send_at = dispatch.seen_at
+        self._drop_if_held()
 
     def on_own_answer(self, body: Mapping[str, Any]) -> None:
         """The printer answered one of our resends."""
@@ -253,6 +259,13 @@ class RetryEngine:
             return
         if self.developer_mode_required:
             _LOGGER.warning("Not retrying: the printer needs developer mode for commands")
+            return
+        held = self.hold()
+        if held is not None:
+            if self.phase in ACTIVE_PHASES:
+                self._finish("aborted", held)
+            else:
+                _LOGGER.warning("Not retrying: %s", held)
             return
         if self.phase in (Phase.WAIT_READY, Phase.COUNTDOWN):
             return  # already acknowledging this error
@@ -298,7 +311,14 @@ class RetryEngine:
             },
         )
 
+    def _drop_if_held(self) -> None:
+        """Never retry a job from a time when nothing may be sent (the tool head is open)."""
+        held = self.hold()
+        if held is not None and self.dispatch is not None and not self._consumed:
+            self._retire(held)
+
     def on_snapshot(self, snap: Snapshot) -> None:
+        self._drop_if_held()
         if self.phase is Phase.IDLE:
             self._track_manual(snap)
             self._track_job(snap)
@@ -352,6 +372,10 @@ class RetryEngine:
         now = self._clock()
         self._expire_own_seqs(now)
         if self.phase is Phase.IDLE or snap is None:
+            return
+        held = self.hold()
+        if held is not None:
+            self._finish("aborted", held)
             return
         if self.phase is not Phase.VERIFY and snap.gcode_state in BLOCKING_STATES:
             self._finish("aborted", "a print started in the meantime")

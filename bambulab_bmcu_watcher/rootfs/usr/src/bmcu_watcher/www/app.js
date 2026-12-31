@@ -354,6 +354,7 @@ async function start() {
     event.preventDefault();
     send("api/settings", { purge: $("settings").elements.purge.value });
   });
+  startColdPull();
   await refresh();
   setInterval(refresh, REFRESH_MS);
 }
