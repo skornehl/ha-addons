@@ -225,6 +225,107 @@ actions:
 
 The library is kept in the app's private storage and is part of its backup.
 
+## Cold pull (experimental)
+
+> **At your own risk, and only while you stand at the printer.** This part heats
+> the nozzle to 230 °C and moves the extruder. It is experimental, off by
+> default and **has not been tested on real hardware**, only against a simulated
+> printer. Stay at the printer the whole time, above all the first time, with
+> the temperature on its display in view and the way to switch the heater off
+> in mind.
+>
+> - Wear heat-resistant gloves and keep your face away from the nozzle.
+> - Pull slowly, never hard.
+> - If the connection is lost, switch the heater off **on the printer**. The app
+>   cannot reach it then and only does so once the printer answers again.
+> - It does not cure every clog. If nothing comes out of the hot nozzle at all,
+>   a cold pull will hardly help.
+
+Switch on `cold_pull_enabled`, restart the app and choose **Open web UI**. The
+printer needs developer mode and must be idle without an error.
+
+The filament is **not** pulled back through the BMCU: unload it in the normal
+way first, then detach the PTFE tube at the tool head and use a loose piece of
+PLA.
+
+| Step | What the app does | What you do | Filament |
+| --- | --- | --- | --- |
+| 1. Prepare | Asks you to confirm a list | Unload, take off the cover and the PTFE tube, push the piece in up to the stop, lower the bed | One straight, loose piece without kinks, 20 to 30 cm, better 30 |
+| 2. Heat up | Heats to 230 °C, at most 5 min | Hold the filament lightly | |
+| 3. Push through | Feeds 5 × 10 mm at 60 mm/min and asks whether filament comes out | Push along lightly, answer: continue, once more, stop | Uses 5 cm; at least 10 cm should stick out afterwards. "Push again" takes another 5 cm, so at least 15 cm must stick out |
+| 4. Cool down | Sets 70 °C and feeds 2 mm every 3 s between 200 and 160 °C | Press "No more filament comes out" when it stops | Uses at most 4 cm; at least 6 cm must be left to hold |
+| 5. Pull | Waits at 70 °C for at most 10 min; on a button press the extruder pulls back 10 mm, at most three times | Pull straight up, slowly and steadily | At least 5 cm in your hand |
+| 6. Result | Switches the heater off, then asks | Clean: finished. Dirty: another round, at most five. Torn off: another round, 5 °C warmer | Cut the used tip off, or take a new piece when it is shorter than 20 cm |
+| 7. Finish | Has checked that the printer reports the heater as off | Take out the filament, put the PTFE tube and the cover back on | |
+
+**Stop, heater off** is there in every step.
+
+The defaults are for PLA. 230 °C and 70 °C are the values Bambu Lab names for a
+cold pull with PLA; 70 to 100 °C is the usual range for pulling, and 70 °C is
+the safe start because warmer filament tears or smears. 60 mm/min is about
+2.4 mm³/s, far below what a clean 0.4 mm nozzle can melt, so a half clogged one
+is not forced. You can change the temperatures (200 to 260 °C and 50 to
+110 °C), the feed speed (30 to 200 mm/min), the step while cooling (1 to 3 mm)
+and the way back (5 to 10 mm). 260 °C is a fixed limit.
+
+**Below 170 °C many printers ignore the extruder.** Then the last small steps
+and the pull back do nothing, and you pull by hand only. The app sends no
+command to lift that protection.
+
+What the app does to keep the heater from staying on:
+
+- It only starts when the printer is idle, shows no error and has just
+  reported its state, and when no retry is running.
+- It stops when the printer does not take over the temperature within 10 s
+  (developer mode is off), refuses a command, reports an error, or when someone
+  changes the temperature.
+- Every step has a time limit; the nozzle is at melting temperature for at most
+  10 minutes per round.
+- After switching off it checks that the printer reports the target as off (some
+  show 38 instead of 0), repeats the command if not, and warns you.
+- 20 s without a report count as a lost connection: you get a notification at
+  once, and when the printer answers again the app only switches off.
+- "A cold pull is running" is saved. After a crash or a restart the app switches
+  off if the printer is idle and still has the temperature of the cold pull.
+- If someone starts a print, the app sends nothing more, not even "heater off",
+  and warns you because the PTFE tube is still off, and again if the printer neither
+  prints nor drops the temperature of the cold pull. If that print does not start
+  (the BMCU start error), the app switches the heater off and does not retry it.
+- While a cold pull runs, the app sends nothing else to the printer. That goes on
+  until you press **Done** on the last page (for half an hour at most), because the
+  tool head is open until then. A print job from that time is never retried.
+
+What remains: while the connection is gone or the app is not running, nobody but
+you can switch the heater off. That is why you have to stay.
+
+With the option on, the device gets two more entities:
+
+| Entity | Meaning |
+| --- | --- |
+| `sensor.bmcu_watcher_cold_pull` | `idle`, `heating`, `pushing`, `flow` (waits for your answer), `cooling`, `pull` (pull now), `stopping`, `result`, `connection_lost` or `print_started`; attributes `round` and `last_outcome` |
+| `button.bmcu_watcher_abort_cold_pull` | Stop and switch the heater off. There is no start button on purpose. |
+
+Every step fires `bambulab_bmcu_watcher_cold_pull` with `step`, `round`,
+`nozzle`, `outcome` and `alert` (`connection_lost`, `not_off`, `print_started`,
+`still_hot`, `restarted`, `off` or empty). The alerts also create a notification and go to
+`notify_service`. A push when it is time to pull:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: bambulab_bmcu_watcher_cold_pull
+    event_data:
+      step: pull
+conditions:
+  - condition: template
+    value_template: "{{ not trigger.event.data.alert }}"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      title: Cold pull
+      message: The nozzle is cold enough, pull now.
+```
+
 ## Jams at the BMCU
 
 With a BMCU a jammed filament can look like an empty spool to the printer. The
@@ -364,6 +465,7 @@ If the printer reports a different code than `050X_409D`, the line starts with
 | `notify_service` | Optional, e.g. `notify.mobile_app_phone`: also send the "gave up" and "developer mode" notifications there. |
 | `bambu_email`, `bambu_password` | Optional Bambu account for reading your filament presets from the cloud (see above). Never logged. |
 | `update_spools_on_refresh` | Give the spools of the filament library the nozzle temperatures of their preset with every read of the presets, not only with **Update profiles** (default off). Needs the Bambu account and `ha_mqtt_discovery`. |
+| `cold_pull_enabled` | Show the guided cold pull on the app's page (default off, experimental). Heats the nozzle and moves the extruder; read "Cold pull" first. Needs developer mode. |
 | `log_level` | `debug`, `info`, `warning` or `error`. |
 
 ## Diagnostic files

@@ -3,10 +3,13 @@
 # by digest; the Validate workflow checks daily that it still resolves.
 FROM ghcr.io/home-assistant/base-python@sha256:599028fc12918d81efefb8685e5c41356b3651272ab18646236c134649b97231
 
+# S6_SERVICES_GRACETIME: time to switch the nozzle heater off when the app is stopped
+# during a cold pull (the default of 3 s is too short).
 ENV \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/usr/src \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    S6_SERVICES_GRACETIME=10000
 
 COPY requirements.txt /tmp/requirements.txt
 RUN pip3 install --no-cache-dir -r /tmp/requirements.txt \

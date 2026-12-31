@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .cold_pull import ColdPull
 from .filament import Filament
 from .spools import LibraryError
 
@@ -25,10 +26,12 @@ PORT = 8099  # the Supervisor's default ingress port
 INGRESS_PROXY = frozenset({"172.30.32.2", "127.0.0.1"})
 MAX_BODY = 20_000
 ANSWER_SECONDS = 10.0
+COLD_PULL = "/api/cold_pull"
 STATIC = Path(__file__).parent / "www"
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/cold_pull.js": ("cold_pull.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/lang/en.json": ("lang/en.json", "application/json"),
     "/lang/de.json": ("lang/de.json", "application/json"),
@@ -44,11 +47,15 @@ class WebCall:
         self.status = 500
         self.answer: dict[str, Any] = {"error": "no answer"}
         self._done = threading.Event()
+        self._given_up = False
 
-    def run(self, filament: Filament) -> None:
+    def run(self, filament: Filament, cold_pull: ColdPull | None = None) -> None:
         """Called by the main loop."""
         try:
-            self.answer = handle(filament, self.path, self.body)
+            if self.path == COLD_PULL or self.path.startswith(COLD_PULL + "/"):
+                self.answer = self._cold_pull(cold_pull)
+            else:
+                self.answer = handle(filament, self.path, self.body)
             self.status = 200
         except LibraryError as err:
             self.status, self.answer = 400, {"error": str(err)}
@@ -59,7 +66,24 @@ class WebCall:
             self._done.set()
 
     def wait(self) -> bool:
-        return self._done.wait(ANSWER_SECONDS)
+        if self._done.wait(ANSWER_SECONDS):
+            return True
+        self._given_up = True
+        return False
+
+    def _cold_pull(self, cold_pull: ColdPull | None) -> dict[str, Any]:
+        if cold_pull is None:
+            raise LibraryError("unknown address")
+        action = self.path.removeprefix(COLD_PULL).lstrip("/")
+        if self.body is None:
+            if action:
+                raise LibraryError("unknown address")
+        elif self._given_up and action != "abort":
+            # The page was told that this failed; do not heat or move anything later.
+            raise LibraryError("too late")
+        else:
+            cold_pull.act(action, self.body)
+        return cold_pull.view()
 
 
 def handle(filament: Filament, path: str, body: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -164,7 +188,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path in FILES:
             name, kind = FILES[path]
             self._send(200, (STATIC / name).read_bytes(), kind)
-        elif path == "/api/state":
+        elif path in ("/api/state", COLD_PULL):
             self._call(WebCall(path, None))
         else:
             self._json(404, {"error": "not found"})

@@ -64,3 +64,9 @@ dialog::backdrop { background: rgb(0 0 0 / 50%); }
 #history { list-style: none; padding: 0; margin: 12px 0 0; }
 #history li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 details { margin-top: 16px; }
+button.danger { background: #b3261e; border-color: #b3261e; color: #ffffff; font-size: 1.2rem; font-weight: 600; min-height: 64px; width: 100%; position: sticky; top: 8px; z-index: 1; }
+.cold-actions button { min-height: 56px; flex: 1 1 200px; }
+#cold-open { margin-top: 8px; }
+#cold-box { margin-top: 12px; }
+#cold-step .notice { margin: 8px 0; }
+#cold-step details { margin: 12px 0; }

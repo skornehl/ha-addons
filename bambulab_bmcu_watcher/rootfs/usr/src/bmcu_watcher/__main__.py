@@ -8,6 +8,7 @@ import shutil
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import FrameType
@@ -15,6 +16,7 @@ from typing import Any
 
 from . import __version__, config, web
 from .cloud_service import CloudPresets, CloudResult, CloudWorker
+from .cold_pull import ENTITIES_KEY, ColdPull
 from .controls import Controls
 from .diagnostics import Diagnostics
 from .events import EntityCommand, ModeCommand, TeeReporter
@@ -39,6 +41,8 @@ _LOGGER = logging.getLogger("bmcu_watcher")
 _LOG_FORMAT = "[%(asctime)s] %(levelname)s: %(message)s"
 _DATE_FORMAT = "%H:%M:%S"
 TICK_SECONDS = 0.5
+# After "heater off" at the end of the app: how long to wait for the printer to confirm.
+HEATER_OFF_SECONDS = 3.0
 PUBLIC_DIR = Path("/config")  # the app's own folder under /addon_configs
 PRIVATE_DIAGNOSTICS = Path("/data/diagnostics")
 MODE_KEY = "mode"
@@ -82,6 +86,25 @@ def resolve_mode(cfg: config.Config, store: Store) -> str:
     if saved:
         store.set(MODE_KEY, {"value": cfg.mode, "option": cfg.mode})
     return cfg.mode
+
+
+def end_cold_pull(cold_pull: ColdPull, watcher: Watcher, events: queue.Queue[Any]) -> None:
+    """Switch the nozzle heater off before the connection to the printer is closed."""
+    if not cold_pull.shutdown():
+        return
+    deadline = time.monotonic() + HEATER_OFF_SECONDS
+    while not cold_pull.shutdown_confirmed():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            cold_pull.shutdown_unconfirmed()
+            return
+        try:
+            event = events.get(timeout=left)
+        except queue.Empty:
+            continue
+        if isinstance(event, Message):
+            watcher.handle(event)
+    _LOGGER.info("Cold pull: the printer confirmed that the heater is off")
 
 
 def main() -> int:  # noqa: PLR0915 - wiring
@@ -159,14 +182,32 @@ def main() -> int:  # noqa: PLR0915 - wiring
     watcher = Watcher(cfg, client, diagnostics, RequestTopicProbe(store), retry=retry)
     stats = SlotStats(bridge.base, store, watcher)
 
-    def command_blocker() -> str | None:
-        if not watcher.connected:
-            return "the printer is not connected"
+    def retry_blocker() -> str | None:
         if retry.developer_mode_required:
             return "developer mode is off on the printer"
         if retry.phase is not Phase.IDLE:
             return "a retry is in progress"
         return None
+
+    cold_pull = ColdPull(
+        bridge.base,
+        client,
+        watcher,
+        store,
+        diagnostics,
+        enabled=cfg.cold_pull_enabled,
+        start_blocker=retry_blocker,
+        rejected=lambda: retry.developer_mode_required,
+        on_sent=retry.command_sent,
+        reporter=bridge,
+    )
+    watcher.observer = cold_pull
+    retry.hold = cold_pull.hold
+
+    def command_blocker() -> str | None:
+        if not watcher.connected:
+            return "the printer is not connected"
+        return retry_blocker() or cold_pull.hold()
 
     cloud_worker: CloudWorker | None = None
     cloud: CloudPresets | None = None
@@ -218,12 +259,9 @@ def main() -> int:  # noqa: PLR0915 - wiring
 
     def write_blocker() -> str | None:
         snap = watcher.last_snapshot
-        if not watcher.connected:
-            return "the printer is not connected"
-        if retry.developer_mode_required:
-            return "developer mode is off on the printer"
-        if retry.phase is not Phase.IDLE:
-            return "a retry is in progress"
+        blocked = command_blocker()
+        if blocked is not None:
+            return blocked
         if snap is None:
             return "the printer state is not known yet"
         if snap.gcode_state not in READY_STATES:
@@ -245,12 +283,20 @@ def main() -> int:  # noqa: PLR0915 - wiring
                 "retry_countdown": cfg.retry_countdown_seconds,
             },
             publish=lambda discovery: bridge.refresh(discovery=discovery),
+            hold=cold_pull.hold,
         )
         bridge.add_provider(controls)
         bridge.add_provider(stats)
         stats.publish = bridge.refresh
         bridge.add_provider(filament)
         filament.publish = bridge.refresh
+        if cold_pull.enabled:
+            store.set(ENTITIES_KEY, True)
+            bridge.add_provider(cold_pull)
+            cold_pull.publish = bridge.refresh
+        elif store.get(ENTITIES_KEY):
+            for component, key, _ in cold_pull.entities():
+                bridge.retire(component, key)
         cloud_worker = CloudWorker(events)
         cloud = CloudPresets(
             cfg.bambu_email,
@@ -293,8 +339,10 @@ def main() -> int:  # noqa: PLR0915 - wiring
                 if isinstance(event, ModeCommand):
                     apply_mode(event.mode)
                 elif isinstance(event, EntityCommand):
-                    handled = filament.handle(event.key, event.value) or (
-                        controls is not None and controls.handle(event.key, event.value)
+                    handled = (
+                        cold_pull.handle(event.key, event.value)
+                        or filament.handle(event.key, event.value)
+                        or (controls is not None and controls.handle(event.key, event.value))
                     )
                     if not handled and (ui is None or not ui.handle(event.key, event.value)):
                         _LOGGER.debug("Ignoring a command for %s", event.key)
@@ -304,7 +352,7 @@ def main() -> int:  # noqa: PLR0915 - wiring
                 elif isinstance(event, WeightsResult):
                     filament.on_weights(event)
                 elif isinstance(event, web.WebCall):
-                    event.run(filament)
+                    event.run(filament, cold_pull)
                 elif event is not None:
                     watcher.handle(event)
                     if ui is not None and isinstance(event, Message):
@@ -321,14 +369,21 @@ def main() -> int:  # noqa: PLR0915 - wiring
                     cloud.tick()
             except Exception:
                 _LOGGER.exception("Unexpected error while handling %s", type(event).__name__)
+            # On its own: a problem elsewhere must not keep the heater from being watched.
+            cold_pull.tick()
     finally:
+        hot = cold_pull.active
+        try:
+            end_cold_pull(cold_pull, watcher, events)
+        except Exception:
+            _LOGGER.exception("Could not switch the heater off before the end")
         client.stop()
         if page is not None:
             page.stop()
         if ha_mqtt is not None:
             ha_mqtt.stop()
         if caller is not None:
-            caller.stop()
+            caller.stop(2.0 if hot else 0.0)
         if cloud_worker is not None:
             cloud_worker.stop()
         diagnostics.event("stop")

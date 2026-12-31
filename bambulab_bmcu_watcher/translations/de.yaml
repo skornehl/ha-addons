@@ -57,6 +57,12 @@ configuration:
       bekommen Rollen mit passendem Preset dessen aktuelle Düsentemperaturen, wie mit
       „Profile aktualisieren“ auf der Bibliotheksseite. Braucht das Bambu-Konto und die
       Entitäten in Home Assistant. An den Drucker wird nichts gesendet. Standard: aus.
+  cold_pull_enabled:
+    name: Cold-Pull-Assistent (experimentell)
+    description: >-
+      Zeigt auf der Seite der App einen geführten Cold Pull zum Reinigen der Düse. Die App heizt
+      dann die Düse und bewegt den Extruder. Auf eigene Gefahr und nur, solange du am Drucker
+      stehst, siehe Dokumentation. Braucht den Developer Mode. Standard: aus.
   log_level:
     name: Log-Level
     description: Wie viel die App ins Log schreibt.

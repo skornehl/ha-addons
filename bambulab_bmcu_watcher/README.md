@@ -16,7 +16,9 @@ without touching printer or BMCU firmware.
 > status, counters, retry controls (max retries, send again, stop) and AMS
 > switches to Home Assistant, can retry failed filament loads, and warns when
 > the slot in use briefly reports "empty" during a print, an early sign of a
-> jam. Its filament library estimates what is left on each spool. See the Documentation tab.
+> jam. Its filament library estimates what is left on each spool.
+> A guided cold pull for cleaning the nozzle is included but off by default and
+> not tested on a real printer. See the Documentation tab.
 
 ## Tested with
 

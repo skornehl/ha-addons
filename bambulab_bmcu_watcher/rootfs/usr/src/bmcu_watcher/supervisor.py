@@ -105,8 +105,11 @@ class BackgroundCaller:
     def start(self) -> None:
         self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, wait: float = 0.0) -> None:
+        """End the worker; wait lets calls that are already queued go out."""
         self._queue.put(None)
+        if wait > 0:
+            self._thread.join(wait)
 
     def submit(self, label: str, call: Callable[[], None]) -> None:
         def wrapped() -> None:
